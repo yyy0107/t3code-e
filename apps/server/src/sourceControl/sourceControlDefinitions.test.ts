@@ -12,6 +12,7 @@ it.each([
     "7",
   ],
   ["https://codeberg.org/acme/web/issues/3", "forgejo", "codeberg.org", "acme/web", "3"],
+  ["https://gitee.com/Acme/Web/issues/I8ABCD", "gitee", "gitee.com", "acme/web", "I8ABCD"],
   [
     "https://dev.azure.com/acme/Web%20App/_workitems/edit/9",
     "azure-devops",

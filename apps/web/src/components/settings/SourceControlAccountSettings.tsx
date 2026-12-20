@@ -65,7 +65,10 @@ export function SourceControlAccountSettings({
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
-  readonly credentials: SourceControlHostCredentials;
+  readonly credentials: SourceControlHostCredentials & {
+    readonly cliName: string;
+    readonly loginCommand: string;
+  };
   readonly auth: SourceControlProviderAuth;
   readonly onSaved: () => void;
 }) {

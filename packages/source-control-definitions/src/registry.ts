@@ -4,6 +4,7 @@ import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-cor
 import * as CursorOrigin from "@t3tools/source-control-cursor-origin/shared/definition";
 import * as Forgejo from "@t3tools/source-control-forgejo/shared/definition";
 import * as GitCafe from "@t3tools/source-control-gitcafe/shared/definition";
+import * as Gitee from "@t3tools/source-control-gitee/shared/definition";
 import * as GitHub from "@t3tools/source-control-github/shared/definition";
 import * as GitLab from "@t3tools/source-control-gitlab/shared/definition";
 import * as TanStackSource from "@t3tools/source-control-tanstack-source/shared/definition";
@@ -21,6 +22,7 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     GitHub.definition,
     CursorOrigin.definition,
     GitLab.definition,
+    Gitee.definition,
     GitCafe.definition,
     TanStackSource.definition,
     Forgejo.definition,
@@ -34,11 +36,13 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
       CursorOrigin.definition.kind,
       AzureDevOps.definition.kind,
       GitLab.definition.kind,
+      Gitee.definition.kind,
     ],
     recognizeRemotesIn: [
       GitCafe.definition.kind,
       TanStackSource.definition.kind,
       CursorOrigin.definition.kind,
+      Gitee.definition.kind,
       Forgejo.definition.kind,
       GitHub.definition.kind,
       GitLab.definition.kind,

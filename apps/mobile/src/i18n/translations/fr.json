@@ -3077,6 +3077,7 @@
   "052f42fe57914893": "Installer sur une organisation",
   "e3a01750ea5d09a5": ["Saisissez ", ["code"]],
   "f3cd1ab45268f350": "accès en lecture et en écriture aux pull requests et au contenu",
+  "e362bf213e5f3d75": "accès en lecture et écriture aux dépôts, pull requests et tickets",
   "ec874032cb3e8997": [
     "Un jeton enregistré ici est utilisé avant ",
     ["envVar"],
@@ -3086,6 +3087,13 @@
     ["provider"],
     " fonctionne sans ",
     ["cliLabel"],
+    ". Accordez-lui ",
+    ["access"],
+    "."
+  ],
+  "e3ff5f3872d52551": [
+    "Un jeton enregistré ici est utilisé avant ",
+    ["envVar"],
     ". Accordez-lui ",
     ["access"],
     "."
@@ -3102,6 +3110,7 @@
     ["cliName"],
     "."
   ],
+  "b2c09ffc77045e99": ["Aucun jeton enregistré ; le serveur utilise ", ["envVar"], "."],
   "5b477f9fe68cfe61": ["Enregistré pour ", ["hosts"], "."],
   "0a56b5f63ccd3a8b": "Identifiants",
   "21ee7467133d7804": "Saisi. Enregistrez pour le conserver",
@@ -4634,6 +4643,11 @@
     "."
   ],
   "9596ea2497ab3328": "Ajoutez un jeton Bitbucket dans Paramètres → Gestion de versions et tickets.",
+  "f4108a151f5756a0": [
+    "Enregistrez un jeton Gitee dans Paramètres → Gestion de code source et tickets, ou définissez ",
+    ["variable"],
+    " sur le serveur."
+  ],
   "6af062189346cfa1": [
     "Installez la CLI Origin avec ",
     ["install"],
@@ -8154,7 +8168,13 @@
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
   "5caab9cd43475707": ["En attente de toi · ", ["kind"]],
-  "ece450a743ee54dc": ["En attente de toi · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "En attente de toi · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Attend ton action",
   "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
@@ -13719,7 +13739,14 @@
   "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " fil"], "other": [["shown"], " fils"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " fil"],
+        "other": [["shown"], " fils"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",

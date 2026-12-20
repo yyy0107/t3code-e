@@ -6,6 +6,7 @@ import bitbucket from "./bitbucket.svg";
 import cursororigin from "./cursor-origin.svg";
 import forgejo from "./forgejo.svg";
 import gitcafe from "./gitcafe.svg";
+import gitee from "./gitee.svg";
 import github from "./github.svg";
 import gitlab from "./gitlab.svg";
 import tanstacksource from "./tanstack-source.svg";
@@ -19,6 +20,7 @@ export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: bo
   "cursor-origin": { image: cursororigin, tinted: true },
   forgejo: { image: forgejo, tinted: false },
   gitcafe: { image: gitcafe, tinted: false },
+  gitee: { image: gitee, tinted: false },
   github: { image: github, tinted: true },
   gitlab: { image: gitlab, tinted: false },
   "tanstack-source": { image: tanstacksource, tinted: true },

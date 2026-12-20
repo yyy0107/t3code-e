@@ -115,6 +115,16 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
     });
   });
 
+  it("claims Gitee /pulls/ URLs before Forgejo while keeping Codeberg on Forgejo", () => {
+    expect(kindOf("https://gitee.com/Org/Repo/pulls/42")).toBe("gitee");
+    expect(parse("https://gitee.com/Org/Repo/pulls/42")).toEqual({
+      host: "gitee.com",
+      repository: "org/repo",
+      number: 42,
+    });
+    expect(kindOf("https://codeberg.org/Org/Repo/pulls/42")).toBe("forgejo");
+  });
+
   it("survives trailing segments, a trailing slash and a query string", () => {
     expect(parse("https://github.com/t3tools/t3code/pull/123/files?w=1")).toEqual({
       host: "github.com",
