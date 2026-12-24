@@ -499,7 +499,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projectFolders,
     scopeByKey: folderScopeByKey,
     preferredProjectKey: preferredFolderProjectKey,
-    toggleShowAll: toggleProjectFolderShowAll,
+    setFolderVisibleLimit: setProjectFolderVisibleLimit,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
@@ -766,7 +766,7 @@ export function HomeScreen(props: HomeScreenProps) {
           ),
         onNewThreadInProject,
         onToggle: toggleProjectFolder,
-        onToggleShowAll: toggleProjectFolderShowAll,
+        onSetVisibleLimit: setProjectFolderVisibleLimit,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }

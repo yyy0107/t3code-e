@@ -343,7 +343,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projectFolders,
     scopeByKey: folderScopeByKey,
     preferredProjectKey: preferredFolderProjectKey,
-    toggleShowAll: toggleProjectFolderShowAll,
+    setFolderVisibleLimit: setProjectFolderVisibleLimit,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
@@ -736,7 +736,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             ),
           onNewThreadInProject,
           onToggle: toggleProjectFolder,
-          onToggleShowAll: toggleProjectFolderShowAll,
+          onSetVisibleLimit: setProjectFolderVisibleLimit,
           pane: "sidebar",
         });
       case "list-working-shelf":

@@ -9,14 +9,20 @@ import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
+  advanceProjectFolderVisibleLimit,
   buildThreadListItems,
   buildThreadListRowItems,
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   getThreadListOrderedSection,
   partitionThreadList,
+  PROJECT_FOLDER_PAGE_COUNT,
+  PROJECT_FOLDER_PREVIEW_COUNT,
+  projectFolderMoreCount,
+  pruneCollapsedProjectFolderLimits,
   resolveThreadGroupHeadingAction,
   resolveThreadSwipeButtons,
+  sliceProjectFolderThreads,
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
   threadTitleActions,
@@ -474,5 +480,134 @@ describe("buildThreadListRowItems time labels", () => {
       before.map((row) => (row.type === "list-thread" ? row.snoozeWakeLabelText : "")),
     ).toEqual([undefined, "5m"]);
     expect(invalidatedRows(before, after)).toBe(2);
+  });
+});
+
+describe("project folder pagination", () => {
+  it("shows 5 threads initially, reveals 5 at a time, and resets on Show less or collapse", () => {
+    expect(PROJECT_FOLDER_PREVIEW_COUNT).toBe(5);
+    expect(PROJECT_FOLDER_PAGE_COUNT).toBe(5);
+    const items = Array.from({ length: 12 }, (_, index) => `t${index}`);
+    let limits: ReadonlyMap<string, number> = new Map();
+
+    const first = sliceProjectFolderThreads({
+      threads: items,
+      collapsed: false,
+      visibleLimit: limits.get("alpha"),
+      isSelected: () => false,
+    });
+    expect(first.threads).toEqual(items.slice(0, 5));
+    expect(first.hiddenThreads).toEqual(items.slice(5));
+    expect(projectFolderMoreCount(first.hiddenThreads.length)).toBe(5);
+    expect(first.canShowLess).toBe(false);
+
+    limits = advanceProjectFolderVisibleLimit(limits, "alpha", first.nextVisibleLimit);
+    const second = sliceProjectFolderThreads({
+      threads: items,
+      collapsed: false,
+      visibleLimit: limits.get("alpha"),
+      isSelected: () => false,
+    });
+    expect(second.threads).toEqual(items.slice(0, 10));
+    expect(second.hiddenThreads).toEqual(items.slice(10));
+    expect(projectFolderMoreCount(second.hiddenThreads.length)).toBe(2);
+    expect(second.canShowLess).toBe(false);
+
+    limits = advanceProjectFolderVisibleLimit(limits, "alpha", second.nextVisibleLimit);
+    const third = sliceProjectFolderThreads({
+      threads: items,
+      collapsed: false,
+      visibleLimit: limits.get("alpha"),
+      isSelected: () => false,
+    });
+    expect(third.threads).toEqual(items);
+    expect(third.hiddenThreads).toEqual([]);
+    expect(third.canShowLess).toBe(true);
+
+    // Collapsing prunes the stored limit so re-expanding starts at 5 again.
+    const pruned = pruneCollapsedProjectFolderLimits(limits, new Set(["alpha"]));
+    expect(pruned.has("alpha")).toBe(false);
+
+    // Show less also resets to the initial 5 threads.
+    const reset = advanceProjectFolderVisibleLimit(limits, "alpha", null);
+    expect(reset.has("alpha")).toBe(false);
+  });
+
+  it("reveals 5 hidden threads even when the selected thread sits inside the next page", () => {
+    const items = Array.from({ length: 11 }, (_, index) => `t${index}`);
+    const isSelected = (id: string) => id === "t8";
+
+    const first = sliceProjectFolderThreads({
+      threads: items,
+      collapsed: false,
+      visibleLimit: undefined,
+      isSelected,
+    });
+    expect(first.threads).toEqual(["t0", "t1", "t2", "t3", "t4", "t8"]);
+    expect(first.hiddenThreads).toEqual(["t5", "t6", "t7", "t9", "t10"]);
+    expect(projectFolderMoreCount(first.hiddenThreads.length)).toBe(5);
+
+    const second = sliceProjectFolderThreads({
+      threads: items,
+      collapsed: false,
+      visibleLimit: first.nextVisibleLimit,
+      isSelected,
+    });
+    expect(second.threads).toEqual(items);
+    expect(second.hiddenThreads).toEqual([]);
+    expect(second.canShowLess).toBe(true);
+  });
+
+  it("wires paged project folder more rows through buildThreadListItems and row equality", () => {
+    const threads = Array.from({ length: 12 }, (_, index) => ({
+      ...active!,
+      id: ThreadId.make(`folder-thread-${String(index).padStart(2, "0")}`),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestUserAuthoredMessageAt: `2026-06-01T00:${String(30 - index).padStart(2, "0")}:00.000Z`,
+    }));
+    const groups = [
+      {
+        key: "proj-a",
+        memberProjectRefs: [{ environmentId: active!.environmentId, projectId: active!.projectId }],
+      },
+    ];
+    const layout1 = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups,
+        collapsedKeys: new Set(),
+        visibleLimitByKey: new Map(),
+      },
+    });
+    expect(layout1.items.map((item) => item.thread.id)).toHaveLength(5);
+    expect(layout1.projectFolders?.[0]).toMatchObject({
+      rowCount: 5,
+      hiddenCount: 7,
+      canShowLess: false,
+      nextVisibleLimit: 10,
+    });
+    const rows1 = buildThreadListRowItems({ ...layout1, pendingTasks: [] });
+    const more1 = rows1.find((row) => row.type === "list-project-folder-more");
+    expect(more1).toMatchObject({ hiddenCount: 7, nextVisibleLimit: 10 });
+
+    const layout2 = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups,
+        collapsedKeys: new Set(),
+        visibleLimitByKey: new Map([["proj-a", more1!.nextVisibleLimit]]),
+      },
+    });
+    expect(layout2.items.map((item) => item.thread.id)).toHaveLength(10);
+    const rows2 = buildThreadListRowItems({ ...layout2, pendingTasks: [] });
+    const more2 = rows2.find((row) => row.type === "list-project-folder-more");
+    expect(more2).toMatchObject({ hiddenCount: 2, nextVisibleLimit: 15 });
+    expect(threadListRowsAreEqual(more1!, more2!)).toBe(false);
   });
 });

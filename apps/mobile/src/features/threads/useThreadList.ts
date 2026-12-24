@@ -10,9 +10,11 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  advanceProjectFolderVisibleLimit,
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  pruneCollapsedProjectFolderLimits,
   resolveOlderSettledScopes,
   threadListInboxReturns,
   threadListLayoutTime,
@@ -435,7 +437,16 @@ export function useThreadListProjectFolders(input: {
   readonly selectedThreadKey: string | null;
 }) {
   const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
-  const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [visibleLimitByKey, setVisibleLimitByKey] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const activeVisibleLimitByKey = pruneCollapsedProjectFolderLimits(
+    visibleLimitByKey,
+    collapsedKeys,
+  );
+  if (activeVisibleLimitByKey !== visibleLimitByKey) {
+    setVisibleLimitByKey(activeVisibleLimitByKey);
+  }
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
     const scopes = filterScope !== null ? [filterScope] : projectScopes;
@@ -447,9 +458,9 @@ export function useThreadListProjectFolders(input: {
     return {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
       collapsedKeys,
-      showAllKeys,
+      visibleLimitByKey: activeVisibleLimitByKey,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, activeVisibleLimitByKey]);
   const selectedThread =
     selectedThreadKey === null
       ? undefined
@@ -457,19 +468,17 @@ export function useThreadListProjectFolders(input: {
   const preferredProjectRef = selectedThread
     ? { environmentId: selectedThread.environmentId, projectId: selectedThread.projectId }
     : null;
-  const toggleShowAll = (folderKey: string) =>
-    setShowAllKeys((current) => {
-      const next = new Set(current);
-      if (!next.delete(folderKey)) next.add(folderKey);
-      return next;
-    });
+  const setFolderVisibleLimit = (folderKey: string, nextVisibleLimit: number | null) =>
+    setVisibleLimitByKey((current) =>
+      advanceProjectFolderVisibleLimit(current, folderKey, nextVisibleLimit),
+    );
   return {
     projectFolders,
     scopeByKey,
     preferredProjectKey: preferredProjectRef
       ? scopedProjectKey(preferredProjectRef.environmentId, preferredProjectRef.projectId)
       : null,
-    toggleShowAll,
+    setFolderVisibleLimit,
     resolveNewThreadProject: (
       scope: HomeProjectScope,
       canOperate: (environmentId: EnvironmentId) => boolean,

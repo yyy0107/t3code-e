@@ -5,10 +5,12 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  advanceProjectFolderVisibleLimit,
   buildThreadListItems,
   canLeadThreadList,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  pruneCollapsedProjectFolderLimits,
   resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -240,6 +242,7 @@ type Rows = {
   };
   projectFolderMore: {
     readonly hiddenCount: number;
+    readonly nextVisibleLimit: number;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
@@ -427,6 +430,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.nextVisibleLimit === right.data.nextVisibleLimit &&
     left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
@@ -842,7 +846,20 @@ function ChatsContent() {
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
-  const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [folderVisibleLimitByKey, setFolderVisibleLimitByKey] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
+  const collapsedProjectFolderKeys = useMemo(
+    () => new Set(preferences.threadListCollapsedProjectFolders),
+    [preferences.threadListCollapsedProjectFolders],
+  );
+  const activeFolderVisibleLimitByKey = pruneCollapsedProjectFolderLimits(
+    folderVisibleLimitByKey,
+    collapsedProjectFolderKeys,
+  );
+  if (activeFolderVisibleLimitByKey !== folderVisibleLimitByKey) {
+    setFolderVisibleLimitByKey(activeFolderVisibleLimitByKey);
+  }
   const { projectFolders, folderScopeByKey } = useMemo(() => {
     if (!boringSidebarEnabled) {
       return { projectFolders: null, folderScopeByKey: new Map<string, HomeProjectScope>() };
@@ -856,8 +873,8 @@ function ChatsContent() {
       folderScopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
       projectFolders: {
         groups: toProjectFolderGroups(scopes, projectScope !== null),
-        collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
-        showAllKeys: showAllFolderKeys,
+        collapsedKeys: collapsedProjectFolderKeys,
+        visibleLimitByKey: activeFolderVisibleLimitByKey,
       } satisfies ThreadListProjectFolders,
     };
   }, [
@@ -865,8 +882,8 @@ function ChatsContent() {
     projectScopes,
     threads,
     projectScope,
-    preferences.threadListCollapsedProjectFolders,
-    showAllFolderKeys,
+    collapsedProjectFolderKeys,
+    activeFolderVisibleLimitByKey,
   ]);
   // A thread can stop working when the threads change, or when its exit grace expires.
   const inboxVersion = useSyncExternalStoreWhileVisible(
@@ -1308,7 +1325,13 @@ function ChatsContent() {
   }, []);
   const toggleProjectFolder = useCallback((folderKey: string) => {
     const next = new Set(readPreferences().threadListCollapsedProjectFolders);
-    if (!next.delete(folderKey)) next.add(folderKey);
+    const collapsed = !next.delete(folderKey);
+    if (collapsed) {
+      next.add(folderKey);
+      setFolderVisibleLimitByKey((current) =>
+        advanceProjectFolderVisibleLimit(current, folderKey, null),
+      );
+    }
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
   }, []);
   const toggleThreadGroup = useCallback((heading: ThreadListGroupHeading) => {
@@ -1320,13 +1343,14 @@ function ChatsContent() {
       ),
     });
   }, []);
-  const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
-    setShowAllFolderKeys((current) => {
-      const next = new Set(current);
-      if (!next.delete(folderKey)) next.add(folderKey);
-      return next;
-    });
-  }, []);
+  const setProjectFolderVisibleLimit = useCallback(
+    (folderKey: string, nextVisibleLimit: number | null) => {
+      setFolderVisibleLimitByKey((current) =>
+        advanceProjectFolderVisibleLimit(current, folderKey, nextVisibleLimit),
+      );
+    },
+    [],
+  );
   const startNewThreadInProject = useCallback((picked: HomeProjectScope["representative"]) => {
     const project = readNewThreadProject(picked);
     beginNewChat();
@@ -1551,8 +1575,13 @@ function ChatsContent() {
           key: entry.key,
           data: {
             hiddenCount: entry.hiddenCount,
+            nextVisibleLimit: entry.nextVisibleLimit,
             sidebarPane: inSidebar,
-            onPress: () => toggleProjectFolderShowAll(entry.folderKey),
+            onPress: () =>
+              setProjectFolderVisibleLimit(
+                entry.folderKey,
+                entry.hiddenCount > 0 ? entry.nextVisibleLimit : null,
+              ),
           },
         });
       } else {
@@ -1643,7 +1672,7 @@ function ChatsContent() {
     preferredFolderProjectRef,
     toggleProjectFolder,
     toggleThreadGroup,
-    toggleProjectFolderShowAll,
+    setProjectFolderVisibleLimit,
     startNewThreadInProject,
     toggleShelf,
     emptyTitle,
