@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  GitGraphIcon,
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
@@ -272,6 +273,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
+  const handleGitGraphClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/git-graph" });
+  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
@@ -335,6 +340,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
               onClick={handleIssuesClick}
+            />
+          ) : null}
+          {!hiddenEntries.includes("gitGraph") ? (
+            <SidebarUtilityItem
+              icon={<GitGraphIcon />}
+              label={gt`Git graph`}
+              onClick={handleGitGraphClick}
             />
           ) : null}
           {!hiddenEntries.includes("usage") ? (
