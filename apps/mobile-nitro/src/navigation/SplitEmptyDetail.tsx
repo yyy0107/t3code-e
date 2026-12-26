@@ -16,7 +16,7 @@ import { useTheme } from "../ui/theme.ts";
 import { openNewChatWithDraft } from "./rootNavigation.ts";
 import { useOptionalSplitView } from "./splitView.ts";
 
-export type SplitEmptyDetailKind = "chats" | "forge" | "issues" | "settings";
+export type SplitEmptyDetailKind = "chats" | "forge" | "issues" | "gitGraph" | "settings";
 
 /**
  * Empty detail column shown beside a split sidebar when no item is selected, matching
@@ -84,7 +84,7 @@ function ForgeEmptyDetail() {
   );
 }
 
-function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
+function SimpleEmptyDetail(props: { readonly kind: "issues" | "gitGraph" | "settings" }) {
   const m = useMessages();
   if (props.kind === "settings") {
     return (
@@ -93,6 +93,16 @@ function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
         icon="sidebar.left"
         title={m(msg("Select a setting"))}
         detail={m(msg("Choose a page from the sidebar."))}
+      />
+    );
+  }
+  if (props.kind === "gitGraph") {
+    return (
+      <EmptyDetailFrame
+        headerTitle={m(msg("Git graph"))}
+        icon="sidebar.left"
+        title={m(msg("Select a commit"))}
+        detail={m(msg("Choose a commit or uncommitted changes from the sidebar to inspect it."))}
       />
     );
   }

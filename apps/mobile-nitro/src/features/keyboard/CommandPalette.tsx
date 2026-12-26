@@ -125,6 +125,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   environments: "desktopcomputer",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
+  gitGraph: "point.topleft.down.curvedto.point.bottomright.up",
   wrapped: "star",
   archive: "archivebox",
   triage: "stethoscope",
@@ -487,6 +488,13 @@ function OpenCommandPaletteContent() {
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
         searchTerms: ["limits", "accounts", "quota"],
         run: () => openAppLink({ kind: "usage" }),
+      },
+      {
+        key: "gitGraph",
+        kind: "action",
+        title: m(msg("Git graph")),
+        searchTerms: ["git", "graph", "commits", "branches", "history", "log"],
+        run: () => openAppLink({ kind: "git-graph" }),
       },
       {
         key: "archive",

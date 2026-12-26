@@ -10,6 +10,7 @@ import {
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
+import pierreBranchIcon from "./ui/icons/pierre-android/branch.svg";
 import barChartFillIcon from "./ui/icons/pierre/bar-chart-fill.svg";
 import barChartIcon from "./ui/icons/pierre/bar-chart.svg";
 import commentFillIcon from "./ui/icons/pierre/comment-fill.svg";
@@ -23,6 +24,7 @@ import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
 import { installStoreUpdateChecks } from "./features/appStore/storeUpdate.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
+import { GitGraphScreen } from "./features/git-graph/GitGraphScreen.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
@@ -161,11 +163,31 @@ function UsageTab() {
   );
 }
 
+function GitGraphTab() {
+  const m = useMessages();
+  return (
+    <TabStack.Navigator
+      tabName="GitGraphTab"
+      initialRouteName="GitGraphList"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="gitGraph" />}
+    >
+      <TabStack.Screen
+        name="GitGraphList"
+        component={GitGraphScreen}
+        options={{ title: m(msg("Git graph")) }}
+      />
+      {detailScreens(m)}
+    </TabStack.Navigator>
+  );
+}
+
 const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   threads: "Chats",
   pullRequests: "PullRequests",
   issues: "IssuesTab",
   usage: "UsageTab",
+  gitGraph: "GitGraphTab",
 };
 
 export function App() {
@@ -366,6 +388,25 @@ function TabsScreen() {
                     tabBarSelectedIcon: Platform.select({
                       ios: undefined,
                       android: barChartFillIcon,
+                    }),
+                  }}
+                />
+              );
+            case "gitGraph":
+              return (
+                <Tabs.Screen
+                  key="GitGraphTab"
+                  name="GitGraphTab"
+                  component={GitGraphTab}
+                  options={{
+                    title: m(NAVIGATION_TAB_LABELS.gitGraph),
+                    tabBarIcon: Platform.select({
+                      ios: { sfSymbol: "point.topleft.down.curvedto.point.bottomright.up" },
+                      android: pierreBranchIcon,
+                    }),
+                    tabBarSelectedIcon: Platform.select({
+                      ios: undefined,
+                      android: pierreBranchIcon,
                     }),
                   }}
                 />

@@ -10,6 +10,7 @@ import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { GitGraphScreen } from "../git-graph/GitGraphScreen.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
@@ -521,6 +522,12 @@ export function SettingsTab() {
         component={UsageScreen}
         getId={() => "OverflowUsage"}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowGitGraph"
+        component={GitGraphScreen}
+        getId={() => "OverflowGitGraph"}
+        options={{ title: m(msg("Git graph")) }}
       />
       <SettingsStack.Screen
         name="UsageAccount"

@@ -420,6 +420,18 @@ export function openAppLink(link: AppLink): void {
         );
       }
       return;
+    case "git-graph":
+      if (hasTab("GitGraphTab")) {
+        container.navigate("Tabs", { screen: "GitGraphTab" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowGitGraph" },
+          [],
+          (route) => route.name === "OverflowGitGraph",
+        );
+      }
+      return;
     case "workflows":
       selectForgeList("workflows");
       container.navigate("Tabs", {

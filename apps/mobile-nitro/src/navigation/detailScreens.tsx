@@ -4,6 +4,11 @@ import { createStackNavigator } from "nitro-ui-navigation";
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
+import {
+  GitGraphCommitDetailScreen,
+  GitGraphWorkingTreeScreen,
+} from "../features/git-graph/GitGraphDetailScreen.tsx";
+import { GitGraphDiffScreen } from "../features/git-graph/GitGraphDiffScreen.tsx";
 import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
@@ -62,6 +67,7 @@ import { sideSafe } from "../ui/sideSafe.tsx";
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
 const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
+const SideSafeGitGraphDiff = sideSafe(GitGraphDiffScreen);
 function StandaloneWorkflowsScreen() {
   return <WorkflowsScreen standalone />;
 }
@@ -271,6 +277,25 @@ export function detailScreens(m: MessageResolver) {
         name="GitConfirm"
         component={GitConfirmScreen}
         options={{ title: m(msg("Confirm action")) }}
+      />
+      <DetailStack.Screen
+        name="GitGraphCommitDetail"
+        component={GitGraphCommitDetailScreen}
+        getId={({ params }) => `${params.environmentId}:${params.cwd}:${params.sha}`}
+        options={({ route }) => ({ title: route.params.shortSha })}
+      />
+      <DetailStack.Screen
+        name="GitGraphWorkingTreeDetail"
+        component={GitGraphWorkingTreeScreen}
+        getId={({ params }) => `${params.environmentId}:${params.cwd}:working-tree`}
+        options={{ title: m(msg("Uncommitted changes")) }}
+      />
+      <DetailStack.Screen
+        name="GitGraphFileDiff"
+        component={SideSafeGitGraphDiff}
+        options={({ route }) => ({
+          title: route.params.title ?? route.params.path.split("/").at(-1) ?? m(msg("Diff")),
+        })}
       />
       <DetailStack.Screen
         name="ThreadAgents"
