@@ -69,6 +69,7 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
+  CLOUD_CLI_DESIRED_LINK_SECRET,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
@@ -924,6 +925,11 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       );
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
+        // An explicit managed tunnel link supersedes any stale CLI publish-only or manual-endpoint state.
+        if (Option.isSome(yield* secrets.get(CLOUD_CLI_DESIRED_LINK_SECRET))) {
+          yield* setCliDesiredCloudLink(true, "managed").pipe(withSecrets);
+        }
+        yield* secrets.remove(CLOUD_MANUAL_ENDPOINT_SECRET);
       }
       // The linked user goes last: it marks a complete link that startup can recover. After a
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.

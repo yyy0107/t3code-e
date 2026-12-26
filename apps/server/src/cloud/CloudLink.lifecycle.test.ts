@@ -48,6 +48,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  CLOUD_MANUAL_ENDPOINT_SECRET,
   decodeRuntimeConfig,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
@@ -992,4 +993,37 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(CloudLink.shouldRetryCloudLink(error)).toBe(true);
     }).pipe(run);
   });
+
+  it.effect(
+    "supersedes stale CLI publish_only and manual endpoint state when a managed tunnel is installed",
+    () => {
+      const { values, run } = makeReleaseHarness([
+        [RELAY_URL_SECRET, "http://47.100.0.130"],
+        [CLOUD_LINKED_USER_ID, "user-123"],
+        [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+        [CLOUD_MANUAL_ENDPOINT_SECRET, "http://47.100.0.130:23774"],
+      ]);
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const result = yield* link.applyRelayConfig({
+          relayUrl: "http://47.100.0.130",
+          cloudUserId: "user-123",
+          environmentCredential: "fresh-credential",
+          cloudMintPublicKey,
+          endpointRuntime: {
+            providerKind: "t3_relay",
+            connectorToken: "fresh-credential",
+            tunnelId: "env-test",
+            tunnelName: "Mac Mini",
+          },
+        });
+
+        expect(result).toMatchObject({ endpointRuntimeStatus: { status: "running" } });
+        expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe("managed");
+        expect(values.has(CLOUD_MANUAL_ENDPOINT_SECRET)).toBe(false);
+      }).pipe(run);
+    },
+  );
 });
