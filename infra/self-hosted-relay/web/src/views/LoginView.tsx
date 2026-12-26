@@ -21,9 +21,8 @@ export function LoginView({
 }) {
   const { lang, toggleLang, t } = useI18n();
   const { theme, toggleTheme } = useTheme();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [token, setToken] = useState("");
+  const [showToken, setShowToken] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -33,14 +32,13 @@ export function LoginView({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    const trimmed = username.trim();
-    if (!trimmed || !password) {
-      setError(t("auth.emptyCreds"));
+    if (!token.trim()) {
+      setError(t("auth.emptyToken"));
       return;
     }
     setLoading(true);
     try {
-      const session = await api.login(trimmed, password);
+      const session = await api.login(token.trim());
       onAuthenticated(session.user);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -116,49 +114,31 @@ export function LoginView({
 
             <div>
               <label
-                htmlFor="login-username"
+                htmlFor="login-token"
                 className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300"
               >
-                {t("auth.username")}
-              </label>
-              <input
-                id="login-username"
-                type="text"
-                autoComplete="username"
-                autoFocus
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder={t("auth.usernamePlaceholder")}
-                className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="login-password"
-                className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                {t("auth.password")}
+                {t("auth.token")}
               </label>
               <div className="relative">
                 <input
-                  id="login-password"
-                  type={showPassword ? "text" : "password"}
+                  id="login-token"
+                  type={showToken ? "text" : "password"}
                   autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={t("auth.passwordPlaceholder")}
+                  autoFocus
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder={t("auth.tokenPlaceholder")}
                   className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 pr-9 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword((v) => !v)}
+                  onClick={() => setShowToken((v) => !v)}
                   aria-label={
-                    showPassword ? t("auth.hidePassword") : t("auth.showPassword")
+                    showToken ? t("auth.hideToken") : t("auth.showToken")
                   }
                   className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
                 >
-                  {showPassword ? (
+                  {showToken ? (
                     <EyeOff className="h-4 w-4" />
                   ) : (
                     <Eye className="h-4 w-4" />

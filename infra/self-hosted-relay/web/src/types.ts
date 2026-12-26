@@ -1,10 +1,7 @@
-export type UserRole = "admin" | "user";
-
 export interface AuthUser {
   id: string;
   username: string;
   displayName: string | null;
-  role: UserRole;
 }
 
 export interface StoredSession {
@@ -15,8 +12,6 @@ export interface StoredSession {
 }
 
 export interface OverviewCounts {
-  users: number;
-  activeUsers: number;
   environments: number;
   devices: number;
   activeSessions: number;
@@ -28,15 +23,13 @@ export interface OverviewCounts {
 }
 
 export interface OverviewResponse {
-  user: AuthUser;
   issuer: string;
+  workspaceId: string;
   counts: OverviewCounts;
 }
 
 export interface EnvironmentItem {
   environmentId: string;
-  userId: string;
-  username: string;
   label: string;
   httpBaseUrl: string;
   wsBaseUrl: string;
@@ -58,8 +51,6 @@ export interface ProbeResult {
 
 export interface DeviceItem {
   deviceId: string;
-  userId: string;
-  username: string;
   label: string;
   platform: string;
   iosMajorVersion?: number | null;
@@ -70,9 +61,6 @@ export interface DeviceItem {
 
 export interface SessionItem {
   id: string;
-  userId: string;
-  username: string;
-  displayName: string | null;
   deviceLabel: string | null;
   createdAt: string | number | null;
   expiresAt: string | number | null;
@@ -96,8 +84,6 @@ export interface AuditLogEntry {
   category: string;
   event: string;
   outcome: "ok" | "fail" | string;
-  userId: string | null;
-  username: string | null;
   ip: string | null;
   target: string | null;
   detail: unknown;
@@ -110,30 +96,18 @@ export interface LogsResponse {
   logs: AuditLogEntry[];
 }
 
-export interface AdminUserItem {
-  id: string;
-  username: string;
-  displayName: string | null;
-  role: UserRole;
-  disabled: boolean;
-  createdAt: string | number | null;
-  updatedAt: string | number | null;
-  environmentCount: number;
-  deviceCount: number;
-  activeSessionCount: number;
-}
-
 export type ReleasePlatform = "android" | "macos" | "windows" | "other";
 
 export interface ReleaseItem {
   fileName: string;
   platform: ReleasePlatform;
   sizeBytes: number;
+  totalSizeBytes?: number;
   updatedAt: string | number | null;
   downloadUrl: string;
   isLatest: boolean;
   protected: boolean;
-  downloadCount: number;
+  downloads: number;
   lastDownloadedAt: string | number | null;
   companions: string[];
 }
@@ -153,4 +127,4 @@ export interface ReleasesResponse {
   feeds: FeedItem[];
 }
 
-export type NavTab = "overview" | "devices" | "logs" | "releases" | "accounts";
+export type NavTab = "overview" | "devices" | "logs" | "releases";

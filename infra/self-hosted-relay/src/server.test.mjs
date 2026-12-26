@@ -46,18 +46,25 @@ function makeDpopSigner() {
   };
 }
 
-NodeTest.test("full self-hosted auth + T3 relay link, status, and connect flow", async () => {
+async function loginWithToken(origin, token, deviceLabel = "Test Client") {
+  const res = await fetch(`${origin}/v1/self-auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, deviceLabel }),
+  });
+  const json = await res.json();
+  return { status: res.status, json };
+}
+
+NodeTest.test("token-only auth, rotation, logout, and shared pool across two clients", async () => {
   const relay = createSelfHostedRelayServer({
     dbPath: ":memory:",
-    initUsername: "alice",
-    initPassword: "super-secret-password",
-    initDisplayName: "Alice",
+    relayToken: "super-secret-relay-token",
   });
   await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
   const relayPort = relay.server.address().port;
   const relayOrigin = `http://127.0.0.1:${relayPort}`;
 
-  // Spin up a mock T3 Code environment server on localhost (simulating an EasyTier node)
   const envKeys = generateEd25519KeyPair();
   const environmentId = "env_test_mac";
   let pinnedMintKeyPem = null;
@@ -76,9 +83,10 @@ NodeTest.test("full self-hosted auth + T3 relay link, status, and connect flow",
         expectedIssuer: relayOrigin,
         expectedAudience: `t3-env:${environmentId}`,
       });
+      NodeAssert.equal(verified.payload.sub, relay.workspaceId);
       const descriptor = {
         environmentId,
-        label: "Alice Mac",
+        label: "Studio Mac",
         platform: { os: "darwin", arch: "arm64" },
       };
       const checkedAt = new Date().toISOString();
@@ -112,6 +120,7 @@ NodeTest.test("full self-hosted auth + T3 relay link, status, and connect flow",
         expectedIssuer: relayOrigin,
         expectedAudience: `t3-env:${environmentId}`,
       });
+      NodeAssert.equal(verified.payload.sub, relay.workspaceId);
       const credential = "bootstrap-cred-xyz";
       const expiresAt = new Date((now + 120) * 1000).toISOString();
       const proof = signEd25519Jwt({
@@ -142,54 +151,45 @@ NodeTest.test("full self-hosted auth + T3 relay link, status, and connect flow",
   const envWsOrigin = `ws://127.0.0.1:${mockEnvServer.address().port}`;
 
   try {
-    // 1. Login with wrong password fails
-    const badLogin = await fetch(`${relayOrigin}/v1/self-auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "alice", password: "wrong" }),
-    });
+    // 1. Login with invalid token fails with 401 invalid_token
+    const badLogin = await loginWithToken(relayOrigin, "wrong-token");
     NodeAssert.equal(badLogin.status, 401);
+    NodeAssert.equal(badLogin.json.code, "invalid_token");
 
-    // 2. Login with valid password succeeds
-    const loginRes = await fetch(`${relayOrigin}/v1/self-auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "alice", password: "super-secret-password" }),
-    });
-    NodeAssert.equal(loginRes.status, 200);
-    const login = await loginRes.json();
-    NodeAssert.equal(login.user.username, "alice");
-    NodeAssert.ok(login.accessToken);
-    NodeAssert.ok(login.refreshToken);
+    // 2. Client A logs in with valid token
+    const loginA = await loginWithToken(relayOrigin, "super-secret-relay-token", "Client A Mac");
+    NodeAssert.equal(loginA.status, 200);
+    NodeAssert.equal(loginA.json.user.id, relay.workspaceId);
+    NodeAssert.equal(loginA.json.user.username, "self-hosted");
+    NodeAssert.equal(loginA.json.user.displayName, `127.0.0.1:${relayPort}`);
+    NodeAssert.ok(loginA.json.accessToken);
+    NodeAssert.ok(loginA.json.refreshToken);
 
-    // 3. Refresh token rotates
+    // 3. Refresh token rotates and revokes old refresh token
     const refreshRes = await fetch(`${relayOrigin}/v1/self-auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken: login.refreshToken }),
+      body: JSON.stringify({ refreshToken: loginA.json.refreshToken }),
     });
     NodeAssert.equal(refreshRes.status, 200);
     const refreshed = await refreshRes.json();
-    NodeAssert.notEqual(refreshed.refreshToken, login.refreshToken);
-    // Old refresh token is revoked
+    NodeAssert.notEqual(refreshed.refreshToken, loginA.json.refreshToken);
+    NodeAssert.equal(refreshed.user.id, relay.workspaceId);
+
     const replayRefresh = await fetch(`${relayOrigin}/v1/self-auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken: login.refreshToken }),
+      body: JSON.stringify({ refreshToken: loginA.json.refreshToken }),
     });
     NodeAssert.equal(replayRefresh.status, 401);
 
-    const bearer = refreshed.accessToken;
+    const bearerA = refreshed.accessToken;
 
-    // 4. Environment link challenge + signed Ed25519 link proof
+    // 4. Client A links host + registers mobile device
     const challengeRes = await fetch(`${relayOrigin}/v1/client/environment-link-challenges`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        notificationsEnabled: false,
-        liveActivitiesEnabled: false,
-        managedTunnelsEnabled: false,
-      }),
+      headers: { Authorization: `Bearer ${bearerA}`, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
     });
     NodeAssert.equal(challengeRes.status, 200);
     const { challenge } = await challengeRes.json();
@@ -208,7 +208,7 @@ NodeTest.test("full self-hosted auth + T3 relay link, status, and connect flow",
         challenge,
         descriptor: {
           environmentId,
-          label: "Alice Mac",
+          label: "Studio Mac",
           platform: { os: "darwin", arch: "arm64" },
         },
         environmentId,
@@ -225,100 +225,194 @@ NodeTest.test("full self-hosted auth + T3 relay link, status, and connect flow",
 
     const linkRes = await fetch(`${relayOrigin}/v1/client/environment-links`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        proof: linkProof,
-        notificationsEnabled: false,
-        liveActivitiesEnabled: false,
-        managedTunnelsEnabled: false,
-      }),
+      headers: { Authorization: `Bearer ${bearerA}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ proof: linkProof }),
     });
     NodeAssert.equal(linkRes.status, 200);
     const linked = await linkRes.json();
     NodeAssert.equal(linked.ok, true);
-    NodeAssert.equal(linked.endpoint.httpBaseUrl, envOrigin);
-    NodeAssert.equal(linked.endpointRuntime, null);
+    NodeAssert.equal(linked.cloudUserId, relay.workspaceId);
     pinnedMintKeyPem = linked.cloudMintPublicKey;
 
-    // 5. List environments
-    const listRes = await fetch(`${relayOrigin}/v1/environments`, {
-      headers: { Authorization: `Bearer ${bearer}` },
-    });
-    NodeAssert.equal(listRes.status, 200);
-    const listed = await listRes.json();
-    NodeAssert.equal(listed.environments.length, 1);
-    NodeAssert.equal(listed.environments[0].environmentId, environmentId);
-
-    // 6. Exchange user JWT for DPoP access token
-    const dpop = makeDpopSigner();
+    // Register a mobile device via DPoP from Client A
+    const dpopA = makeDpopSigner();
     const tokenUrl = `${relayOrigin}/v1/client/dpop-token`;
-    const dpopTokenRes = await fetch(tokenUrl, {
+    const dpopARes = await fetch(tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        DPoP: dpop.sign({ method: "POST", url: tokenUrl }),
+        DPoP: dpopA.sign({ method: "POST", url: tokenUrl }),
       },
       body: new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
-        subject_token: bearer,
+        subject_token: bearerA,
+        subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
+        requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        resource: relayOrigin,
+        scope: "environment:connect environment:status mobile:registration",
+        client_id: "t3-mobile-a",
+      }),
+    });
+    NodeAssert.equal(dpopARes.status, 200);
+    const dpopAToken = await dpopARes.json();
+
+    const regDevUrl = `${relayOrigin}/v1/mobile/devices`;
+    const regDevRes = await fetch(regDevUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `DPoP ${dpopAToken.access_token}`,
+        DPoP: dpopA.sign({ method: "POST", url: regDevUrl, accessToken: dpopAToken.access_token }),
+      },
+      body: JSON.stringify({
+        deviceId: "dev_shared_pixel",
+        label: "Shared Pixel 9",
+        platform: "android",
+        androidApiLevel: 35,
+        appVersion: "1.2.0",
+      }),
+    });
+    NodeAssert.equal(regDevRes.status, 200);
+
+    // 5. Client B logs in with the same server token (also tests legacy `password` field fallback)
+    const loginBRes = await fetch(`${relayOrigin}/v1/self-auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        password: "super-secret-relay-token",
+        deviceLabel: "Client B iPhone",
+      }),
+    });
+    NodeAssert.equal(loginBRes.status, 200);
+    const loginB = await loginBRes.json();
+    const bearerB = loginB.accessToken;
+
+    // Client B sees the SAME linked host, mobile devices, and both sessions
+    const listEnvsB = await (
+      await fetch(`${relayOrigin}/v1/environments`, {
+        headers: { Authorization: `Bearer ${bearerB}` },
+      })
+    ).json();
+    NodeAssert.equal(listEnvsB.environments.length, 1);
+    NodeAssert.equal(listEnvsB.environments[0].environmentId, environmentId);
+
+    const listDevsB = await (
+      await fetch(`${relayOrigin}/v2/client/devices`, {
+        headers: { Authorization: `Bearer ${bearerB}` },
+      })
+    ).json();
+    NodeAssert.equal(listDevsB.devices.length, 1);
+    NodeAssert.equal(listDevsB.devices[0].deviceId, "dev_shared_pixel");
+
+    const sessionsB = await (
+      await fetch(`${relayOrigin}/admin/api/sessions`, {
+        headers: { Authorization: `Bearer ${bearerB}` },
+      })
+    ).json();
+    NodeAssert.equal(sessionsB.sessions.length, 2);
+
+    // Client B exchanges DPoP token and checks status + connects to Client A's linked host
+    const dpopB = makeDpopSigner();
+    const dpopBRes = await fetch(tokenUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        DPoP: dpopB.sign({ method: "POST", url: tokenUrl }),
+      },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subject_token: bearerB,
         subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
         requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
         resource: relayOrigin,
         scope: "environment:connect environment:status",
-        client_id: "t3-mobile",
+        client_id: "t3-mobile-b",
       }),
     });
-    NodeAssert.equal(dpopTokenRes.status, 200);
-    const dpopToken = await dpopTokenRes.json();
-    NodeAssert.equal(dpopToken.token_type, "DPoP");
+    NodeAssert.equal(dpopBRes.status, 200);
+    const dpopBToken = await dpopBRes.json();
 
-    // 7. Check environment status over DPoP -> triggers mutual Ed25519 health check
     const statusUrl = `${relayOrigin}/v1/environments/${environmentId}/status`;
     const statusRes = await fetch(statusUrl, {
       method: "POST",
       headers: {
-        Authorization: `DPoP ${dpopToken.access_token}`,
-        DPoP: dpop.sign({ method: "POST", url: statusUrl, accessToken: dpopToken.access_token }),
+        Authorization: `DPoP ${dpopBToken.access_token}`,
+        DPoP: dpopB.sign({ method: "POST", url: statusUrl, accessToken: dpopBToken.access_token }),
       },
     });
     NodeAssert.equal(statusRes.status, 200);
     const statusBody = await statusRes.json();
     NodeAssert.equal(statusBody.status, "online");
-    NodeAssert.equal(statusBody.descriptor.label, "Alice Mac");
+    NodeAssert.equal(statusBody.descriptor.label, "Studio Mac");
 
-    // 8. Connect to environment over DPoP -> mints DPoP-bound bootstrap credential
     const connectUrl = `${relayOrigin}/v1/environments/${environmentId}/connect`;
     const connectRes = await fetch(connectUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `DPoP ${dpopToken.access_token}`,
-        DPoP: dpop.sign({ method: "POST", url: connectUrl, accessToken: dpopToken.access_token }),
+        Authorization: `DPoP ${dpopBToken.access_token}`,
+        DPoP: dpopB.sign({ method: "POST", url: connectUrl, accessToken: dpopBToken.access_token }),
       },
-      body: JSON.stringify({ clientProofKeyThumbprint: dpop.thumbprint }),
+      body: JSON.stringify({ clientProofKeyThumbprint: dpopB.thumbprint }),
     });
     NodeAssert.equal(connectRes.status, 200);
     const connected = await connectRes.json();
     NodeAssert.equal(connected.credential, "bootstrap-cred-xyz");
     NodeAssert.equal(connected.endpoint.httpBaseUrl, envOrigin);
+
+    // 6. Logout revokes Client B's refresh token
+    const logoutRes = await fetch(`${relayOrigin}/v1/self-auth/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: loginB.refreshToken }),
+    });
+    NodeAssert.equal(logoutRes.status, 200);
+    const refreshAfterLogout = await fetch(`${relayOrigin}/v1/self-auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: loginB.refreshToken }),
+    });
+    NodeAssert.equal(refreshAfterLogout.status, 401);
+
+    // 7. Rotate access token via POST /v1/self-auth/token -> revokes remaining refresh tokens
+    const badRotate = await fetch(`${relayOrigin}/v1/self-auth/token`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${bearerA}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ currentToken: "wrong-token", newToken: "new-relay-token-2026" }),
+    });
+    NodeAssert.equal(badRotate.status, 401);
+
+    const rotateRes = await fetch(`${relayOrigin}/v1/self-auth/token`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${bearerA}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        currentToken: "super-secret-relay-token",
+        newToken: "new-relay-token-2026",
+      }),
+    });
+    NodeAssert.equal(rotateRes.status, 200);
+
+    // Old token no longer works; old refresh token revoked; new token succeeds
+    const oldTokenLogin = await loginWithToken(relayOrigin, "super-secret-relay-token");
+    NodeAssert.equal(oldTokenLogin.status, 401);
+
+    const oldRefreshAfterRotate = await fetch(`${relayOrigin}/v1/self-auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: refreshed.refreshToken }),
+    });
+    NodeAssert.equal(oldRefreshAfterRotate.status, 401);
+
+    const newTokenLogin = await loginWithToken(relayOrigin, "new-relay-token-2026");
+    NodeAssert.equal(newTokenLogin.status, 200);
   } finally {
     await new Promise((resolve) => mockEnvServer.close(resolve));
     await relay.close();
   }
 });
 
-async function loginUser(origin, username, password, deviceLabel = "Test Browser") {
-  const res = await fetch(`${origin}/v1/self-auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, deviceLabel }),
-  });
-  const json = await res.json();
-  return { status: res.status, json };
-}
-
 NodeTest.test(
-  "role migration from legacy DB, initial admin promotion, and CLI user role",
+  "legacy DB migration preserves workspaceId, password_hash as relay token, legacy host sub, and CLI commands",
   async () => {
     const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-relay-mig-"));
     const dbPath = NodePath.join(tmpDir, "legacy.sqlite");
@@ -327,104 +421,244 @@ NodeTest.test(
       "./cli.mjs",
     );
 
+    const envKeys = generateEd25519KeyPair();
+    let relayOrigin = "";
+    let observedHealthSub = null;
+    let relayMintPubKey = null;
+
+    const mockEnvServer = NodeHttp.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const now = Math.floor(Date.now() / 1000);
+      if (req.url === "/api/t3-connect/health") {
+        const verified = verifyEd25519Jwt({
+          token: body.proof,
+          publicKeyPem: relayMintPubKey,
+          expectedTyp: "t3-cloud-health+jwt",
+          expectedIssuer: relayOrigin,
+          expectedAudience: "t3-env:env_legacy_host",
+        });
+        observedHealthSub = verified.payload.sub;
+        const proof = signEd25519Jwt({
+          privateKeyPem: envKeys.privateKeyPem,
+          typ: "t3-env-health+jwt",
+          payload: {
+            iss: "t3-env:env_legacy_host",
+            aud: relayOrigin,
+            sub: "env_legacy_host",
+            jti: NodeCrypto.randomUUID(),
+            iat: now,
+            exp: now + 300,
+            environmentId: "env_legacy_host",
+            requestNonce: verified.payload.nonce,
+            status: "online",
+            descriptor: { environmentId: "env_legacy_host", label: "Legacy Host" },
+            checkedAt: new Date().toISOString(),
+          },
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ environmentId: "env_legacy_host", status: "online", proof }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => mockEnvServer.listen(0, "127.0.0.1", resolve));
+    const envOrigin = `http://127.0.0.1:${mockEnvServer.address().port}`;
+
     try {
-      // Create a legacy database WITHOUT the role column
+      // Create a legacy multi-user DB with FK constraints referencing users(id)
       const legacyDb = new NodeSqlite.DatabaseSync(dbPath);
+      legacyDb.exec("PRAGMA foreign_keys = ON;");
       legacyDb.exec(`
-      CREATE TABLE users (
-        id TEXT PRIMARY KEY,
-        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-        display_name TEXT NOT NULL,
-        password_hash TEXT NOT NULL,
-        disabled INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-    `);
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          disabled INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE refresh_tokens (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token_hash TEXT NOT NULL UNIQUE,
+          device_label TEXT,
+          expires_at INTEGER NOT NULL,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE environment_links (
+          environment_id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          label TEXT NOT NULL,
+          http_base_url TEXT NOT NULL,
+          ws_base_url TEXT NOT NULL,
+          provider_kind TEXT NOT NULL,
+          environment_public_key TEXT NOT NULL,
+          environment_credential_hash TEXT NOT NULL,
+          hold_webhooks_while_offline INTEGER NOT NULL DEFAULT 0,
+          live_activities_enabled INTEGER NOT NULL DEFAULT 0,
+          linked_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE mobile_devices (
+          device_id TEXT NOT NULL,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          label TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          ios_major_version INTEGER,
+          android_api_level INTEGER,
+          app_version TEXT,
+          notifications_json TEXT NOT NULL,
+          live_activities_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, device_id)
+        );
+      `);
       legacyDb
         .prepare(
           `INSERT INTO users (id, username, display_name, password_hash, disabled, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?)`,
+           VALUES (?, ?, ?, ?, 0, ?, ?)`,
         )
         .run(
           "usr_early",
           "early",
           "Early User",
-          hashPassword("password123"),
+          hashPassword("legacy-pass-123"),
           "2025-01-01T00:00:00.000Z",
           "2025-01-01T00:00:00.000Z",
         );
       legacyDb
         .prepare(
           `INSERT INTO users (id, username, display_name, password_hash, disabled, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 0, ?, ?)`,
+           VALUES (?, ?, ?, ?, 0, ?, ?)`,
         )
         .run(
           "usr_late",
           "late",
           "Late User",
-          hashPassword("password123"),
+          hashPassword("other-pass-456"),
           "2025-01-02T00:00:00.000Z",
           "2025-01-02T00:00:00.000Z",
+        );
+      legacyDb
+        .prepare(
+          `INSERT INTO environment_links (
+             environment_id, user_id, label, http_base_url, ws_base_url, provider_kind,
+             environment_public_key, environment_credential_hash, linked_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "env_legacy_host",
+          "usr_late",
+          "Legacy Host",
+          envOrigin,
+          envOrigin.replace("http", "ws"),
+          "manual",
+          envKeys.publicKeyPem,
+          "hash_legacy",
+          "2025-01-03T00:00:00.000Z",
+          "2025-01-03T00:00:00.000Z",
         );
       legacyDb.close();
 
-      // Boot server without initUsername -> earliest active user should be promoted to admin
+      // Boot migrated server WITHOUT relayToken -> adopts usr_early id and password_hash
       const relay = createSelfHostedRelayServer({ dbPath });
+      relayMintPubKey = relay.mintKeys.publicKeyPem;
+      await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
+      relayOrigin = `http://127.0.0.1:${relay.server.address().port}`;
       try {
-        const early = relay.store.getUserByUsername("early");
-        const late = relay.store.getUserByUsername("late");
-        NodeAssert.equal(early.role, "admin");
-        NodeAssert.equal(late.role, "user");
+        NodeAssert.equal(relay.workspaceId, "usr_early");
+        NodeAssert.equal(relay.generatedToken, null);
 
-        // Last active admin guardrails on store
-        NodeAssert.throws(
-          () => relay.store.updateUser(early.id, { role: "user" }),
-          /last active admin/i,
+        // Login with migrated legacy password works and creates refresh_token under FK constraints
+        const login = await loginWithToken(relayOrigin, "legacy-pass-123", "Migrated Browser");
+        NodeAssert.equal(login.status, 200);
+        const token = login.json.accessToken;
+
+        // Probing legacy host uses link.userId ("usr_late") as proof.sub
+        const probeRes = await fetch(
+          `${relayOrigin}/admin/api/environments/env_legacy_host/probe`,
+          { method: "POST", headers: { Authorization: `Bearer ${token}` } },
         );
-        NodeAssert.throws(
-          () => relay.store.updateUser(early.id, { disabled: true }),
-          /last active admin/i,
-        );
-        NodeAssert.throws(() => relay.store.deleteUser("early"), /last active admin/i);
-        NodeAssert.throws(() => relay.store.deleteUserById(early.id), /last active admin/i);
+        NodeAssert.equal(probeRes.status, 200);
+        const probe = await probeRes.json();
+        NodeAssert.equal(probe.status, "online");
+        NodeAssert.equal(observedHealthSub, "usr_late");
+
+        // Upserting a mobile device under FK constraints also succeeds
+        relay.store.upsertMobileDevice({
+          deviceId: "dev_after_mig",
+          label: "Phone",
+          platform: "ios",
+          iosMajorVersion: 18,
+          appVersion: "1.0.0",
+        });
+        NodeAssert.equal(relay.store.listMobileDevices().length, 1);
       } finally {
         await relay.close();
       }
 
-      // CLI user role & user list commands
-      const promoteOut = NodeChildProcess.execFileSync(
+      // Restarting with a different RELAY_TOKEN env does NOT overwrite already-set token hash
+      const restarted = createSelfHostedRelayServer({
+        dbPath,
+        relayToken: "should-not-overwrite",
+      });
+      try {
+        NodeAssert.equal(restarted.store.verifyRelayToken("legacy-pass-123"), true);
+        NodeAssert.equal(restarted.store.verifyRelayToken("should-not-overwrite"), false);
+      } finally {
+        await restarted.close();
+      }
+
+      // CLI: token set, env list, logs
+      const setOut = NodeChildProcess.execFileSync(
         process.execPath,
-        [cliPath, "user", "role", "late", "admin"],
+        [cliPath, "token", "set", "cli-updated-token-99"],
         { env: { ...process.env, DB_PATH: dbPath }, encoding: "utf8" },
       );
-      NodeAssert.match(promoteOut, /late -> admin/);
+      NodeAssert.match(setOut, /Updated relay access token/);
 
-      const listOut = NodeChildProcess.execFileSync(process.execPath, [cliPath, "user", "list"], {
+      const envOut = NodeChildProcess.execFileSync(process.execPath, [cliPath, "env", "list"], {
         env: { ...process.env, DB_PATH: dbPath },
         encoding: "utf8",
       });
-      NodeAssert.match(listOut, /early\tadmin\tactive/);
-      NodeAssert.match(listOut, /late\tadmin\tactive/);
+      NodeAssert.match(envOut, /Legacy Host\t.*\tenv_legacy_host/);
+
+      const logsOut = NodeChildProcess.execFileSync(process.execPath, [cliPath, "logs", "all", "10"], {
+        env: { ...process.env, DB_PATH: dbPath },
+        encoding: "utf8",
+      });
+      NodeAssert.match(logsOut, /auth\.login/);
+
+      // Verify CLI-updated token works
+      const verifyRelay = createSelfHostedRelayServer({ dbPath });
+      try {
+        NodeAssert.equal(verifyRelay.store.verifyRelayToken("cli-updated-token-99"), true);
+        NodeAssert.equal(verifyRelay.store.verifyRelayToken("legacy-pass-123"), false);
+      } finally {
+        await verifyRelay.close();
+      }
     } finally {
+      await new Promise((resolve) => mockEnvServer.close(resolve));
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
   },
 );
 
 NodeTest.test(
-  "admin API RBAC, users, environments probe/unlink, devices, sessions, and audit logs export",
+  "admin API overview, host probe/unlink, device removal, session revoke, token rotate, logs export, and /admin/api/users 404",
   async () => {
     const relay = createSelfHostedRelayServer({
       dbPath: ":memory:",
-      initUsername: "admin",
-      initPassword: "admin-password",
-      initDisplayName: "Admin User",
+      relayToken: "admin-relay-token",
     });
     await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
     const relayOrigin = `http://127.0.0.1:${relay.server.address().port}`;
 
-    // Mock healthy environment server
     const envKeys = generateEd25519KeyPair();
     const mockEnvServer = NodeHttp.createServer(async (req, res) => {
       const chunks = [];
@@ -437,27 +671,27 @@ NodeTest.test(
           publicKeyPem: relay.mintKeys.publicKeyPem,
           expectedTyp: "t3-cloud-health+jwt",
           expectedIssuer: relayOrigin,
-          expectedAudience: "t3-env:env_admin_host",
+          expectedAudience: "t3-env:env_online_host",
         });
         const proof = signEd25519Jwt({
           privateKeyPem: envKeys.privateKeyPem,
           typ: "t3-env-health+jwt",
           payload: {
-            iss: "t3-env:env_admin_host",
+            iss: "t3-env:env_online_host",
             aud: relayOrigin,
-            sub: "env_admin_host",
+            sub: "env_online_host",
             jti: NodeCrypto.randomUUID(),
             iat: now,
             exp: now + 300,
-            environmentId: "env_admin_host",
+            environmentId: "env_online_host",
             requestNonce: verified.payload.nonce,
             status: "online",
-            descriptor: { environmentId: "env_admin_host", label: "Admin Host" },
+            descriptor: { environmentId: "env_online_host", label: "Online Host" },
             checkedAt: new Date().toISOString(),
           },
         });
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ environmentId: "env_admin_host", status: "online", proof }));
+        res.end(JSON.stringify({ environmentId: "env_online_host", status: "online", proof }));
         return;
       }
       res.writeHead(404);
@@ -471,282 +705,177 @@ NodeTest.test(
       const unauth = await fetch(`${relayOrigin}/admin/api/overview`);
       NodeAssert.equal(unauth.status, 401);
 
-      // Admin login returns role: "admin"
-      const adminLogin = await loginUser(relayOrigin, "admin", "admin-password", "Admin Mac");
-      NodeAssert.equal(adminLogin.status, 200);
-      NodeAssert.equal(adminLogin.json.user.role, "admin");
-      const adminToken = adminLogin.json.accessToken;
-      const adminId = adminLogin.json.user.id;
+      // Login two sessions
+      const session1 = await loginWithToken(relayOrigin, "admin-relay-token", "Desktop Console");
+      NodeAssert.equal(session1.status, 200);
+      const token = session1.json.accessToken;
 
-      // /v1/self-auth/me includes role
+      const session2 = await loginWithToken(relayOrigin, "admin-relay-token", "Mobile App");
+      NodeAssert.equal(session2.status, 200);
+
+      // /admin/api/users is completely removed (404)
+      const usersRoute = await fetch(`${relayOrigin}/admin/api/users`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      NodeAssert.equal(usersRoute.status, 404);
+
+      // /v1/self-auth/me returns shared server user payload
       const meRes = await fetch(`${relayOrigin}/v1/self-auth/me`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       NodeAssert.equal(meRes.status, 200);
-      NodeAssert.equal((await meRes.json()).user.role, "admin");
+      const meJson = await meRes.json();
+      NodeAssert.equal(meJson.user.id, relay.workspaceId);
+      NodeAssert.equal(meJson.user.username, "self-hosted");
 
-      // Admin creates normal user bob
-      const createBobRes = await fetch(`${relayOrigin}/admin/api/users`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: "bob",
-          password: "bob-password",
-          displayName: "Bob Dev",
-          role: "user",
-        }),
-      });
-      NodeAssert.equal(createBobRes.status, 201);
-      const bob = (await createBobRes.json()).user;
-      NodeAssert.equal(bob.role, "user");
-
-      // Duplicate user returns 409
-      const dupRes = await fetch(`${relayOrigin}/admin/api/users`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "bob", password: "bob-password" }),
-      });
-      NodeAssert.equal(dupRes.status, 409);
-
-      // Self-demote, self-disable, self-delete blocked (400)
-      const selfDemote = await fetch(`${relayOrigin}/admin/api/users/${adminId}`, {
-        method: "PATCH",
-        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ role: "user" }),
-      });
-      NodeAssert.equal(selfDemote.status, 400);
-
-      const selfDisable = await fetch(`${relayOrigin}/admin/api/users/${adminId}`, {
-        method: "PATCH",
-        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ disabled: true }),
-      });
-      NodeAssert.equal(selfDisable.status, 400);
-
-      const selfDelete = await fetch(`${relayOrigin}/admin/api/users/${adminId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      NodeAssert.equal(selfDelete.status, 400);
-
-      // Bob logs in
-      const bobLogin = await loginUser(relayOrigin, "bob", "bob-password", "Bob iPhone");
-      NodeAssert.equal(bobLogin.status, 200);
-      NodeAssert.equal(bobLogin.json.user.role, "user");
-      const bobToken = bobLogin.json.accessToken;
-      const bobRefresh = bobLogin.json.refreshToken;
-
-      // Normal user gets 403 on admin-only user endpoints
-      const bobUsersRes = await fetch(`${relayOrigin}/admin/api/users`, {
-        headers: { Authorization: `Bearer ${bobToken}` },
-      });
-      NodeAssert.equal(bobUsersRes.status, 403);
-
-      // Seed environments and devices for both admin and bob
+      // Seed environments and devices
       relay.store.upsertEnvironmentLink({
-        environmentId: "env_admin_host",
-        userId: adminId,
-        label: "Admin Host",
+        environmentId: "env_online_host",
+        label: "Online Host",
         httpBaseUrl: envOrigin,
         wsBaseUrl: envOrigin.replace("http", "ws"),
         providerKind: "manual",
         environmentPublicKey: envKeys.publicKeyPem,
       });
       relay.store.upsertEnvironmentLink({
-        environmentId: "env_bob_offline",
-        userId: bob.id,
-        label: "Bob Offline Host",
+        environmentId: "env_offline_host",
+        label: "Offline Host",
         httpBaseUrl: "http://127.0.0.1:1",
         wsBaseUrl: "ws://127.0.0.1:1",
         providerKind: "manual",
         environmentPublicKey: envKeys.publicKeyPem,
       });
-      relay.store.upsertMobileDevice(adminId, {
-        deviceId: "dev_admin_1",
-        label: "Admin iPhone",
+      relay.store.upsertMobileDevice({
+        deviceId: "dev_ios_1",
+        label: "iPhone 16",
         platform: "ios",
         iosMajorVersion: 18,
         appVersion: "1.0.0",
       });
-      relay.store.upsertMobileDevice(bob.id, {
-        deviceId: "dev_bob_1",
-        label: "Bob Pixel",
+      relay.store.upsertMobileDevice({
+        deviceId: "dev_android_1",
+        label: "Pixel 9",
         platform: "android",
         androidApiLevel: 35,
         appVersion: "1.0.1",
       });
 
-      // Environments scoping: admin sees 2, bob sees 1
-      const adminEnvs = await (
+      // Environments list
+      const envsJson = await (
         await fetch(`${relayOrigin}/admin/api/environments`, {
-          headers: { Authorization: `Bearer ${adminToken}` },
+          headers: { Authorization: `Bearer ${token}` },
         })
       ).json();
-      NodeAssert.equal(adminEnvs.environments.length, 2);
+      NodeAssert.equal(envsJson.environments.length, 2);
+      NodeAssert.equal("username" in envsJson.environments[0], false);
 
-      const bobEnvs = await (
-        await fetch(`${relayOrigin}/admin/api/environments`, {
-          headers: { Authorization: `Bearer ${bobToken}` },
-        })
-      ).json();
-      NodeAssert.equal(bobEnvs.environments.length, 1);
-      NodeAssert.equal(bobEnvs.environments[0].environmentId, "env_bob_offline");
-
-      // Bob cannot probe or delete admin's environment (403)
-      const bobProbeAdmin = await fetch(
-        `${relayOrigin}/admin/api/environments/env_admin_host/probe`,
-        {
+      // Probe online & offline
+      const probeOnline = await (
+        await fetch(`${relayOrigin}/admin/api/environments/env_online_host/probe`, {
           method: "POST",
-          headers: { Authorization: `Bearer ${bobToken}` },
-        },
-      );
-      NodeAssert.equal(bobProbeAdmin.status, 403);
-
-      const bobDeleteAdminEnv = await fetch(
-        `${relayOrigin}/admin/api/environments/env_admin_host`,
-        {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${bobToken}` },
-        },
-      );
-      NodeAssert.equal(bobDeleteAdminEnv.status, 403);
-
-      // Admin probes live host -> online with latencyMs
-      const probeOnlineRes = await fetch(
-        `${relayOrigin}/admin/api/environments/env_admin_host/probe`,
-        { method: "POST", headers: { Authorization: `Bearer ${adminToken}` } },
-      );
-      NodeAssert.equal(probeOnlineRes.status, 200);
-      const probeOnline = await probeOnlineRes.json();
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      ).json();
       NodeAssert.equal(probeOnline.status, "online");
       NodeAssert.equal(typeof probeOnline.latencyMs, "number");
-      NodeAssert.ok(probeOnline.checkedAt);
 
-      // Bob probes unreachable host -> offline with endpointFailure
-      const probeOfflineRes = await fetch(
-        `${relayOrigin}/admin/api/environments/env_bob_offline/probe`,
-        { method: "POST", headers: { Authorization: `Bearer ${bobToken}` } },
-      );
-      NodeAssert.equal(probeOfflineRes.status, 200);
-      const probeOffline = await probeOfflineRes.json();
+      const probeOffline = await (
+        await fetch(`${relayOrigin}/admin/api/environments/env_offline_host/probe`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      ).json();
       NodeAssert.equal(probeOffline.status, "offline");
       NodeAssert.ok(probeOffline.endpointFailure);
 
-      // Admin unlinks Bob's environment
-      const unlinkRes = await fetch(`${relayOrigin}/admin/api/environments/env_bob_offline`, {
+      // Unlink environment
+      const unlinkRes = await fetch(`${relayOrigin}/admin/api/environments/env_offline_host`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       NodeAssert.equal(unlinkRes.status, 200);
-      NodeAssert.equal(relay.store.getEnvironmentLinkById("env_bob_offline"), null);
+      NodeAssert.equal(relay.store.getEnvironmentLinkById("env_offline_host"), null);
 
-      // Devices scoping + deletion
-      const adminDevices = await (
+      // Devices list & removal (both /admin/api/devices/:deviceId and legacy alias)
+      const devicesJson = await (
         await fetch(`${relayOrigin}/admin/api/devices`, {
-          headers: { Authorization: `Bearer ${adminToken}` },
+          headers: { Authorization: `Bearer ${token}` },
         })
       ).json();
-      NodeAssert.equal(adminDevices.devices.length, 2);
+      NodeAssert.equal(devicesJson.devices.length, 2);
 
-      const bobDevices = await (
-        await fetch(`${relayOrigin}/admin/api/devices`, {
-          headers: { Authorization: `Bearer ${bobToken}` },
-        })
-      ).json();
-      NodeAssert.equal(bobDevices.devices.length, 1);
-      NodeAssert.equal(bobDevices.devices[0].deviceId, "dev_bob_1");
+      const delDev1 = await fetch(`${relayOrigin}/admin/api/devices/dev_android_1`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      NodeAssert.equal(delDev1.status, 200);
 
-      // Bob cannot delete admin's device
-      const bobDelAdminDev = await fetch(
-        `${relayOrigin}/admin/api/devices/${adminId}/dev_admin_1`,
-        { method: "DELETE", headers: { Authorization: `Bearer ${bobToken}` } },
+      const delDev2 = await fetch(
+        `${relayOrigin}/admin/api/devices/${relay.workspaceId}/dev_ios_1`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        },
       );
-      NodeAssert.equal(bobDelAdminDev.status, 403);
+      NodeAssert.equal(delDev2.status, 200);
 
-      // Bob deletes own device
-      const bobDelOwnDev = await fetch(`${relayOrigin}/admin/api/devices/${bob.id}/dev_bob_1`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${bobToken}` },
-      });
-      NodeAssert.equal(bobDelOwnDev.status, 200);
-
-      // Sessions list & kick
-      const adminSessions = await (
-        await fetch(`${relayOrigin}/admin/api/sessions`, {
-          headers: { Authorization: `Bearer ${adminToken}` },
+      const remainingDevs = await (
+        await fetch(`${relayOrigin}/admin/api/devices`, {
+          headers: { Authorization: `Bearer ${token}` },
         })
       ).json();
-      NodeAssert.equal(adminSessions.sessions.length, 2);
-      const bobSession = adminSessions.sessions.find((s) => s.userId === bob.id);
-      const adminSession = adminSessions.sessions.find((s) => s.userId === adminId);
-      NodeAssert.ok(bobSession);
-      NodeAssert.ok(adminSession);
+      NodeAssert.equal(remainingDevs.devices.length, 0);
 
-      // Bob cannot kick admin's session
-      const bobKickAdmin = await fetch(`${relayOrigin}/admin/api/sessions/${adminSession.id}`, {
+      // Sessions list & revoke
+      const sessionsJson = await (
+        await fetch(`${relayOrigin}/admin/api/sessions`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      ).json();
+      NodeAssert.equal(sessionsJson.sessions.length, 2);
+      const mobileSession = sessionsJson.sessions.find((s) => s.deviceLabel === "Mobile App");
+      NodeAssert.ok(mobileSession);
+
+      const kickRes = await fetch(`${relayOrigin}/admin/api/sessions/${mobileSession.id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${bobToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
-      NodeAssert.equal(bobKickAdmin.status, 404);
+      NodeAssert.equal(kickRes.status, 200);
 
-      // Admin kicks Bob's session -> Bob's refresh token immediately fails
-      const adminKickBob = await fetch(`${relayOrigin}/admin/api/sessions/${bobSession.id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      NodeAssert.equal(adminKickBob.status, 200);
-
-      const bobRefreshAfterKick = await fetch(`${relayOrigin}/v1/self-auth/refresh`, {
+      const mobileRefresh = await fetch(`${relayOrigin}/v1/self-auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken: bobRefresh }),
+        body: JSON.stringify({ refreshToken: session2.json.refreshToken }),
       });
-      NodeAssert.equal(bobRefreshAfterKick.status, 401);
+      NodeAssert.equal(mobileRefresh.status, 401);
 
-      // Admin resets Bob's password
-      const resetPwdRes = await fetch(`${relayOrigin}/admin/api/users/${bob.id}/password`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ newPassword: "new-bob-password" }),
-      });
-      NodeAssert.equal(resetPwdRes.status, 200);
-      const bobNewLogin = await loginUser(relayOrigin, "bob", "new-bob-password");
-      NodeAssert.equal(bobNewLogin.status, 200);
-
-      // Add log with special CSV characters (comma & quotes) to verify RFC-4180 export + search
+      // Audit logs filter, search, pagination, CSV & JSON export
       relay.store.appendAuditLog({
         category: "auth",
         event: "custom_note",
         outcome: "fail",
-        userId: bob.id,
-        username: "bob",
         ip: "10.0.0.9",
         target: 'Host, "Alpha"',
         detail: "line1, 100%_check",
       });
 
-      // Audit log filtering, search, pagination
       const failLogs = await (
         await fetch(
           `${relayOrigin}/admin/api/logs?outcome=fail&q=${encodeURIComponent("100%_check")}`,
-          {
-            headers: { Authorization: `Bearer ${adminToken}` },
-          },
+          { headers: { Authorization: `Bearer ${token}` } },
         )
       ).json();
       NodeAssert.equal(failLogs.total, 1);
-      NodeAssert.equal(failLogs.logs.length, 1);
       NodeAssert.equal(failLogs.logs[0].event, "custom_note");
 
-      // Pagination check
       const page1 = await (
         await fetch(`${relayOrigin}/admin/api/logs?limit=2&offset=0`, {
-          headers: { Authorization: `Bearer ${adminToken}` },
+          headers: { Authorization: `Bearer ${token}` },
         })
       ).json();
       const page2 = await (
         await fetch(`${relayOrigin}/admin/api/logs?limit=2&offset=2`, {
-          headers: { Authorization: `Bearer ${adminToken}` },
+          headers: { Authorization: `Bearer ${token}` },
         })
       ).json();
       NodeAssert.ok(page1.total >= 4);
@@ -754,19 +883,9 @@ NodeTest.test(
       NodeAssert.equal(page2.logs.length, 2);
       NodeAssert.notEqual(page1.logs[0].id, page2.logs[0].id);
 
-      // Normal user log scoping ignores ?userId=<adminId>
-      const bobScopedLogs = await (
-        await fetch(`${relayOrigin}/admin/api/logs?userId=${adminId}`, {
-          headers: { Authorization: `Bearer ${bobNewLogin.json.accessToken}` },
-        })
-      ).json();
-      NodeAssert.ok(bobScopedLogs.logs.length > 0);
-      NodeAssert.ok(bobScopedLogs.logs.every((l) => l.userId === bob.id));
-
-      // CSV export (UTF-8 BOM + RFC-4180 quoting)
       const csvRes = await fetch(
         `${relayOrigin}/admin/api/logs/export?format=csv&q=${encodeURIComponent("Alpha")}`,
-        { headers: { Authorization: `Bearer ${adminToken}` } },
+        { headers: { Authorization: `Bearer ${token}` } },
       );
       NodeAssert.equal(csvRes.status, 200);
       NodeAssert.equal(
@@ -776,51 +895,43 @@ NodeTest.test(
       const csvBuf = Buffer.from(await csvRes.arrayBuffer());
       NodeAssert.deepEqual(Array.from(csvBuf.subarray(0, 3)), [0xef, 0xbb, 0xbf]);
       const csvText = csvBuf.toString("utf8");
-      NodeAssert.ok(csvText.startsWith("\uFEFFid,createdAt,category,event,outcome,"));
+      NodeAssert.ok(csvText.startsWith("\uFEFFid,createdAt,category,event,outcome,ip,target,detail"));
       NodeAssert.ok(csvText.includes('"Host, ""Alpha"""'));
       NodeAssert.ok(csvText.includes('"line1, 100%_check"'));
 
       const jsonExportRes = await fetch(
         `${relayOrigin}/admin/api/logs/export?format=json&outcome=fail`,
-        { headers: { Authorization: `Bearer ${adminToken}` } },
+        { headers: { Authorization: `Bearer ${token}` } },
       );
       NodeAssert.equal(jsonExportRes.status, 200);
-      NodeAssert.equal(
-        jsonExportRes.headers.get("content-disposition"),
-        'attachment; filename="t3-relay-logs.json"',
-      );
       const jsonExport = await jsonExportRes.json();
-      NodeAssert.ok(Array.isArray(jsonExport.logs));
       NodeAssert.ok(jsonExport.logs.every((l) => l.outcome === "fail"));
 
-      const overviewRes = await fetch(`${relayOrigin}/admin/api/overview`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      NodeAssert.equal(overviewRes.status, 200);
-      const overview = await overviewRes.json();
-      NodeAssert.equal(overview.user.role, "admin");
-      NodeAssert.equal(overview.counts.users, 2);
+      // Overview shape (no users/activeUsers)
+      const overview = await (
+        await fetch(`${relayOrigin}/admin/api/overview`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      ).json();
+      NodeAssert.equal(overview.issuer, relayOrigin);
+      NodeAssert.equal(overview.workspaceId, relay.workspaceId);
+      NodeAssert.equal("users" in overview.counts, false);
+      NodeAssert.equal("activeUsers" in overview.counts, false);
       NodeAssert.equal(overview.counts.environments, 1);
-      NodeAssert.equal(overview.counts.devices, 1);
+      NodeAssert.equal(overview.counts.devices, 0);
+      NodeAssert.equal(overview.counts.activeSessions, 1);
 
-      // Disable user revokes refresh tokens and blocks further API access
-      const disableBob = await fetch(`${relayOrigin}/admin/api/users/${bob.id}`, {
-        method: "PATCH",
-        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ disabled: true }),
+      // Admin API token rotation
+      const rotateAdmin = await fetch(`${relayOrigin}/admin/api/token`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentToken: "admin-relay-token",
+          newToken: "rotated-admin-token-42",
+        }),
       });
-      NodeAssert.equal(disableBob.status, 200);
-      const bobAfterDisable = await fetch(`${relayOrigin}/admin/api/overview`, {
-        headers: { Authorization: `Bearer ${bobNewLogin.json.accessToken}` },
-      });
-      NodeAssert.equal(bobAfterDisable.status, 401);
-
-      const deleteBob = await fetch(`${relayOrigin}/admin/api/users/${bob.id}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      NodeAssert.equal(deleteBob.status, 200);
-      NodeAssert.equal(relay.store.getUserById(bob.id), null);
+      NodeAssert.equal(rotateAdmin.status, 200);
+      NodeAssert.equal((await loginWithToken(relayOrigin, "rotated-admin-token-42")).status, 200);
     } finally {
       await new Promise((resolve) => mockEnvServer.close(resolve));
       await relay.close();
@@ -835,7 +946,6 @@ NodeTest.test(
     const releasesDir = NodePath.join(tmpDir, "releases");
     NodeFS.mkdirSync(releasesDir, { recursive: true });
 
-    // Active & historical Android APKs
     NodeFS.writeFileSync(
       NodePath.join(releasesDir, "t3code-nitro-nightly-0.2.0-arm64-release.apk"),
       "apk-v2-bytes",
@@ -856,7 +966,6 @@ NodeTest.test(
       }),
     );
 
-    // Active & historical macOS DMG + companions
     NodeFS.writeFileSync(NodePath.join(releasesDir, "T3-Code-0.2.0-arm64.dmg"), "dmg-v2");
     NodeFS.writeFileSync(NodePath.join(releasesDir, "T3-Code-0.2.0-arm64.dmg.blockmap"), "bm-v2");
     NodeFS.writeFileSync(NodePath.join(releasesDir, "T3-Code-0.2.0-arm64.zip"), "zip-v2");
@@ -875,18 +984,14 @@ NodeTest.test(
     const relay = createSelfHostedRelayServer({
       dbPath: ":memory:",
       releasesDir,
-      initUsername: "admin",
-      initPassword: "admin-password",
+      relayToken: "releases-token-123",
     });
-    relay.store.createUser({ username: "viewer", password: "viewer-password", role: "user" });
     await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${relay.server.address().port}`;
 
     try {
-      const adminToken = (await loginUser(origin, "admin", "admin-password")).json.accessToken;
-      const viewerToken = (await loginUser(origin, "viewer", "viewer-password")).json.accessToken;
+      const token = (await loginWithToken(origin, "releases-token-123")).json.accessToken;
 
-      // Trigger 1 symlink download + 1 direct download of active APK
       const symDl = await fetch(`${origin}/releases/t3code-nitro-nightly-latest-arm64-release.apk`);
       NodeAssert.equal(symDl.status, 200);
       await symDl.text();
@@ -897,9 +1002,8 @@ NodeTest.test(
       NodeAssert.equal(directDl.status, 200);
       await directDl.text();
 
-      // GET /admin/api/releases as admin
       const relRes = await fetch(`${origin}/admin/api/releases`, {
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       NodeAssert.equal(relRes.status, 200);
       const relJson = await relRes.json();
@@ -929,26 +1033,6 @@ NodeTest.test(
         "T3-Code-0.2.0-arm64.zip.blockmap",
       ]);
 
-      const oldDmg = relJson.releases.find((r) => r.fileName === "T3-Code-0.1.0-arm64.dmg");
-      NodeAssert.ok(oldDmg);
-      NodeAssert.equal(oldDmg.isLatest, false);
-      NodeAssert.equal(oldDmg.protected, false);
-
-      // Viewer sees canDelete: false and gets 403 on DELETE
-      const viewerRel = await (
-        await fetch(`${origin}/admin/api/releases`, {
-          headers: { Authorization: `Bearer ${viewerToken}` },
-        })
-      ).json();
-      NodeAssert.equal(viewerRel.canDelete, false);
-
-      const viewerDel = await fetch(`${origin}/admin/api/releases/T3-Code-0.1.0-arm64.dmg`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${viewerToken}` },
-      });
-      NodeAssert.equal(viewerDel.status, 403);
-
-      // Admin blocked from deleting active latest APK, active DMG, symlink, or feed files
       for (const protectedTarget of [
         "t3code-nitro-nightly-0.2.0-arm64-release.apk",
         "t3code-nitro-nightly-latest-arm64-release.apk",
@@ -959,15 +1043,14 @@ NodeTest.test(
       ]) {
         const blocked = await fetch(
           `${origin}/admin/api/releases/${encodeURIComponent(protectedTarget)}`,
-          { method: "DELETE", headers: { Authorization: `Bearer ${adminToken}` } },
+          { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
         );
         NodeAssert.equal(blocked.status, 403, `Expected 403 for ${protectedTarget}`);
       }
 
-      // Admin deletes historical macOS DMG + all 3 companion files
       const delOldDmgRes = await fetch(`${origin}/admin/api/releases/T3-Code-0.1.0-arm64.dmg`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${adminToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       });
       NodeAssert.equal(delOldDmgRes.status, 200);
       const delOldDmg = await delOldDmgRes.json();
@@ -982,7 +1065,6 @@ NodeTest.test(
         NodeAssert.equal(NodeFS.existsSync(NodePath.join(releasesDir, removed)), false);
       }
 
-      // Verify release.delete audit entry recorded
       const releaseLogs = relay.store.listAuditLogs({ category: "release" });
       NodeAssert.equal(releaseLogs.length, 1);
       NodeAssert.equal(releaseLogs[0].event, "delete");
@@ -995,7 +1077,7 @@ NodeTest.test(
 );
 
 NodeTest.test(
-  "static /admin SPA serving, immutable assets, SPA fallback, and path traversal rejection",
+  "static /admin SPA serving, immutable assets, SPA fallback, path traversal rejection, and auto-generated token",
   async () => {
     const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-relay-spa-"));
     const publicDir = NodePath.join(tmpDir, "admin");
@@ -1008,6 +1090,7 @@ NodeTest.test(
     NodeFS.writeFileSync(NodePath.join(publicDir, "assets", "app.js"), "console.log('admin');");
     NodeFS.writeFileSync(NodePath.join(publicDir, "assets", "style.css"), "body{}");
 
+    // No relayToken -> auto-generates 24-char token
     const relay = createSelfHostedRelayServer({
       dbPath: ":memory:",
       publicDir,
@@ -1016,36 +1099,33 @@ NodeTest.test(
     const origin = `http://127.0.0.1:${relay.server.address().port}`;
 
     try {
-      // GET /admin -> 302 to /admin/
+      NodeAssert.ok(relay.generatedToken && relay.generatedToken.length === 24);
+      NodeAssert.equal((await loginWithToken(origin, relay.generatedToken)).status, 200);
+
       const redirectRes = await fetch(`${origin}/admin`, { redirect: "manual" });
       NodeAssert.equal(redirectRes.status, 302);
       NodeAssert.equal(redirectRes.headers.get("location"), "/admin/");
 
-      // GET /admin/ -> index.html with no-cache
       const indexRes = await fetch(`${origin}/admin/`);
       NodeAssert.equal(indexRes.status, 200);
       NodeAssert.match(indexRes.headers.get("content-type"), /text\/html/);
       NodeAssert.equal(indexRes.headers.get("cache-control"), "no-cache");
       NodeAssert.match(await indexRes.text(), /id='root'/);
 
-      // GET /admin/assets/app.js -> immutable cache + JS mime
       const jsRes = await fetch(`${origin}/admin/assets/app.js`);
       NodeAssert.equal(jsRes.status, 200);
       NodeAssert.match(jsRes.headers.get("content-type"), /application\/javascript/);
       NodeAssert.equal(jsRes.headers.get("cache-control"), "public, max-age=31536000, immutable");
       NodeAssert.equal(await jsRes.text(), "console.log('admin');");
 
-      // SPA client route -> index.html with no-cache
-      const spaRes = await fetch(`${origin}/admin/users/settings`);
+      const spaRes = await fetch(`${origin}/admin/devices`);
       NodeAssert.equal(spaRes.status, 200);
       NodeAssert.equal(spaRes.headers.get("cache-control"), "no-cache");
       NodeAssert.match(await spaRes.text(), /id='root'/);
 
-      // Missing asset with extension -> 404 (not index.html)
       const missingAsset = await fetch(`${origin}/admin/assets/does-not-exist.js`);
       NodeAssert.equal(missingAsset.status, 404);
 
-      // Path traversal blocked (403) using raw HTTP request so client doesn't normalize %2e%2e
       const port = relay.server.address().port;
       const traversal = await new Promise((resolve, reject) => {
         const req = NodeHttp.get(
@@ -1063,12 +1143,10 @@ NodeTest.test(
       NodeAssert.equal(traversal.status, 403);
       NodeAssert.doesNotMatch(traversal.body, /TOP_SECRET/);
 
-      // Unknown /admin/api/* returns JSON 404 (not SPA HTML)
       const unknownApi = await fetch(`${origin}/admin/api/unknown-route`);
       NodeAssert.equal(unknownApi.status, 404);
       NodeAssert.equal((await unknownApi.json()).code, "not_found");
 
-      // Missing publicDir returns friendly 404
       const noUiRelay = createSelfHostedRelayServer({
         dbPath: ":memory:",
         publicDir: NodePath.join(tmpDir, "missing-admin-dir"),

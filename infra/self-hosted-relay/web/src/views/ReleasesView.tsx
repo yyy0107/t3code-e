@@ -24,7 +24,6 @@ import {
 } from "../components/ui";
 import { formatBytes, useI18n, type TranslationKey } from "../i18n";
 import type {
-  AuthUser,
   ReleaseItem,
   ReleasePlatform,
   ReleasesResponse,
@@ -69,7 +68,7 @@ function resolveFullUrl(downloadUrl: string): string {
   return `${origin}${downloadUrl.startsWith("/") ? "" : "/"}${downloadUrl}`;
 }
 
-export function ReleasesView({ user }: { user: AuthUser }) {
+export function ReleasesView() {
   const { t, formatDateTime, formatRelativeTime } = useI18n();
   const { toast } = useToast();
 
@@ -121,10 +120,10 @@ export function ReleasesView({ user }: { user: AuthUser }) {
 
   const totalDownloads = useMemo(() => {
     if (!data) return 0;
-    return data.releases.reduce((acc, item) => acc + (item.downloadCount || 0), 0);
+    return data.releases.reduce((acc, item) => acc + (item.downloads || 0), 0);
   }, [data]);
 
-  const canAdminDelete = user.role === "admin" && !!data?.canDelete;
+  const canDelete = !!data?.canDelete;
 
   const handleCopy = async (key: string, downloadUrl: string) => {
     const ok = await copyToClipboard(resolveFullUrl(downloadUrl));
@@ -316,7 +315,7 @@ export function ReleasesView({ user }: { user: AuthUser }) {
                                   {formatRelativeTime(item.updatedAt)}
                                 </td>
                                 <td className="tabular-nums whitespace-nowrap px-3 py-3 font-medium text-zinc-800 dark:text-zinc-200">
-                                  {item.downloadCount}
+                                  {item.downloads ?? 0}
                                 </td>
                                 <td
                                   className="tabular-nums whitespace-nowrap px-3 py-3 text-zinc-500 dark:text-zinc-400"
@@ -356,7 +355,7 @@ export function ReleasesView({ user }: { user: AuthUser }) {
                                       <Download className="h-3 w-3" />
                                       {t("releases.download")}
                                     </a>
-                                    {canAdminDelete && (
+                                    {canDelete && (
                                       <Button
                                         variant="ghost"
                                         size="xs"

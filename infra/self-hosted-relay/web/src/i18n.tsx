@@ -33,7 +33,6 @@ const DICTIONARY = {
   "common.cancel": { zh: "取消", en: "Cancel" },
   "common.confirm": { zh: "确认", en: "Confirm" },
   "common.save": { zh: "保存", en: "Save" },
-  "common.create": { zh: "创建", en: "Create" },
   "common.delete": { zh: "删除", en: "Delete" },
   "common.close": { zh: "关闭", en: "Close" },
   "common.copy": { zh: "复制", en: "Copy" },
@@ -45,67 +44,57 @@ const DICTIONARY = {
   "common.unknown": { zh: "未知", en: "Unknown" },
   "common.actions": { zh: "操作", en: "Actions" },
   "common.status": { zh: "状态", en: "Status" },
-  "common.owner": { zh: "所属账号", en: "Owner" },
   "common.updatedAt": { zh: "更新时间", en: "Updated" },
   "common.createdAt": { zh: "创建时间", en: "Created" },
   "common.errorLoad": { zh: "加载数据失败", en: "Failed to load data" },
-  "common.sessionExpired": { zh: "登录已过期，请重新登录", en: "Session expired, please sign in again" },
+  "common.sessionExpired": { zh: "登录已过期，请重新输入访问令牌", en: "Session expired, please sign in again" },
   "common.themeLight": { zh: "浅色模式", en: "Light mode" },
   "common.themeDark": { zh: "深色模式", en: "Dark mode" },
   "common.collapseSidebar": { zh: "收起侧边栏", en: "Collapse sidebar" },
   "common.expandSidebar": { zh: "展开侧边栏", en: "Expand sidebar" },
   "common.openMenu": { zh: "打开导航菜单", en: "Open navigation menu" },
 
-  // Roles
-  "role.admin": { zh: "管理员", en: "Admin" },
-  "role.user": { zh: "普通用户", en: "User" },
-
   // Navigation
   "nav.overview": { zh: "概览", en: "Overview" },
   "nav.devices": { zh: "设备与会话", en: "Devices & Sessions" },
   "nav.logs": { zh: "审计日志", en: "Audit Logs" },
   "nav.releases": { zh: "安装包", en: "Releases" },
-  "nav.accounts": { zh: "账号管理", en: "Accounts" },
 
   // Auth & Header
   "auth.signIn": { zh: "登录", en: "Sign In" },
-  "auth.signingIn": { zh: "登录中…", en: "Signing in…" },
+  "auth.signingIn": { zh: "验证中…", en: "Signing in…" },
   "auth.signOut": { zh: "退出登录", en: "Sign Out" },
   "auth.signedOut": { zh: "已安全退出", en: "Signed out" },
-  "auth.username": { zh: "用户名", en: "Username" },
-  "auth.usernamePlaceholder": { zh: "请输入用户名", en: "Enter username" },
-  "auth.password": { zh: "密码", en: "Password" },
-  "auth.passwordPlaceholder": { zh: "请输入密码", en: "Enter password" },
+  "auth.token": { zh: "访问令牌", en: "Access Token" },
+  "auth.tokenPlaceholder": { zh: "请输入服务器 Access Token", en: "Enter server access token" },
   "auth.loginTitle": { zh: "登录 Relay 控制台", en: "Sign in to Relay Console" },
   "auth.loginDesc": {
-    zh: "使用您的自托管 Relay 账号登录以管理设备、日志和安装包。",
-    en: "Use your self-hosted Relay credentials to manage hosts, logs, and releases.",
+    zh: "输入当前自托管 Relay 服务器的访问令牌（RELAY_TOKEN），管理共享设备池、日志与安装包。",
+    en: "Enter this self-hosted Relay server's access token (RELAY_TOKEN) to manage devices, logs, and releases.",
   },
   "auth.relayServer": { zh: "中继节点", en: "Relay Server" },
-  "auth.loginError": { zh: "用户名或密码错误", en: "Invalid username or password" },
-  "auth.emptyCreds": { zh: "请输入用户名和密码", en: "Please enter both username and password" },
-  "auth.showPassword": { zh: "显示密码", en: "Show password" },
-  "auth.hidePassword": { zh: "隐藏密码", en: "Hide password" },
+  "auth.loginError": { zh: "访问令牌无效", en: "Invalid access token" },
+  "auth.emptyToken": { zh: "请输入访问令牌", en: "Please enter the access token" },
+  "auth.showToken": { zh: "显示令牌", en: "Show token" },
+  "auth.hideToken": { zh: "隐藏令牌", en: "Hide token" },
   "auth.verifying": { zh: "正在验证会话…", en: "Verifying session…" },
 
-  // Change password modal
-  "password.change": { zh: "修改密码", en: "Change Password" },
-  "password.current": { zh: "当前密码", en: "Current Password" },
-  "password.currentPlaceholder": { zh: "输入当前密码", en: "Enter current password" },
-  "password.new": { zh: "新密码", en: "New Password" },
-  "password.newPlaceholder": { zh: "输入新密码（至少 6 位）", en: "Enter new password (min 6 chars)" },
-  "password.confirm": { zh: "确认新密码", en: "Confirm New Password" },
-  "password.confirmPlaceholder": { zh: "再次输入新密码", en: "Re-enter new password" },
-  "password.mismatch": { zh: "两次输入的新密码不一致", en: "New passwords do not match" },
-  "password.tooShort": { zh: "新密码长度至少为 6 位", en: "Password must be at least 6 characters" },
-  "password.required": { zh: "请填写当前密码和新密码", en: "Please fill in current and new passwords" },
-  "password.updated": { zh: "密码已修改", en: "Password updated" },
+  // Change token modal
+  "token.change": { zh: "修改 Token", en: "Change Token" },
+  "token.current": { zh: "当前访问令牌", en: "Current Token" },
+  "token.currentPlaceholder": { zh: "输入当前访问令牌", en: "Enter current access token" },
+  "token.new": { zh: "新访问令牌", en: "New Token" },
+  "token.newPlaceholder": { zh: "输入新访问令牌（至少 6 位）", en: "Enter new access token (min 6 chars)" },
+  "token.confirm": { zh: "确认新访问令牌", en: "Confirm New Token" },
+  "token.confirmPlaceholder": { zh: "再次输入新访问令牌", en: "Re-enter new access token" },
+  "token.mismatch": { zh: "两次输入的新访问令牌不一致", en: "New access tokens do not match" },
+  "token.tooShort": { zh: "新访问令牌长度至少为 6 位", en: "Access token must be at least 6 characters" },
+  "token.required": { zh: "请填写当前访问令牌和新访问令牌", en: "Please fill in current and new tokens" },
+  "token.updated": { zh: "访问令牌已更新，其他终端会话已失效", en: "Access token updated; other sessions revoked" },
 
   // Overview
   "overview.title": { zh: "系统概览", en: "System Overview" },
   "overview.issuer": { zh: "签发源 (Issuer)", en: "Issuer" },
-  "overview.kpiUsers": { zh: "账号总数", en: "Total Accounts" },
-  "overview.kpiActiveUsers": { zh: "活跃启用", en: "active" },
   "overview.kpiHosts": { zh: "绑定电脑", en: "Linked Hosts" },
   "overview.kpiDevices": { zh: "移动设备", en: "Mobile Devices" },
   "overview.kpiSessions": { zh: "在线会话", en: "Active Sessions" },
@@ -128,10 +117,6 @@ const DICTIONARY = {
   "overview.recentEvents": { zh: "最近审计事件", en: "Recent Audit Events" },
   "overview.viewAllLogs": { zh: "查看全部日志", en: "View all logs" },
   "overview.noRecentEvents": { zh: "暂无最近审计记录", en: "No recent audit events" },
-  "overview.scopeNoteUser": {
-    zh: "当前为普通用户视图，仅展示您账号名下的数据。",
-    en: "Standard user view: showing resources owned by your account.",
-  },
 
   // Devices & Sessions
   "devices.title": { zh: "设备与会话", en: "Devices & Sessions" },
@@ -178,8 +163,8 @@ const DICTIONARY = {
   "mobile.remove": { zh: "移除", en: "Remove" },
   "mobile.emptyTitle": { zh: "暂无移动设备", en: "No mobile devices" },
   "mobile.emptyDesc": {
-    zh: "登录了 iOS 或 Android 客户端的设备会自动注册到这里。",
-    en: "iOS and Android clients signed in to this Relay will appear here.",
+    zh: "连接到该 Relay 的 iOS 或 Android 客户端设备会自动注册到这里。",
+    en: "iOS and Android clients connected to this Relay will appear here.",
   },
   "mobile.removeTitle": { zh: "移除移动设备", en: "Remove Mobile Device" },
   "mobile.removeMessage": {
@@ -190,7 +175,6 @@ const DICTIONARY = {
 
   // Active Sessions
   "sessions.deviceLabel": { zh: "登录终端", en: "Client / Device" },
-  "sessions.user": { zh: "用户", en: "Account" },
   "sessions.sessionId": { zh: "会话 ID", en: "Session ID" },
   "sessions.expiresAt": { zh: "过期时间", en: "Expires" },
   "sessions.kick": { zh: "踢下线", en: "Revoke" },
@@ -201,8 +185,8 @@ const DICTIONARY = {
   },
   "sessions.kickTitle": { zh: "强制下线会话", en: "Revoke Session" },
   "sessions.kickMessage": {
-    zh: "确定要撤销「{name}」的会话吗？该终端将需要重新登录。",
-    en: "Revoke session for \"{name}\"? That client will need to sign in again.",
+    zh: "确定要撤销「{name}」的会话吗？该终端将需要重新验证访问令牌。",
+    en: "Revoke session for \"{name}\"? That client will need to re-authenticate with the access token.",
   },
   "sessions.kicked": { zh: "会话已撤销", en: "Session revoked" },
 
@@ -219,8 +203,7 @@ const DICTIONARY = {
   "logs.outcome.all": { zh: "全部结果", en: "All" },
   "logs.outcome.ok": { zh: "成功", en: "OK" },
   "logs.outcome.fail": { zh: "失败", en: "Failed" },
-  "logs.searchPlaceholder": { zh: "搜索事件、用户名、IP 或目标…", en: "Search event, user, IP, or target…" },
-  "logs.allUsers": { zh: "全部用户", en: "All users" },
+  "logs.searchPlaceholder": { zh: "搜索事件、来源 IP、目标或详情…", en: "Search event, IP, target, or detail…" },
   "logs.autoRefresh": { zh: "5s 自动刷新", en: "Auto 5s" },
   "logs.exportCsv": { zh: "导出 CSV", en: "Export CSV" },
   "logs.exportJson": { zh: "导出 JSON", en: "Export JSON" },
@@ -230,9 +213,8 @@ const DICTIONARY = {
   "logs.colCategory": { zh: "分类", en: "Category" },
   "logs.colEvent": { zh: "事件", en: "Event" },
   "logs.colOutcome": { zh: "结果", en: "Outcome" },
-  "logs.colUser": { zh: "用户", en: "User" },
   "logs.colIp": { zh: "来源 IP", en: "IP" },
-  "logs.colTarget": { zh: "目标 / 详情", en: "Target / Detail" },
+  "logs.colTarget": { zh: "目标与详情", en: "Target & Detail" },
   "logs.emptyTitle": { zh: "没有匹配的审计日志", en: "No matching audit logs" },
   "logs.emptyDesc": {
     zh: "尝试放宽筛选条件或清空搜索关键词。",
@@ -288,43 +270,6 @@ const DICTIONARY = {
   "releases.emptyGroup": { zh: "该平台暂无安装包", en: "No builds for this platform" },
   "releases.feedsTitle": { zh: "自动更新清单 (Feeds)", en: "Update Feeds" },
   "releases.noFeeds": { zh: "暂无更新清单文件", en: "No update feed manifests" },
-
-  // Accounts (Admin only)
-  "accounts.title": { zh: "账号管理", en: "Account Management" },
-  "accounts.create": { zh: "新建账号", en: "New Account" },
-  "accounts.searchPlaceholder": { zh: "筛选用户名或显示名称…", en: "Filter by username or display name…" },
-  "accounts.colUser": { zh: "账号", en: "Account" },
-  "accounts.colRole": { zh: "角色", en: "Role" },
-  "accounts.colStatus": { zh: "状态", en: "Status" },
-  "accounts.colResources": { zh: "主机 / 设备 / 会话", en: "Hosts / Devices / Sessions" },
-  "accounts.statusActive": { zh: "正常", en: "Active" },
-  "accounts.statusDisabled": { zh: "已停用", en: "Disabled" },
-  "accounts.you": { zh: "当前账号", en: "You" },
-  "accounts.resetPassword": { zh: "重置密码", en: "Reset Password" },
-  "accounts.editAccount": { zh: "编辑账号", en: "Edit" },
-  "accounts.enable": { zh: "启用", en: "Enable" },
-  "accounts.disable": { zh: "停用", en: "Disable" },
-  "accounts.makeAdmin": { zh: "设为管理员", en: "Promote to Admin" },
-  "accounts.makeUser": { zh: "降为普通用户", en: "Set as User" },
-  "accounts.selfProtected": { zh: "不能对当前登录账号执行此操作", en: "Cannot perform this action on your own account" },
-  "accounts.lastAdminProtected": { zh: "至少保留一个处于启用状态的管理员账号", en: "At least one active admin account must remain" },
-  "accounts.emptyTitle": { zh: "暂无账号", en: "No accounts found" },
-  "accounts.emptyDesc": { zh: "点击右上角按钮创建新的 Relay 用户账号。", en: "Create a new Relay user account to get started." },
-  "accounts.createTitle": { zh: "新建 Relay 账号", en: "Create Relay Account" },
-  "accounts.displayName": { zh: "显示名称", en: "Display Name" },
-  "accounts.displayNamePlaceholder": { zh: "可选，例如：张三", en: "Optional, e.g. Alice" },
-  "accounts.usernameHint": { zh: "仅支持字母、数字、下划线或短横线", en: "Letters, numbers, underscores, or hyphens" },
-  "accounts.created": { zh: "账号「{name}」已创建", en: "Account \"{name}\" created" },
-  "accounts.updated": { zh: "账号已更新", en: "Account updated" },
-  "accounts.editTitle": { zh: "编辑账号「{name}」", en: "Edit Account \"{name}\"" },
-  "accounts.resetTitle": { zh: "重置密码 — {name}", en: "Reset Password — {name}" },
-  "accounts.resetDone": { zh: "已重置「{name}」的密码", en: "Password reset for \"{name}\"" },
-  "accounts.deleteTitle": { zh: "删除账号", en: "Delete Account" },
-  "accounts.deleteMessage": {
-    zh: "确定要删除账号「{name}」吗？该账号关联的会话与绑定信息将被一并清理。",
-    en: "Delete account \"{name}\"? All associated sessions and bindings will be removed.",
-  },
-  "accounts.deleted": { zh: "账号「{name}」已删除", en: "Account \"{name}\" deleted" },
 } as const;
 
 export type TranslationKey = keyof typeof DICTIONARY;
@@ -334,7 +279,6 @@ export function parseTimestamp(value: string | number | null | undefined): Date 
     return null;
   }
   if (typeof value === "number") {
-    // Handle Unix seconds vs milliseconds
     const ms = value < 1e12 ? value * 1000 : value;
     const d = new Date(ms);
     return Number.isNaN(d.getTime()) ? null : d;

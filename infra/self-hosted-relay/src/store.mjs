@@ -12,16 +12,6 @@ import {
   verifyPassword,
 } from "./crypto.mjs";
 
-function normalizeRole(role) {
-  const value = String(role || "user")
-    .trim()
-    .toLowerCase();
-  if (value !== "admin" && value !== "user") {
-    throw new Error(`Invalid role: ${role}. Must be 'admin' or 'user'.`);
-  }
-  return value;
-}
-
 function escapeLikePattern(value) {
   return String(value).replace(/[\\%_]/gu, "\\$&");
 }
@@ -44,20 +34,9 @@ export class RelayStore {
         value TEXT NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-        display_name TEXT NOT NULL,
-        password_hash TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'user',
-        disabled INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-
       CREATE TABLE IF NOT EXISTS refresh_tokens (
         id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
         token_hash TEXT NOT NULL UNIQUE,
         device_label TEXT,
         expires_at INTEGER NOT NULL,
@@ -67,14 +46,14 @@ export class RelayStore {
 
       CREATE TABLE IF NOT EXISTS link_challenges (
         challenge TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
         expires_at INTEGER NOT NULL,
         consumed_at TEXT
       );
 
       CREATE TABLE IF NOT EXISTS environment_links (
         environment_id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
         label TEXT NOT NULL,
         http_base_url TEXT NOT NULL,
         ws_base_url TEXT NOT NULL,
@@ -90,7 +69,7 @@ export class RelayStore {
 
       CREATE TABLE IF NOT EXISTS mobile_devices (
         device_id TEXT NOT NULL,
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
         label TEXT NOT NULL,
         platform TEXT NOT NULL,
         ios_major_version INTEGER,
@@ -122,10 +101,6 @@ export class RelayStore {
         ON audit_logs (category, id DESC);
     `);
 
-    const userCols = this.db.prepare("PRAGMA table_info(users)").all();
-    if (!userCols.some((col) => col.name === "role")) {
-      this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';");
-    }
     const envCols = this.db.prepare("PRAGMA table_info(environment_links)").all();
     if (!envCols.some((col) => col.name === "relay_issuer")) {
       this.db.exec("ALTER TABLE environment_links ADD COLUMN relay_issuer TEXT;");
@@ -134,6 +109,121 @@ export class RelayStore {
 
   close() {
     this.db.close();
+  }
+
+  hasLegacyUsersTable() {
+    const row = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+      .get();
+    return Boolean(row);
+  }
+
+  ensureLegacyWorkspaceUserRow(workspaceId) {
+    if (!this.hasLegacyUsersTable()) return;
+    const existing = this.db.prepare("SELECT id FROM users WHERE id = ?").get(workspaceId);
+    if (existing) return;
+    const now = new Date().toISOString();
+    const internalUsername = `workspace_${workspaceId.slice(-12)}`;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO users (id, username, display_name, password_hash, disabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?)`,
+      )
+      .run(workspaceId, internalUsername, "Self-Hosted Relay", hashPassword(randomToken(24)), now, now);
+  }
+
+  getOrCreateWorkspaceId() {
+    const existing = this.db.prepare("SELECT value FROM meta WHERE key = 'workspace_id'").get();
+    if (existing && existing.value) {
+      this.ensureLegacyWorkspaceUserRow(existing.value);
+      return existing.value;
+    }
+
+    let workspaceId = null;
+    if (this.hasLegacyUsersTable()) {
+      const legacyUser = this.db
+        .prepare("SELECT id FROM users ORDER BY created_at ASC LIMIT 1")
+        .get();
+      if (legacyUser && legacyUser.id) {
+        workspaceId = String(legacyUser.id);
+      }
+    }
+    if (!workspaceId) {
+      workspaceId = `ws_${NodeCrypto.randomUUID().replace(/-/g, "")}`;
+    }
+
+    this.ensureLegacyWorkspaceUserRow(workspaceId);
+    this.db
+      .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('workspace_id', ?)")
+      .run(workspaceId);
+    return workspaceId;
+  }
+
+  ensureRelayToken(configuredToken) {
+    const existing = this.db
+      .prepare("SELECT value FROM meta WHERE key = 'relay_token_hash'")
+      .get();
+    if (existing && existing.value) {
+      return { configured: true, generatedToken: null };
+    }
+
+    const trimmed =
+      configuredToken !== undefined && configuredToken !== null
+        ? String(configuredToken).trim()
+        : "";
+    if (trimmed) {
+      if (trimmed.length < 6) {
+        throw new Error("Access token must be at least 6 characters");
+      }
+      this.db
+        .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('relay_token_hash', ?)")
+        .run(hashPassword(trimmed));
+      return { configured: true, generatedToken: null };
+    }
+
+    if (this.hasLegacyUsersTable()) {
+      const legacyRow = this.db
+        .prepare(
+          `SELECT password_hash FROM users
+           WHERE password_hash IS NOT NULL AND password_hash != ''
+           ORDER BY created_at ASC LIMIT 1`,
+        )
+        .get();
+      if (legacyRow && legacyRow.password_hash) {
+        this.db
+          .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('relay_token_hash', ?)")
+          .run(String(legacyRow.password_hash));
+        return { configured: true, generatedToken: null };
+      }
+    }
+
+    const generatedToken = randomToken(18);
+    this.db
+      .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('relay_token_hash', ?)")
+      .run(hashPassword(generatedToken));
+    return { configured: true, generatedToken };
+  }
+
+  verifyRelayToken(token) {
+    if (!token) return false;
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'relay_token_hash'").get();
+    if (!row || !row.value) return false;
+    return verifyPassword(String(token), row.value);
+  }
+
+  updateRelayToken(newToken) {
+    const value = String(newToken ?? "").trim();
+    if (value.length < 6) {
+      throw new Error("Access token must be at least 6 characters");
+    }
+    this.db
+      .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('relay_token_hash', ?)")
+      .run(hashPassword(value));
+    const nowIso = new Date().toISOString();
+    this.db
+      .prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL")
+      .run(nowIso);
+    return true;
   }
 
   getOrCreateMintKeyPair() {
@@ -156,257 +246,8 @@ export class RelayStore {
     };
   }
 
-  countActiveAdmins() {
-    const row = this.db
-      .prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND disabled = 0")
-      .get();
-    return Number(row?.count || 0);
-  }
-
-  ensureInitialAdmin(preferredUsername = null) {
-    if (this.countActiveAdmins() > 0) {
-      return null;
-    }
-    const now = new Date().toISOString();
-    if (preferredUsername) {
-      const preferred = this.getUserByUsername(preferredUsername);
-      if (preferred && !preferred.disabled) {
-        this.db
-          .prepare("UPDATE users SET role = 'admin', updated_at = ? WHERE id = ?")
-          .run(now, preferred.id);
-        return this.getUserById(preferred.id);
-      }
-    }
-    const earliest = this.db
-      .prepare("SELECT id FROM users WHERE disabled = 0 ORDER BY created_at ASC LIMIT 1")
-      .get();
-    if (!earliest) {
-      return null;
-    }
-    this.db
-      .prepare("UPDATE users SET role = 'admin', updated_at = ? WHERE id = ?")
-      .run(now, earliest.id);
-    return this.getUserById(earliest.id);
-  }
-
-  createUser({ username, password, displayName, role = "user" }) {
-    const normalized = String(username || "").trim();
-    if (!normalized) throw new Error("Username is required");
-    if (!password || String(password).length < 6) {
-      throw new Error("Password must be at least 6 characters");
-    }
-    const normalizedRole = normalizeRole(role);
-    const now = new Date().toISOString();
-    const id = `usr_${NodeCrypto.randomUUID().replace(/-/g, "")}`;
-    const label = (displayName && String(displayName).trim()) || normalized;
-    const passwordHash = hashPassword(String(password));
-    this.db
-      .prepare(
-        `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(id, normalized, label, passwordHash, normalizedRole, now, now);
-    return {
-      id,
-      username: normalized,
-      displayName: label,
-      role: normalizedRole,
-      disabled: false,
-      createdAt: now,
-      updatedAt: now,
-    };
-  }
-
-  ensureUser({ username, password, displayName, role = "user" }) {
-    const existing = this.getUserByUsername(username);
-    if (existing) return existing;
-    return this.createUser({ username, password, displayName, role });
-  }
-
-  getUserByUsername(username) {
-    const row = this.db
-      .prepare(
-        `SELECT id, username, display_name, password_hash, role, disabled, created_at, updated_at
-         FROM users WHERE username = ?`,
-      )
-      .get(String(username).trim());
-    if (!row) return null;
-    return {
-      id: row.id,
-      username: row.username,
-      displayName: row.display_name,
-      passwordHash: row.password_hash,
-      role: row.role || "user",
-      disabled: row.disabled === 1,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-  }
-
-  getUserById(userId) {
-    const row = this.db
-      .prepare(
-        `SELECT id, username, display_name, role, disabled, created_at, updated_at
-         FROM users WHERE id = ?`,
-      )
-      .get(userId);
-    if (!row) return null;
-    return {
-      id: row.id,
-      username: row.username,
-      displayName: row.display_name,
-      role: row.role || "user",
-      disabled: row.disabled === 1,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-  }
-
-  listUsers() {
-    return this.db
-      .prepare(
-        `SELECT id, username, display_name, role, disabled, created_at, updated_at
-         FROM users ORDER BY created_at ASC`,
-      )
-      .all()
-      .map((row) => ({
-        id: row.id,
-        username: row.username,
-        displayName: row.display_name,
-        role: row.role || "user",
-        disabled: row.disabled === 1,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }));
-  }
-
-  listUsersDetailed() {
-    const nowSec = Math.floor(Date.now() / 1000);
-    return this.db
-      .prepare(
-        `SELECT
-           u.id,
-           u.username,
-           u.display_name,
-           u.role,
-           u.disabled,
-           u.created_at,
-           u.updated_at,
-           (SELECT COUNT(*) FROM environment_links e WHERE e.user_id = u.id) AS environment_count,
-           (SELECT COUNT(*) FROM mobile_devices d WHERE d.user_id = u.id) AS device_count,
-           (SELECT COUNT(*) FROM refresh_tokens r WHERE r.user_id = u.id AND r.revoked_at IS NULL AND r.expires_at > ?) AS active_session_count
-         FROM users u
-         ORDER BY u.created_at ASC`,
-      )
-      .all(nowSec)
-      .map((row) => ({
-        id: row.id,
-        username: row.username,
-        displayName: row.display_name,
-        role: row.role || "user",
-        disabled: row.disabled === 1,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-        environmentCount: Number(row.environment_count || 0),
-        deviceCount: Number(row.device_count || 0),
-        activeSessionCount: Number(row.active_session_count || 0),
-      }));
-  }
-
-  authenticateUser(username, password) {
-    const user = this.getUserByUsername(username);
-    if (!user || user.disabled) return null;
-    if (!verifyPassword(String(password), user.passwordHash)) return null;
-    return {
-      id: user.id,
-      username: user.username,
-      displayName: user.displayName,
-      role: user.role,
-    };
-  }
-
-  updateUser(userId, { displayName, role, disabled } = {}) {
-    const existing = this.getUserById(userId);
-    if (!existing) return null;
-    const nextDisplayName =
-      displayName !== undefined
-        ? String(displayName).trim() || existing.username
-        : existing.displayName;
-    const nextRole = role !== undefined ? normalizeRole(role) : existing.role;
-    const nextDisabled = disabled !== undefined ? Boolean(disabled) : existing.disabled;
-    if (
-      existing.role === "admin" &&
-      !existing.disabled &&
-      (nextRole !== "admin" || nextDisabled) &&
-      this.countActiveAdmins() <= 1
-    ) {
-      throw new Error("Cannot demote or disable the last active admin");
-    }
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `UPDATE users
-         SET display_name = ?, role = ?, disabled = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(nextDisplayName, nextRole, nextDisabled ? 1 : 0, now, userId);
-    if (nextDisabled) {
-      this.revokeAllRefreshTokensForUser(userId);
-    }
-    return this.getUserById(userId);
-  }
-
-  updateUserRole(username, role) {
-    const user = this.getUserByUsername(username);
-    if (!user) throw new Error(`User not found: ${username}`);
-    return this.updateUser(user.id, { role });
-  }
-
-  updatePassword(username, newPassword) {
-    if (!newPassword || String(newPassword).length < 6) {
-      throw new Error("Password must be at least 6 characters");
-    }
-    const user = this.getUserByUsername(username);
-    if (!user) throw new Error(`User not found: ${username}`);
-    const now = new Date().toISOString();
-    this.db
-      .prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
-      .run(hashPassword(String(newPassword)), now, user.id);
-    this.revokeAllRefreshTokensForUser(user.id);
-    return true;
-  }
-
-  updatePasswordByUserId(userId, newPassword) {
-    if (!newPassword || String(newPassword).length < 6) {
-      throw new Error("Password must be at least 6 characters");
-    }
-    const user = this.getUserById(userId);
-    if (!user) throw new Error(`User not found: ${userId}`);
-    const now = new Date().toISOString();
-    this.db
-      .prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
-      .run(hashPassword(String(newPassword)), now, user.id);
-    this.revokeAllRefreshTokensForUser(user.id);
-    return true;
-  }
-
-  deleteUser(username) {
-    const user = this.getUserByUsername(username);
-    if (!user) return false;
-    return this.deleteUserById(user.id);
-  }
-
-  deleteUserById(userId) {
-    const user = this.getUserById(userId);
-    if (!user) return false;
-    if (user.role === "admin" && !user.disabled && this.countActiveAdmins() <= 1) {
-      throw new Error("Cannot delete the last active admin");
-    }
-    const result = this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
-    return result.changes > 0;
-  }
-
-  createRefreshToken({ userId, deviceLabel = null, ttlSeconds = 30 * 24 * 3600 }) {
+  createRefreshToken({ userId = null, deviceLabel = null, ttlSeconds = 30 * 24 * 3600 } = {}) {
+    const ownerId = userId || this.getOrCreateWorkspaceId();
     const rawToken = `t3rt_${randomToken(36)}`;
     const tokenHash = sha256Hex(rawToken);
     const id = `rt_${NodeCrypto.randomUUID().replace(/-/g, "")}`;
@@ -417,8 +258,8 @@ export class RelayStore {
         `INSERT INTO refresh_tokens (id, user_id, token_hash, device_label, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, userId, tokenHash, deviceLabel, expiresAt, now);
-    return { rawToken, expiresAt };
+      .run(id, ownerId, tokenHash, deviceLabel, expiresAt, now);
+    return { id, rawToken, expiresAt };
   }
 
   consumeAndRotateRefreshToken(rawToken, ttlSeconds = 30 * 24 * 3600) {
@@ -433,22 +274,15 @@ export class RelayStore {
     if (!row || row.revoked_at !== null || row.expires_at < nowSec) {
       return null;
     }
-    const user = this.getUserById(row.user_id);
-    if (!user || user.disabled) return null;
     const nowIso = new Date().toISOString();
     this.db.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?").run(nowIso, row.id);
     const next = this.createRefreshToken({
-      userId: user.id,
+      userId: this.getOrCreateWorkspaceId(),
       deviceLabel: row.device_label,
       ttlSeconds,
     });
     return {
-      user: {
-        id: user.id,
-        username: user.username,
-        displayName: user.displayName,
-        role: user.role,
-      },
+      deviceLabel: row.device_label,
       refreshToken: next.rawToken,
       refreshExpiresAt: next.expiresAt,
     };
@@ -464,49 +298,33 @@ export class RelayStore {
       .run(nowIso, tokenHash);
   }
 
-  revokeAllRefreshTokensForUser(userId) {
-    const nowIso = new Date().toISOString();
-    this.db
-      .prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-      .run(nowIso, userId);
-  }
-
-  listActiveSessions(userId = null) {
+  listActiveSessions() {
     const nowSec = Math.floor(Date.now() / 1000);
-    const params = [nowSec];
-    const userClause = userId ? "AND r.user_id = ?" : "";
-    if (userId) params.push(userId);
     return this.db
       .prepare(
-        `SELECT r.id, r.user_id, u.username, u.display_name, r.device_label, r.created_at, r.expires_at
-         FROM refresh_tokens r
-         JOIN users u ON u.id = r.user_id
-         WHERE r.revoked_at IS NULL AND r.expires_at > ? ${userClause}
-         ORDER BY r.created_at DESC`,
+        `SELECT id, device_label, created_at, expires_at
+         FROM refresh_tokens
+         WHERE revoked_at IS NULL AND expires_at > ?
+         ORDER BY created_at DESC`,
       )
-      .all(...params)
+      .all(nowSec)
       .map((row) => ({
         id: row.id,
-        userId: row.user_id,
-        username: row.username,
-        displayName: row.display_name,
         deviceLabel: row.device_label,
         createdAt: row.created_at,
         expiresAt: new Date(row.expires_at * 1000).toISOString(),
       }));
   }
 
-  revokeSessionById(sessionId, scopedUserId = null) {
+  revokeSessionById(sessionId) {
     const row = this.db
       .prepare(
-        `SELECT r.id, r.user_id, u.username, u.display_name, r.device_label, r.created_at, r.expires_at, r.revoked_at
-         FROM refresh_tokens r
-         JOIN users u ON u.id = r.user_id
-         WHERE r.id = ?`,
+        `SELECT id, device_label, created_at, expires_at, revoked_at
+         FROM refresh_tokens
+         WHERE id = ?`,
       )
       .get(sessionId);
     if (!row) return null;
-    if (scopedUserId && row.user_id !== scopedUserId) return null;
     if (row.revoked_at === null) {
       this.db
         .prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?")
@@ -516,9 +334,6 @@ export class RelayStore {
       ok: true,
       session: {
         id: row.id,
-        userId: row.user_id,
-        username: row.username,
-        displayName: row.display_name,
         deviceLabel: row.device_label,
         createdAt: row.created_at,
         expiresAt: new Date(row.expires_at * 1000).toISOString(),
@@ -526,23 +341,24 @@ export class RelayStore {
     };
   }
 
-  createLinkChallenge({ challenge, userId, ttlSeconds = 300 }) {
+  createLinkChallenge({ challenge, userId = null, ttlSeconds = 300 }) {
+    const ownerId = userId || this.getOrCreateWorkspaceId();
     const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
     this.db
       .prepare(`INSERT INTO link_challenges (challenge, user_id, expires_at) VALUES (?, ?, ?)`)
-      .run(challenge, userId, expiresAt);
+      .run(challenge, ownerId, expiresAt);
     return { challenge, expiresAt: new Date(expiresAt * 1000).toISOString() };
   }
 
-  consumeLinkChallenge({ challenge, userId }) {
+  consumeLinkChallenge({ challenge }) {
     const row = this.db
       .prepare(
-        `SELECT challenge, user_id, expires_at, consumed_at
+        `SELECT challenge, expires_at, consumed_at
          FROM link_challenges WHERE challenge = ?`,
       )
       .get(challenge);
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!row || row.user_id !== userId || row.consumed_at !== null) {
+    if (!row || row.consumed_at !== null) {
       return { ok: false, reason: "invalid" };
     }
     if (row.expires_at < nowSec) {
@@ -556,7 +372,7 @@ export class RelayStore {
 
   upsertEnvironmentLink({
     environmentId,
-    userId,
+    userId = null,
     label,
     httpBaseUrl,
     wsBaseUrl,
@@ -564,10 +380,8 @@ export class RelayStore {
     environmentPublicKey,
     relayIssuer = null,
   }) {
+    const ownerId = userId || this.getOrCreateWorkspaceId();
     const existing = this.getEnvironmentLinkById(environmentId);
-    if (existing && existing.userId !== userId) {
-      return { ok: false, reason: "environment_key_mismatch" };
-    }
     const environmentCredential = `t3env_${randomToken(32)}`;
     const credentialHash = sha256Hex(environmentCredential);
     const now = new Date().toISOString();
@@ -576,12 +390,13 @@ export class RelayStore {
       this.db
         .prepare(
           `UPDATE environment_links
-           SET label = ?, http_base_url = ?, ws_base_url = ?, provider_kind = ?,
+           SET user_id = ?, label = ?, http_base_url = ?, ws_base_url = ?, provider_kind = ?,
                environment_public_key = ?, environment_credential_hash = ?,
                relay_issuer = COALESCE(?, relay_issuer), updated_at = ?
            WHERE environment_id = ?`,
         )
         .run(
+          ownerId,
           label,
           httpBaseUrl,
           wsBaseUrl,
@@ -602,7 +417,7 @@ export class RelayStore {
         )
         .run(
           environmentId,
-          userId,
+          ownerId,
           label,
           httpBaseUrl,
           wsBaseUrl,
@@ -660,13 +475,13 @@ export class RelayStore {
     };
   }
 
-  listEnvironmentsForUser(userId) {
+  listAllEnvironmentsForRelay() {
     return this.db
       .prepare(
         `SELECT environment_id, label, http_base_url, ws_base_url, provider_kind, linked_at
-         FROM environment_links WHERE user_id = ? ORDER BY linked_at DESC`,
+         FROM environment_links ORDER BY linked_at DESC`,
       )
-      .all(userId)
+      .all()
       .map((row) => ({
         environmentId: row.environment_id,
         label: row.label,
@@ -679,34 +494,31 @@ export class RelayStore {
       }));
   }
 
+  listEnvironmentsForUser() {
+    return this.listAllEnvironmentsForRelay();
+  }
+
   listAllEnvironments() {
     return this.db
       .prepare(
-        `SELECT e.environment_id, e.label, e.http_base_url, e.provider_kind, e.linked_at, u.username
-         FROM environment_links e JOIN users u ON u.id = e.user_id ORDER BY e.linked_at DESC`,
+        `SELECT environment_id, label, http_base_url, provider_kind, linked_at
+         FROM environment_links ORDER BY linked_at DESC`,
       )
       .all();
   }
 
-  listEnvironmentsDetailed(userId = null) {
-    const params = [];
-    const where = userId ? "WHERE e.user_id = ?" : "";
-    if (userId) params.push(userId);
+  listEnvironmentsDetailed() {
     return this.db
       .prepare(
-        `SELECT e.environment_id, e.user_id, u.username, e.label, e.http_base_url, e.ws_base_url,
-                e.provider_kind, e.linked_at, e.updated_at,
-                e.hold_webhooks_while_offline, e.live_activities_enabled
-         FROM environment_links e
-         JOIN users u ON u.id = e.user_id
-         ${where}
-         ORDER BY e.linked_at DESC`,
+        `SELECT environment_id, label, http_base_url, ws_base_url,
+                provider_kind, linked_at, updated_at,
+                hold_webhooks_while_offline, live_activities_enabled
+         FROM environment_links
+         ORDER BY linked_at DESC`,
       )
-      .all(...params)
+      .all()
       .map((row) => ({
         environmentId: row.environment_id,
-        userId: row.user_id,
-        username: row.username,
         label: row.label,
         httpBaseUrl: row.http_base_url,
         wsBaseUrl: row.ws_base_url,
@@ -718,21 +530,15 @@ export class RelayStore {
       }));
   }
 
-  deleteEnvironmentLink({ environmentId, userId }) {
-    const result = this.db
-      .prepare("DELETE FROM environment_links WHERE environment_id = ? AND user_id = ?")
-      .run(environmentId, userId);
-    return result.changes > 0;
-  }
-
-  deleteEnvironmentLinkById(environmentId, scopedUserId = null) {
-    if (scopedUserId) {
-      return this.deleteEnvironmentLink({ environmentId, userId: scopedUserId });
-    }
+  deleteEnvironmentLinkById(environmentId) {
     const result = this.db
       .prepare("DELETE FROM environment_links WHERE environment_id = ?")
       .run(environmentId);
     return result.changes > 0;
+  }
+
+  deleteEnvironmentLink({ environmentId }) {
+    return this.deleteEnvironmentLinkById(environmentId);
   }
 
   updateEnvironmentPreferences({ environmentId, holdWebhooksWhileOffline, liveActivitiesEnabled }) {
@@ -752,7 +558,8 @@ export class RelayStore {
     }
   }
 
-  upsertMobileDevice(userId, device) {
+  upsertMobileDevice(device, userId = null) {
+    const ownerId = userId || this.getOrCreateWorkspaceId();
     const now = new Date().toISOString();
     const notifications = {
       enabled: Boolean(device.preferences?.notificationsEnabled),
@@ -764,6 +571,10 @@ export class RelayStore {
     const liveActivities = {
       enabled: Boolean(device.preferences?.liveActivitiesEnabled),
     };
+    // Avoid duplicates when migrating legacy multi-user mobile_devices rows
+    this.db
+      .prepare("DELETE FROM mobile_devices WHERE device_id = ? AND user_id != ?")
+      .run(device.deviceId, ownerId);
     this.db
       .prepare(
         `INSERT OR REPLACE INTO mobile_devices (
@@ -773,7 +584,7 @@ export class RelayStore {
       )
       .run(
         device.deviceId,
-        userId,
+        ownerId,
         device.label,
         device.platform,
         device.iosMajorVersion ?? null,
@@ -785,14 +596,14 @@ export class RelayStore {
       );
   }
 
-  listMobileDevices(userId) {
+  listMobileDevices() {
     return this.db
       .prepare(
         `SELECT device_id, label, platform, ios_major_version, android_api_level,
                 app_version, notifications_json, live_activities_json, updated_at
-         FROM mobile_devices WHERE user_id = ? ORDER BY updated_at DESC`,
+         FROM mobile_devices ORDER BY updated_at DESC`,
       )
-      .all(userId)
+      .all()
       .map((row) => ({
         deviceId: row.device_id,
         label: row.label,
@@ -806,24 +617,17 @@ export class RelayStore {
       }));
   }
 
-  listMobileDevicesDetailed(userId = null) {
-    const params = [];
-    const where = userId ? "WHERE d.user_id = ?" : "";
-    if (userId) params.push(userId);
+  listMobileDevicesDetailed() {
     return this.db
       .prepare(
-        `SELECT d.device_id, d.user_id, u.username, d.label, d.platform,
-                d.ios_major_version, d.android_api_level, d.app_version, d.updated_at
-         FROM mobile_devices d
-         JOIN users u ON u.id = d.user_id
-         ${where}
-         ORDER BY d.updated_at DESC`,
+        `SELECT device_id, label, platform,
+                ios_major_version, android_api_level, app_version, updated_at
+         FROM mobile_devices
+         ORDER BY updated_at DESC`,
       )
-      .all(...params)
+      .all()
       .map((row) => ({
         deviceId: row.device_id,
-        userId: row.user_id,
-        username: row.username,
         label: row.label,
         platform: row.platform,
         iosMajorVersion: row.ios_major_version,
@@ -833,10 +637,10 @@ export class RelayStore {
       }));
   }
 
-  deleteMobileDevice(userId, deviceId) {
+  deleteMobileDeviceById(deviceId) {
     const result = this.db
-      .prepare("DELETE FROM mobile_devices WHERE user_id = ? AND device_id = ?")
-      .run(userId, deviceId);
+      .prepare("DELETE FROM mobile_devices WHERE device_id = ?")
+      .run(deviceId);
     return result.changes > 0;
   }
 
@@ -844,8 +648,6 @@ export class RelayStore {
     category,
     event,
     outcome = "ok",
-    userId = null,
-    username = null,
     ip = null,
     target = null,
     detail = null,
@@ -854,15 +656,13 @@ export class RelayStore {
     const res = this.db
       .prepare(
         `INSERT INTO audit_logs (created_at, category, event, outcome, user_id, username, ip, target, detail)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
       )
       .run(
         createdAt,
         String(category),
         String(event),
         String(outcome),
-        userId ? String(userId) : null,
-        username ? String(username) : null,
         ip ? String(ip) : null,
         target ? String(target) : null,
         detail ? String(detail) : null,
@@ -877,8 +677,6 @@ export class RelayStore {
       category,
       event,
       outcome,
-      userId,
-      username,
       ip,
       target,
       detail,
@@ -889,7 +687,6 @@ export class RelayStore {
     category = null,
     outcome = null,
     q = null,
-    userId = null,
     limit = 50,
     offset = 0,
   } = {}) {
@@ -905,17 +702,13 @@ export class RelayStore {
       conditions.push("outcome = ?");
       params.push(String(outcome));
     }
-    if (userId) {
-      conditions.push("user_id = ?");
-      params.push(String(userId));
-    }
     const trimmedQuery = q ? String(q).trim() : "";
     if (trimmedQuery) {
       const pattern = `%${escapeLikePattern(trimmedQuery.toLowerCase())}%`;
       conditions.push(
-        `(LOWER(COALESCE(username, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(ip, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(target, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(detail, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(event, '')) LIKE ? ESCAPE '\\')`,
+        `(LOWER(COALESCE(ip, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(target, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(detail, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(event, '')) LIKE ? ESCAPE '\\')`,
       );
-      params.push(pattern, pattern, pattern, pattern, pattern);
+      params.push(pattern, pattern, pattern, pattern);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const countRow = this.db
@@ -923,7 +716,7 @@ export class RelayStore {
       .get(...params);
     const rows = this.db
       .prepare(
-        `SELECT id, created_at, category, event, outcome, user_id, username, ip, target, detail
+        `SELECT id, created_at, category, event, outcome, ip, target, detail
          FROM audit_logs ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
       )
       .all(...params, safeLimit, safeOffset)
@@ -933,8 +726,6 @@ export class RelayStore {
         category: row.category,
         event: row.event,
         outcome: row.outcome,
-        userId: row.user_id,
-        username: row.username,
         ip: row.ip,
         target: row.target,
         detail: row.detail,
@@ -951,14 +742,13 @@ export class RelayStore {
     category = null,
     outcome = null,
     q = null,
-    userId = null,
     limit = 50,
     offset = 0,
   } = {}) {
-    return this.queryAuditLogs({ category, outcome, q, userId, limit, offset }).logs;
+    return this.queryAuditLogs({ category, outcome, q, limit, offset }).logs;
   }
 
-  getOverviewStats({ userId = null } = {}) {
+  getOverviewStats() {
     const nowSec = Math.floor(Date.now() / 1000);
     const since24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
     const downloadsTotal = Number(
@@ -976,51 +766,7 @@ export class RelayStore {
         .get(since24h)?.count || 0,
     );
 
-    if (userId) {
-      return {
-        users: 1,
-        activeUsers: 1,
-        environments: Number(
-          this.db
-            .prepare("SELECT COUNT(*) AS count FROM environment_links WHERE user_id = ?")
-            .get(userId)?.count || 0,
-        ),
-        devices: Number(
-          this.db
-            .prepare("SELECT COUNT(*) AS count FROM mobile_devices WHERE user_id = ?")
-            .get(userId)?.count || 0,
-        ),
-        activeSessions: Number(
-          this.db
-            .prepare(
-              "SELECT COUNT(*) AS count FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?",
-            )
-            .get(userId, nowSec)?.count || 0,
-        ),
-        authFailures24h: Number(
-          this.db
-            .prepare(
-              "SELECT COUNT(*) AS count FROM audit_logs WHERE category = 'auth' AND outcome = 'fail' AND user_id = ? AND created_at >= ?",
-            )
-            .get(userId, since24h)?.count || 0,
-        ),
-        connections24h: Number(
-          this.db
-            .prepare(
-              "SELECT COUNT(*) AS count FROM audit_logs WHERE category = 'connect' AND outcome = 'ok' AND user_id = ? AND created_at >= ?",
-            )
-            .get(userId, since24h)?.count || 0,
-        ),
-        downloadsTotal,
-        downloads24h,
-      };
-    }
-
     return {
-      users: Number(this.db.prepare("SELECT COUNT(*) AS count FROM users").get()?.count || 0),
-      activeUsers: Number(
-        this.db.prepare("SELECT COUNT(*) AS count FROM users WHERE disabled = 0").get()?.count || 0,
-      ),
       environments: Number(
         this.db.prepare("SELECT COUNT(*) AS count FROM environment_links").get()?.count || 0,
       ),

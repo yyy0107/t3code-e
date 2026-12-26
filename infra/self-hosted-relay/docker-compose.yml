@@ -18,10 +18,8 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       # 对外访问地址（不带末尾斜杠），留空则自动根据请求 Host 推导
       RELAY_PUBLIC_URL: "${RELAY_PUBLIC_URL:-}"
-      # 首次启动自动创建的初始账号（已存在时自动跳过，不会覆盖已修改的密码）
-      INIT_USERNAME: "${INIT_USERNAME:-}"
-      INIT_PASSWORD: "${INIT_PASSWORD:-}"
-      INIT_DISPLAY_NAME: "${INIT_DISPLAY_NAME:-}"
+      # 服务器访问令牌（至少 6 位；留空时首次启动自动生成并打印在日志中，已设置后不会在重启时覆盖）
+      RELAY_TOKEN: "${RELAY_TOKEN:-}"
     volumes:
       - "${RELAY_DATA_DIR:-./data}:/data"
       - "${RELEASES_DIR:-./releases}:/releases:rw"

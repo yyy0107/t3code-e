@@ -325,9 +325,9 @@ export function EmptyState({
   );
 }
 
-// --- ChangePasswordModal ---
+// --- ChangeTokenModal ---
 
-export function ChangePasswordModal({
+export function ChangeTokenModal({
   open,
   onClose,
 }: {
@@ -336,9 +336,9 @@ export function ChangePasswordModal({
 }) {
   const { t } = useI18n();
   const { toast } = useToast();
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [currentToken, setCurrentToken] = useState("");
+  const [newToken, setNewToken] = useState("");
+  const [confirmToken, setConfirmToken] = useState("");
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -346,9 +346,9 @@ export function ChangePasswordModal({
 
   useEffect(() => {
     if (open) {
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
+      setCurrentToken("");
+      setNewToken("");
+      setConfirmToken("");
       setError(null);
       setShowCurrent(false);
       setShowNew(false);
@@ -358,22 +358,22 @@ export function ChangePasswordModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!currentPassword || !newPassword) {
-      setError(t("password.required"));
+    if (!currentToken || !newToken) {
+      setError(t("token.required"));
       return;
     }
-    if (newPassword.length < 6) {
-      setError(t("password.tooShort"));
+    if (newToken.trim().length < 6) {
+      setError(t("token.tooShort"));
       return;
     }
-    if (newPassword !== confirmPassword) {
-      setError(t("password.mismatch"));
+    if (newToken !== confirmToken) {
+      setError(t("token.mismatch"));
       return;
     }
     setSubmitting(true);
     try {
-      await api.changeOwnPassword(currentPassword, newPassword);
-      toast(t("password.updated"), "success");
+      await api.changeToken(currentToken, newToken.trim());
+      toast(t("token.updated"), "success");
       onClose();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("common.errorLoad"));
@@ -383,7 +383,7 @@ export function ChangePasswordModal({
   };
 
   return (
-    <Modal open={open} title={t("password.change")} onClose={onClose}>
+    <Modal open={open} title={t("token.change")} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
           <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
@@ -393,14 +393,14 @@ export function ChangePasswordModal({
         )}
         <div>
           <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            {t("password.current")}
+            {t("token.current")}
           </label>
           <div className="relative">
             <input
               type={showCurrent ? "text" : "password"}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              placeholder={t("password.currentPlaceholder")}
+              value={currentToken}
+              onChange={(e) => setCurrentToken(e.target.value)}
+              placeholder={t("token.currentPlaceholder")}
               autoComplete="current-password"
               className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 pr-9 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500"
             />
@@ -408,7 +408,7 @@ export function ChangePasswordModal({
               type="button"
               onClick={() => setShowCurrent((v) => !v)}
               className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
-              aria-label={showCurrent ? t("auth.hidePassword") : t("auth.showPassword")}
+              aria-label={showCurrent ? t("auth.hideToken") : t("auth.showToken")}
             >
               {showCurrent ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
@@ -416,14 +416,14 @@ export function ChangePasswordModal({
         </div>
         <div>
           <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            {t("password.new")}
+            {t("token.new")}
           </label>
           <div className="relative">
             <input
               type={showNew ? "text" : "password"}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder={t("password.newPlaceholder")}
+              value={newToken}
+              onChange={(e) => setNewToken(e.target.value)}
+              placeholder={t("token.newPlaceholder")}
               autoComplete="new-password"
               className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 pr-9 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500"
             />
@@ -431,7 +431,7 @@ export function ChangePasswordModal({
               type="button"
               onClick={() => setShowNew((v) => !v)}
               className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
-              aria-label={showNew ? t("auth.hidePassword") : t("auth.showPassword")}
+              aria-label={showNew ? t("auth.hideToken") : t("auth.showToken")}
             >
               {showNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
@@ -439,13 +439,13 @@ export function ChangePasswordModal({
         </div>
         <div>
           <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-            {t("password.confirm")}
+            {t("token.confirm")}
           </label>
           <input
             type={showNew ? "text" : "password"}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            placeholder={t("password.confirmPlaceholder")}
+            value={confirmToken}
+            onChange={(e) => setConfirmToken(e.target.value)}
+            placeholder={t("token.confirmPlaceholder")}
             autoComplete="new-password"
             className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-500"
           />

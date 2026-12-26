@@ -17,9 +17,7 @@ services:
       RELEASES_DIR: "/releases"
       TZ: "${TZ:-Asia/Shanghai}"
       RELAY_PUBLIC_URL: "${RELAY_PUBLIC_URL:-}"
-      INIT_USERNAME: "${INIT_USERNAME:-}"
-      INIT_PASSWORD: "${INIT_PASSWORD:-}"
-      INIT_DISPLAY_NAME: "${INIT_DISPLAY_NAME:-}"
+      RELAY_TOKEN: "${RELAY_TOKEN:-}"
     volumes:
       - "${RELAY_DATA_DIR:-./data}:/data"
       - "${RELEASES_DIR:-./releases}:/releases:rw"

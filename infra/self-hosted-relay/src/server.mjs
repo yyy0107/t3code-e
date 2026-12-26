@@ -147,25 +147,12 @@ function formatAuditLogsCsv(logs) {
     "category",
     "event",
     "outcome",
-    "userId",
-    "username",
     "ip",
     "target",
     "detail",
   ].join(",");
   const rows = logs.map((row) =>
-    [
-      row.id,
-      row.createdAt,
-      row.category,
-      row.event,
-      row.outcome,
-      row.userId,
-      row.username,
-      row.ip,
-      row.target,
-      row.detail,
-    ]
+    [row.id, row.createdAt, row.category, row.event, row.outcome, row.ip, row.target, row.detail]
       .map(escapeCsvCell)
       .join(","),
   );
@@ -260,7 +247,6 @@ function inspectReleasesDir(releasesDir, store) {
     });
   }
 
-  // Explicitly ensure known latest symlinks are checked even if readdir missed them
   for (const linkName of [
     "t3code-nitro-nightly-latest-arm64-release.apk",
     "t3code-nightly-latest-arm64-release.apk",
@@ -280,7 +266,6 @@ function inspectReleasesDir(releasesDir, store) {
     }
   }
 
-  // Parse electron-updater YAML feeds (nightly-mac.yml, nightly.yml)
   for (const ymlName of ["nightly-mac.yml", "nightly.yml"]) {
     if (!regularFiles.has(ymlName)) continue;
     try {
@@ -304,7 +289,6 @@ function inspectReleasesDir(releasesDir, store) {
     }
   }
 
-  // Parse android-nightly.json
   if (regularFiles.has("android-nightly.json")) {
     try {
       const parsed = JSON.parse(
@@ -325,7 +309,6 @@ function inspectReleasesDir(releasesDir, store) {
   const feeds = [];
   const companionSet = new Set();
 
-  // First pass: mark feeds and companions
   for (const [fileName, meta] of regularFiles.entries()) {
     if (isFeedFileName(fileName)) {
       feeds.push({
@@ -484,6 +467,12 @@ export function createSelfHostedRelayServer(options = {}) {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const store = new RelayStore(dbPath);
   const mintKeys = store.getOrCreateMintKeyPair();
+  const workspaceId = store.getOrCreateWorkspaceId();
+  const configuredRelayToken = options.relayToken ?? options.initPassword ?? undefined;
+  const tokenInit = store.ensureRelayToken(configuredRelayToken);
+  if (tokenInit.generatedToken) {
+    console.log(`[self-hosted-relay] generated initial RELAY_TOKEN: ${tokenInit.generatedToken}`);
+  }
 
   function recordAudit(entry) {
     const saved = store.appendAuditLog(entry);
@@ -491,7 +480,6 @@ export function createSelfHostedRelayServer(options = {}) {
       `[${saved.createdAt}]`,
       `[${saved.category}.${saved.event}]`,
       `status=${saved.outcome}`,
-      saved.username ? `user=${saved.username}` : null,
       saved.ip ? `ip=${saved.ip}` : null,
       saved.target ? `target=${JSON.stringify(saved.target)}` : null,
       saved.detail ? `detail=${JSON.stringify(saved.detail)}` : null,
@@ -500,18 +488,24 @@ export function createSelfHostedRelayServer(options = {}) {
     return saved;
   }
 
-  if (options.initUsername && options.initPassword) {
-    store.ensureUser({
-      username: options.initUsername,
-      password: options.initPassword,
-      displayName: options.initDisplayName || options.initUsername,
-    });
+  function relayUserPayload(origin) {
+    let displayName = origin;
+    try {
+      displayName = new URL(origin).host;
+    } catch {
+      // keep raw origin
+    }
+    return {
+      id: workspaceId,
+      username: "self-hosted",
+      displayName,
+    };
   }
-  store.ensureInitialAdmin(options.initUsername || null);
 
-  function issueUserAccessToken(user, issuer) {
+  function issueAccessToken(issuer) {
     const now = Math.floor(Date.now() / 1000);
     const exp = now + ACCESS_TOKEN_TTL_SECONDS;
+    const user = relayUserPayload(issuer);
     const token = signEd25519Jwt({
       privateKeyPem: mintKeys.privateKeyPem,
       typ: USER_ACCESS_TOKEN_TYP,
@@ -519,10 +513,9 @@ export function createSelfHostedRelayServer(options = {}) {
       payload: {
         iss: issuer,
         aud: "t3-code-relay",
-        sub: user.id,
+        sub: workspaceId,
         username: user.username,
         name: user.displayName,
-        role: user.role || "user",
         jti: NodeCrypto.randomUUID(),
         iat: now,
         exp,
@@ -535,7 +528,7 @@ export function createSelfHostedRelayServer(options = {}) {
     };
   }
 
-  function verifyUserBearerToken(token) {
+  function verifyBearerToken(token) {
     const { payload } = verifyEd25519Jwt({
       token,
       publicKeyPem: mintKeys.publicKeyPem,
@@ -545,51 +538,39 @@ export function createSelfHostedRelayServer(options = {}) {
     if (typeof payload.sub !== "string" || !payload.sub) {
       throw new Error("Missing sub");
     }
-    const user = store.getUserById(payload.sub);
-    if (!user || user.disabled) {
-      throw new Error("User not active");
-    }
     return {
-      userId: user.id,
-      username: user.username,
-      displayName: user.displayName,
-      role: user.role || "user",
+      workspaceId,
+      sub: payload.sub,
       token,
     };
   }
 
-  function requireUserBearer(req, res) {
+  function requireBearer(req, res) {
     const token = parseBearer(req);
     if (!token) {
       sendAuthError(res, "missing_bearer");
       return null;
     }
     try {
-      return verifyUserBearerToken(token);
+      return verifyBearerToken(token);
     } catch {
       sendAuthError(res, "invalid_bearer");
       return null;
     }
   }
 
-  function requireAdminApiPrincipal(req, res, { adminOnly = false } = {}) {
+  function requireAdminApiPrincipal(req, res) {
     const token = parseBearer(req);
     if (!token) {
       sendJson(res, 401, { code: "unauthorized", message: "Authentication required." });
       return null;
     }
-    let principal;
     try {
-      principal = verifyUserBearerToken(token);
+      return verifyBearerToken(token);
     } catch {
       sendJson(res, 401, { code: "unauthorized", message: "Invalid or expired session token." });
       return null;
     }
-    if (adminOnly && principal.role !== "admin") {
-      sendJson(res, 403, { code: "forbidden", message: "Administrator role required." });
-      return null;
-    }
-    return principal;
   }
 
   function requireDpopClient(req, res, expectedScope, fullUrl) {
@@ -633,14 +614,12 @@ export function createSelfHostedRelayServer(options = {}) {
       sendAuthError(res, "not_authorized");
       return null;
     }
-    const user = store.getUserById(tokenPayload.sub);
-    if (!user || user.disabled) {
+    if (typeof tokenPayload.sub !== "string" || !tokenPayload.sub) {
       sendAuthError(res, "not_authorized");
       return null;
     }
     return {
-      userId: user.id,
-      username: user.username,
+      workspaceId,
       proofKeyThumbprint: dpop.thumbprint,
       scopes,
     };
@@ -684,14 +663,51 @@ export function createSelfHostedRelayServer(options = {}) {
     }
   }
 
+  async function handleTokenChange(req, res, ip, isAdminApi) {
+    const principal = isAdminApi ? requireAdminApiPrincipal(req, res) : requireBearer(req, res);
+    if (!principal) return;
+    const body = await readParsedBody(req);
+    const currentToken = String(body.currentToken ?? body.currentPassword ?? "");
+    const newToken = String(body.newToken ?? body.newPassword ?? "");
+    if (!store.verifyRelayToken(currentToken)) {
+      recordAudit({
+        category: "auth",
+        event: "token_change",
+        outcome: "fail",
+        ip,
+        detail: "invalid_current_token",
+      });
+      sendJson(res, 401, {
+        code: "invalid_token",
+        message: "Current access token is incorrect.",
+      });
+      return;
+    }
+    try {
+      store.updateRelayToken(newToken);
+    } catch (err) {
+      recordAudit({
+        category: "auth",
+        event: "token_change",
+        outcome: "fail",
+        ip,
+        detail: err.message,
+      });
+      sendJson(res, 400, { code: "invalid_token", message: err.message });
+      return;
+    }
+    recordAudit({
+      category: "auth",
+      event: "token_change",
+      outcome: "ok",
+      ip,
+    });
+    sendJson(res, 200, { ok: true });
+  }
+
   const server = NodeHttp.createServer(async (req, res) => {
     if (req.method === "OPTIONS") {
-      res.writeHead(204, {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-        "Access-Control-Allow-Headers": "Authorization, DPoP, Content-Type, X-T3-Trace-Id",
-        "Access-Control-Max-Age": "86400",
-      });
+      res.writeHead(204, CORS_HEADERS);
       res.end();
       return;
     }
@@ -714,7 +730,7 @@ export function createSelfHostedRelayServer(options = {}) {
     try {
       // Root status page
       if (req.method === "GET" && pathname === "/") {
-        const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T3 Code Self-Hosted Relay</title></head><body style="font-family:system-ui,sans-serif;max-width:560px;margin:48px auto;padding:0 20px;line-height:1.6"><h1>T3 Code Self-Hosted Auth &amp; Relay</h1><p>Status: <strong>OK</strong></p><p>Issuer: <code>${origin}</code></p><p>Key ID: <code>${mintKeys.kid}</code></p><p>Use this URL as <code>T3CODE_RELAY_URL</code> in T3 Code Mobile, Web/Desktop, and CLI.</p></body></html>`;
+        const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T3 Code Self-Hosted Relay</title></head><body style="font-family:system-ui,sans-serif;max-width:560px;margin:48px auto;padding:0 20px;line-height:1.6"><h1>T3 Code Self-Hosted Relay</h1><p>Status: <strong>OK</strong></p><p>Issuer: <code>${origin}</code></p><p>Key ID: <code>${mintKeys.kid}</code></p><p>Use this URL and your server access token in T3 Code Mobile, Web/Desktop, and CLI.</p></body></html>`;
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         res.end(html);
         return;
@@ -868,17 +884,11 @@ export function createSelfHostedRelayServer(options = {}) {
       if (req.method === "GET" && pathname === "/admin/api/overview") {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
-        const scopedUserId = principal.role === "admin" ? null : principal.userId;
-        const stats = store.getOverviewStats({ userId: scopedUserId });
+        const stats = store.getOverviewStats();
         const releaseInfo = inspectReleasesDir(releasesDir, store);
         sendJson(res, 200, {
-          user: {
-            id: principal.userId,
-            username: principal.username,
-            displayName: principal.displayName,
-            role: principal.role,
-          },
           issuer: origin,
+          workspaceId,
           counts: {
             ...stats,
             releasesCount: releaseInfo.releases.length,
@@ -887,12 +897,16 @@ export function createSelfHostedRelayServer(options = {}) {
         return;
       }
 
+      if (req.method === "POST" && pathname === "/admin/api/token") {
+        await handleTokenChange(req, res, ip, true);
+        return;
+      }
+
       if (req.method === "GET" && pathname === "/admin/api/environments") {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
-        const scopedUserId = principal.role === "admin" ? null : principal.userId;
         sendJson(res, 200, {
-          environments: store.listEnvironmentsDetailed(scopedUserId),
+          environments: store.listEnvironmentsDetailed(),
         });
         return;
       }
@@ -907,16 +921,10 @@ export function createSelfHostedRelayServer(options = {}) {
           sendJson(res, 404, { code: "not_found", message: "Environment not found." });
           return;
         }
-        if (principal.role !== "admin" && link.userId !== principal.userId) {
-          sendJson(res, 403, {
-            code: "forbidden",
-            message: "Not authorized to probe this environment.",
-          });
-          return;
-        }
         const now = Math.floor(Date.now() / 1000);
         const nonce = randomToken(18);
         const hostIssuer = link.relayIssuer || origin;
+        const proofSub = link.userId || workspaceId;
         const healthProof = signEd25519Jwt({
           privateKeyPem: mintKeys.privateKeyPem,
           typ: RELAY_HEALTH_REQUEST_TYP,
@@ -924,7 +932,7 @@ export function createSelfHostedRelayServer(options = {}) {
           payload: {
             iss: hostIssuer,
             aud: `t3-env:${environmentId}`,
-            sub: principal.userId,
+            sub: proofSub,
             jti: NodeCrypto.randomUUID(),
             iat: now,
             exp: now + 60,
@@ -944,8 +952,6 @@ export function createSelfHostedRelayServer(options = {}) {
               category: "connect",
               event: "status",
               outcome: "fail",
-              userId: principal.userId,
-              username: principal.username,
               ip,
               target: link.label,
               detail: `origin_unreachable HTTP ${resp.status} (${latencyMs}ms)`,
@@ -980,8 +986,6 @@ export function createSelfHostedRelayServer(options = {}) {
             category: "connect",
             event: "status",
             outcome: "ok",
-            userId: principal.userId,
-            username: principal.username,
             ip,
             target: link.label,
             detail: `online (${latencyMs}ms, ${link.httpBaseUrl})`,
@@ -1001,8 +1005,6 @@ export function createSelfHostedRelayServer(options = {}) {
             category: "connect",
             event: "status",
             outcome: "fail",
-            userId: principal.userId,
-            username: principal.username,
             ip,
             target: link.label,
             detail: `${failure} (${latencyMs}ms): ${err?.message || "unreachable"}`,
@@ -1029,23 +1031,11 @@ export function createSelfHostedRelayServer(options = {}) {
           sendJson(res, 404, { code: "not_found", message: "Environment not found." });
           return;
         }
-        if (principal.role !== "admin" && link.userId !== principal.userId) {
-          sendJson(res, 403, {
-            code: "forbidden",
-            message: "Not authorized to unlink this environment.",
-          });
-          return;
-        }
-        store.deleteEnvironmentLinkById(
-          environmentId,
-          principal.role === "admin" ? null : principal.userId,
-        );
+        store.deleteEnvironmentLinkById(environmentId);
         recordAudit({
           category: "env",
           event: "unlink",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: link.label,
           detail: environmentId,
@@ -1057,27 +1047,25 @@ export function createSelfHostedRelayServer(options = {}) {
       if (req.method === "GET" && pathname === "/admin/api/devices") {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
-        const scopedUserId = principal.role === "admin" ? null : principal.userId;
         sendJson(res, 200, {
-          devices: store.listMobileDevicesDetailed(scopedUserId),
+          devices: store.listMobileDevicesDetailed(),
         });
         return;
       }
 
-      const adminDeleteDeviceMatch = /^\/admin\/api\/devices\/([^/]+)\/([^/]+)$/.exec(pathname);
-      if (req.method === "DELETE" && adminDeleteDeviceMatch) {
+      const adminDeleteDeviceByIdMatch = /^\/admin\/api\/devices\/([^/]+)$/.exec(pathname);
+      const adminDeleteDeviceLegacyMatch = /^\/admin\/api\/devices\/([^/]+)\/([^/]+)$/.exec(
+        pathname,
+      );
+      if (req.method === "DELETE" && (adminDeleteDeviceByIdMatch || adminDeleteDeviceLegacyMatch)) {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
-        const targetUserId = decodeURIComponent(adminDeleteDeviceMatch[1]);
-        const deviceId = decodeURIComponent(adminDeleteDeviceMatch[2]);
-        if (principal.role !== "admin" && targetUserId !== principal.userId) {
-          sendJson(res, 403, {
-            code: "forbidden",
-            message: "Not authorized to unregister another user's device.",
-          });
-          return;
-        }
-        const removed = store.deleteMobileDevice(targetUserId, deviceId);
+        const deviceId = decodeURIComponent(
+          adminDeleteDeviceLegacyMatch
+            ? adminDeleteDeviceLegacyMatch[2]
+            : adminDeleteDeviceByIdMatch[1],
+        );
+        const removed = store.deleteMobileDeviceById(deviceId);
         if (!removed) {
           sendJson(res, 404, { code: "not_found", message: "Device not found." });
           return;
@@ -1086,11 +1074,8 @@ export function createSelfHostedRelayServer(options = {}) {
           category: "device",
           event: "unregister",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: deviceId,
-          detail: targetUserId !== principal.userId ? `owner=${targetUserId}` : null,
         });
         sendJson(res, 200, { ok: true });
         return;
@@ -1099,9 +1084,8 @@ export function createSelfHostedRelayServer(options = {}) {
       if (req.method === "GET" && pathname === "/admin/api/sessions") {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
-        const scopedUserId = principal.role === "admin" ? null : principal.userId;
         sendJson(res, 200, {
-          sessions: store.listActiveSessions(scopedUserId),
+          sessions: store.listActiveSessions(),
         });
         return;
       }
@@ -1111,8 +1095,7 @@ export function createSelfHostedRelayServer(options = {}) {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
         const sessionId = decodeURIComponent(adminDeleteSessionMatch[1]);
-        const scopedUserId = principal.role === "admin" ? null : principal.userId;
-        const revoked = store.revokeSessionById(sessionId, scopedUserId);
+        const revoked = store.revokeSessionById(sessionId);
         if (!revoked) {
           sendJson(res, 404, { code: "not_found", message: "Session not found." });
           return;
@@ -1121,11 +1104,9 @@ export function createSelfHostedRelayServer(options = {}) {
           category: "auth",
           event: "session_revoke",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: revoked.session.deviceLabel || sessionId,
-          detail: `session=${sessionId} owner=${revoked.session.username}`,
+          detail: `session=${sessionId}`,
         });
         sendJson(res, 200, { ok: true });
         return;
@@ -1137,14 +1118,12 @@ export function createSelfHostedRelayServer(options = {}) {
         const category = parsedUrl.searchParams.get("category") || "all";
         const outcome = parsedUrl.searchParams.get("outcome") || "all";
         const q = parsedUrl.searchParams.get("q") || "";
-        const requestedUserId = parsedUrl.searchParams.get("userId") || null;
-        const userId = principal.role === "admin" ? requestedUserId : principal.userId;
         const limit = Math.max(
           1,
           Math.min(500, Number(parsedUrl.searchParams.get("limit") || "50") || 50),
         );
         const offset = Math.max(0, Number(parsedUrl.searchParams.get("offset") || "0") || 0);
-        sendJson(res, 200, store.queryAuditLogs({ category, outcome, q, userId, limit, offset }));
+        sendJson(res, 200, store.queryAuditLogs({ category, outcome, q, limit, offset }));
         return;
       }
 
@@ -1162,13 +1141,11 @@ export function createSelfHostedRelayServer(options = {}) {
         const category = parsedUrl.searchParams.get("category") || "all";
         const outcome = parsedUrl.searchParams.get("outcome") || "all";
         const q = parsedUrl.searchParams.get("q") || "";
-        const requestedUserId = parsedUrl.searchParams.get("userId") || null;
-        const userId = principal.role === "admin" ? requestedUserId : principal.userId;
         const limit = Math.max(
           1,
           Math.min(5000, Number(parsedUrl.searchParams.get("limit") || "5000") || 5000),
         );
-        const result = store.queryAuditLogs({ category, outcome, q, userId, limit, offset: 0 });
+        const result = store.queryAuditLogs({ category, outcome, q, limit, offset: 0 });
         if (format === "json") {
           const payload = JSON.stringify(
             {
@@ -1202,174 +1179,13 @@ export function createSelfHostedRelayServer(options = {}) {
         return;
       }
 
-      if (req.method === "GET" && pathname === "/admin/api/users") {
-        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
-        if (!principal) return;
-        sendJson(res, 200, { users: store.listUsersDetailed() });
-        return;
-      }
-
-      if (req.method === "POST" && pathname === "/admin/api/users") {
-        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
-        if (!principal) return;
-        const body = await readParsedBody(req);
-        try {
-          const created = store.createUser({
-            username: body.username,
-            password: body.password,
-            displayName: body.displayName,
-            role: body.role || "user",
-          });
-          recordAudit({
-            category: "auth",
-            event: "user_create",
-            outcome: "ok",
-            userId: principal.userId,
-            username: principal.username,
-            ip,
-            target: created.username,
-            detail: `role=${created.role}`,
-          });
-          sendJson(res, 201, { user: created });
-        } catch (err) {
-          const msg = String(err?.message || "Failed to create user");
-          if (msg.includes("UNIQUE")) {
-            sendJson(res, 409, { code: "user_exists", message: "Username already exists." });
-          } else {
-            sendJson(res, 400, { code: "invalid_request", message: msg });
-          }
-        }
-        return;
-      }
-
-      const adminUserPasswordMatch = /^\/admin\/api\/users\/([^/]+)\/password$/.exec(pathname);
-      if (req.method === "POST" && adminUserPasswordMatch) {
-        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
-        if (!principal) return;
-        const targetUserId = decodeURIComponent(adminUserPasswordMatch[1]);
-        const existing = store.getUserById(targetUserId);
-        if (!existing) {
-          sendJson(res, 404, { code: "not_found", message: "User not found." });
-          return;
-        }
-        const body = await readParsedBody(req);
-        try {
-          store.updatePasswordByUserId(targetUserId, body.newPassword || "");
-        } catch (err) {
-          sendJson(res, 400, { code: "invalid_password", message: err.message });
-          return;
-        }
-        recordAudit({
-          category: "auth",
-          event: "password_reset",
-          outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
-          ip,
-          target: existing.username,
-        });
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-
-      const adminUserMatch = /^\/admin\/api\/users\/([^/]+)$/.exec(pathname);
-      if (req.method === "PATCH" && adminUserMatch) {
-        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
-        if (!principal) return;
-        const targetUserId = decodeURIComponent(adminUserMatch[1]);
-        const existing = store.getUserById(targetUserId);
-        if (!existing) {
-          sendJson(res, 404, { code: "not_found", message: "User not found." });
-          return;
-        }
-        const body = await readParsedBody(req);
-        if (targetUserId === principal.userId) {
-          if (body.role !== undefined && String(body.role).trim().toLowerCase() !== "admin") {
-            sendJson(res, 400, {
-              code: "cannot_demote_self",
-              message: "Cannot demote your own admin account.",
-            });
-            return;
-          }
-          if (body.disabled === true) {
-            sendJson(res, 400, {
-              code: "cannot_disable_self",
-              message: "Cannot disable your own account.",
-            });
-            return;
-          }
-        }
-        try {
-          const updated = store.updateUser(targetUserId, {
-            displayName: body.displayName,
-            role: body.role,
-            disabled: body.disabled,
-          });
-          const changes = [
-            body.displayName !== undefined ? `displayName=${updated.displayName}` : null,
-            body.role !== undefined ? `role=${updated.role}` : null,
-            body.disabled !== undefined ? `disabled=${updated.disabled}` : null,
-          ].filter(Boolean);
-          recordAudit({
-            category: "auth",
-            event: "user_update",
-            outcome: "ok",
-            userId: principal.userId,
-            username: principal.username,
-            ip,
-            target: updated.username,
-            detail: changes.join(" ") || null,
-          });
-          sendJson(res, 200, { user: updated });
-        } catch (err) {
-          sendJson(res, 400, { code: "invalid_request", message: err.message });
-        }
-        return;
-      }
-
-      if (req.method === "DELETE" && adminUserMatch) {
-        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
-        if (!principal) return;
-        const targetUserId = decodeURIComponent(adminUserMatch[1]);
-        if (targetUserId === principal.userId) {
-          sendJson(res, 400, {
-            code: "cannot_delete_self",
-            message: "Cannot delete your own account.",
-          });
-          return;
-        }
-        const existing = store.getUserById(targetUserId);
-        if (!existing) {
-          sendJson(res, 404, { code: "not_found", message: "User not found." });
-          return;
-        }
-        try {
-          store.deleteUserById(targetUserId);
-        } catch (err) {
-          sendJson(res, 400, { code: "invalid_request", message: err.message });
-          return;
-        }
-        recordAudit({
-          category: "auth",
-          event: "user_delete",
-          outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
-          ip,
-          target: existing.username,
-          detail: targetUserId,
-        });
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-
       if (req.method === "GET" && pathname === "/admin/api/releases") {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
         const info = inspectReleasesDir(releasesDir, store);
         sendJson(res, 200, {
           enabled: info.enabled,
-          canDelete: principal.role === "admin",
+          canDelete: true,
           totalSizeBytes: info.totalSizeBytes,
           releases: info.releases,
           feeds: info.feeds,
@@ -1379,7 +1195,7 @@ export function createSelfHostedRelayServer(options = {}) {
 
       const adminDeleteReleaseMatch = /^\/admin\/api\/releases\/([^/]+)$/.exec(pathname);
       if (req.method === "DELETE" && adminDeleteReleaseMatch) {
-        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
+        const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
         if (!releasesDir || !NodeFS.existsSync(releasesDir)) {
           sendJson(res, 404, {
@@ -1498,8 +1314,6 @@ export function createSelfHostedRelayServer(options = {}) {
           category: "release",
           event: "delete",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: fileName,
           detail: deleted.join(", "),
@@ -1660,31 +1474,30 @@ export function createSelfHostedRelayServer(options = {}) {
         return;
       }
 
-      // ─── Self-hosted User Authentication ───────────────────────────────
+      // ─── Self-hosted Token Authentication ──────────────────────────────
       if (req.method === "POST" && pathname === "/v1/self-auth/login") {
         const body = await readParsedBody(req);
-        const attemptedUser = String(body.username || "").trim();
+        const token = String(body.token ?? body.password ?? "");
         const deviceLabel = body.deviceLabel ? String(body.deviceLabel) : null;
-        const user = store.authenticateUser(attemptedUser, body.password || "");
-        if (!user) {
+        if (!store.verifyRelayToken(token)) {
           recordAudit({
             category: "auth",
             event: "login",
             outcome: "fail",
-            username: attemptedUser || null,
             ip,
             target: deviceLabel,
-            detail: "invalid_credentials",
+            detail: "invalid_token",
           });
           sendJson(res, 401, {
-            code: "invalid_credentials",
-            message: "Invalid username or password.",
+            code: "invalid_token",
+            message: "Invalid access token.",
           });
           return;
         }
-        const issued = issueUserAccessToken(user, origin);
+        const user = relayUserPayload(origin);
+        const issued = issueAccessToken(origin);
         const refresh = store.createRefreshToken({
-          userId: user.id,
+          userId: workspaceId,
           deviceLabel,
           ttlSeconds: REFRESH_TOKEN_TTL_SECONDS,
         });
@@ -1692,8 +1505,6 @@ export function createSelfHostedRelayServer(options = {}) {
           category: "auth",
           event: "login",
           outcome: "ok",
-          userId: user.id,
-          username: user.username,
           ip,
           target: deviceLabel,
         });
@@ -1725,19 +1536,19 @@ export function createSelfHostedRelayServer(options = {}) {
           });
           return;
         }
-        const issued = issueUserAccessToken(rotated.user, origin);
+        const user = relayUserPayload(origin);
+        const issued = issueAccessToken(origin);
         recordAudit({
           category: "auth",
           event: "refresh",
           outcome: "ok",
-          userId: rotated.user.id,
-          username: rotated.user.username,
           ip,
+          target: rotated.deviceLabel || null,
         });
         sendJson(res, 200, {
           ...issued,
           refreshToken: rotated.refreshToken,
-          user: rotated.user,
+          user,
         });
         return;
       }
@@ -1758,74 +1569,30 @@ export function createSelfHostedRelayServer(options = {}) {
       }
 
       if (req.method === "GET" && pathname === "/v1/self-auth/audit-logs") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         const category = parsedUrl.searchParams.get("category") || "all";
         const limit = Number(parsedUrl.searchParams.get("limit") || "50");
         sendJson(res, 200, {
-          logs: store.listAuditLogs({ category, userId: principal.userId, limit }),
+          logs: store.listAuditLogs({ category, limit }),
         });
         return;
       }
 
       if (req.method === "GET" && pathname === "/v1/self-auth/me") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         sendJson(res, 200, {
-          user: {
-            id: principal.userId,
-            username: principal.username,
-            displayName: principal.displayName,
-            role: principal.role,
-          },
+          user: relayUserPayload(origin),
         });
         return;
       }
 
-      if (req.method === "POST" && pathname === "/v1/self-auth/password") {
-        const principal = requireUserBearer(req, res);
-        if (!principal) return;
-        const body = await readParsedBody(req);
-        if (!store.authenticateUser(principal.username, body.currentPassword || "")) {
-          recordAudit({
-            category: "auth",
-            event: "password_change",
-            outcome: "fail",
-            userId: principal.userId,
-            username: principal.username,
-            ip,
-            detail: "invalid_current_password",
-          });
-          sendJson(res, 401, {
-            code: "invalid_credentials",
-            message: "Current password is incorrect.",
-          });
-          return;
-        }
-        try {
-          store.updatePassword(principal.username, body.newPassword || "");
-        } catch (err) {
-          recordAudit({
-            category: "auth",
-            event: "password_change",
-            outcome: "fail",
-            userId: principal.userId,
-            username: principal.username,
-            ip,
-            detail: err.message,
-          });
-          sendJson(res, 400, { code: "invalid_password", message: err.message });
-          return;
-        }
-        recordAudit({
-          category: "auth",
-          event: "password_change",
-          outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
-          ip,
-        });
-        sendJson(res, 200, { ok: true });
+      if (
+        req.method === "POST" &&
+        (pathname === "/v1/self-auth/token" || pathname === "/v1/self-auth/password")
+      ) {
+        await handleTokenChange(req, res, ip, false);
         return;
       }
 
@@ -1840,9 +1607,8 @@ export function createSelfHostedRelayServer(options = {}) {
           sendAuthError(res, "invalid_bearer");
           return;
         }
-        let user;
         try {
-          user = verifyUserBearerToken(body.subject_token || "");
+          verifyBearerToken(body.subject_token || "");
         } catch {
           recordAudit({
             category: "auth",
@@ -1867,8 +1633,6 @@ export function createSelfHostedRelayServer(options = {}) {
             category: "auth",
             event: "dpop_token",
             outcome: "fail",
-            userId: user.userId,
-            username: user.username,
             ip,
             target: body.client_id || null,
             detail: "invalid_dpop_proof",
@@ -1893,7 +1657,7 @@ export function createSelfHostedRelayServer(options = {}) {
           payload: {
             iss: origin,
             aud: origin,
-            sub: user.userId,
+            sub: workspaceId,
             client_id: body.client_id || "t3-web",
             scope,
             cnf: { jkt: dpop.thumbprint },
@@ -1906,8 +1670,6 @@ export function createSelfHostedRelayServer(options = {}) {
           category: "auth",
           event: "dpop_token",
           outcome: "ok",
-          userId: user.userId,
-          username: user.username,
           ip,
           target: body.client_id || "t3-web",
           detail: scope,
@@ -1922,49 +1684,49 @@ export function createSelfHostedRelayServer(options = {}) {
         return;
       }
 
-      // ─── Relay Client Routes (Bearer) ──────────────────────────────────
+      // ─── Relay Client Routes (Bearer, Shared Server Pool) ──────────────
       if (req.method === "GET" && pathname === "/v1/environments") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         sendJson(res, 200, {
-          environments: store.listEnvironmentsForUser(principal.userId),
+          environments: store.listAllEnvironmentsForRelay(),
         });
         return;
       }
 
       if (req.method === "GET" && pathname === "/v1/client/devices") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         const devices = store
-          .listMobileDevices(principal.userId)
+          .listMobileDevices()
           .filter((d) => d.platform === "ios" && typeof d.iosMajorVersion === "number");
         sendJson(res, 200, { devices });
         return;
       }
 
       if (req.method === "GET" && pathname === "/v2/client/devices") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
-        sendJson(res, 200, { devices: store.listMobileDevices(principal.userId) });
+        sendJson(res, 200, { devices: store.listMobileDevices() });
         return;
       }
 
       if (req.method === "GET" && pathname === "/v1/client/host-requests") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         sendJson(res, 200, { requests: [] });
         return;
       }
 
       if (req.method === "GET" && pathname === "/v1/client/t3chat-link") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         sendJson(res, 200, { available: false, link: null });
         return;
       }
 
       if (req.method === "POST" && pathname === "/v1/client/environment-link-challenges") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         const now = Math.floor(Date.now() / 1000);
         const challenge = signEd25519Jwt({
@@ -1973,7 +1735,7 @@ export function createSelfHostedRelayServer(options = {}) {
           kid: mintKeys.kid,
           payload: {
             iss: origin,
-            sub: principal.userId,
+            sub: workspaceId,
             jti: NodeCrypto.randomUUID(),
             nonce: randomToken(16),
             iat: now,
@@ -1982,7 +1744,7 @@ export function createSelfHostedRelayServer(options = {}) {
         });
         const record = store.createLinkChallenge({
           challenge,
-          userId: principal.userId,
+          userId: workspaceId,
           ttlSeconds: 300,
         });
         sendJson(res, 200, record);
@@ -1990,7 +1752,7 @@ export function createSelfHostedRelayServer(options = {}) {
       }
 
       if (req.method === "POST" && pathname === "/v1/client/environment-links") {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         const body = await readParsedBody(req);
         let unverified;
@@ -2047,7 +1809,6 @@ export function createSelfHostedRelayServer(options = {}) {
         const p = verified.payload;
         const challengeCheck = store.consumeLinkChallenge({
           challenge: p.challenge,
-          userId: principal.userId,
         });
         if (!challengeCheck.ok) {
           if (challengeCheck.reason === "expired") {
@@ -2075,7 +1836,7 @@ export function createSelfHostedRelayServer(options = {}) {
         const label = p.descriptor?.label || environmentId;
         const saved = store.upsertEnvironmentLink({
           environmentId,
-          userId: principal.userId,
+          userId: workspaceId,
           label,
           httpBaseUrl: endpoint.httpBaseUrl,
           wsBaseUrl: endpoint.wsBaseUrl,
@@ -2097,8 +1858,6 @@ export function createSelfHostedRelayServer(options = {}) {
           category: "env",
           event: "link",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: label,
           detail: `${endpoint.httpBaseUrl} (${environmentId})`,
@@ -2106,7 +1865,7 @@ export function createSelfHostedRelayServer(options = {}) {
 
         sendJson(res, 200, {
           ok: true,
-          cloudUserId: principal.userId,
+          cloudUserId: workspaceId,
           environmentId,
           endpoint,
           endpointRuntime: null,
@@ -2119,17 +1878,15 @@ export function createSelfHostedRelayServer(options = {}) {
 
       const unlinkMatch = /^\/v1\/client\/environment-links\/([^/]+)$/.exec(pathname);
       if (req.method === "DELETE" && unlinkMatch) {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         const environmentId = decodeURIComponent(unlinkMatch[1]);
         const existingLink = store.getEnvironmentLinkById(environmentId);
-        store.deleteEnvironmentLink({ environmentId, userId: principal.userId });
+        store.deleteEnvironmentLinkById(environmentId);
         recordAudit({
           category: "env",
           event: "unlink",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: existingLink?.label || environmentId,
           detail: environmentId,
@@ -2142,7 +1899,7 @@ export function createSelfHostedRelayServer(options = {}) {
         pathname,
       );
       if (req.method === "DELETE" && releaseTunnelMatch) {
-        const principal = requireUserBearer(req, res);
+        const principal = requireBearer(req, res);
         if (!principal) return;
         sendJson(res, 200, { ok: true });
         return;
@@ -2155,7 +1912,7 @@ export function createSelfHostedRelayServer(options = {}) {
         if (!principal) return;
         const environmentId = decodeURIComponent(statusMatch[1]);
         const link = store.getEnvironmentLinkById(environmentId);
-        if (!link || link.userId !== principal.userId) {
+        if (!link) {
           sendJson(res, 403, {
             _tag: "RelayEnvironmentConnectNotAuthorizedError",
             code: "environment_connect_not_authorized",
@@ -2172,6 +1929,7 @@ export function createSelfHostedRelayServer(options = {}) {
         const now = Math.floor(Date.now() / 1000);
         const nonce = randomToken(18);
         const hostIssuer = link.relayIssuer || origin;
+        const proofSub = link.userId || workspaceId;
         const healthProof = signEd25519Jwt({
           privateKeyPem: mintKeys.privateKeyPem,
           typ: RELAY_HEALTH_REQUEST_TYP,
@@ -2179,7 +1937,7 @@ export function createSelfHostedRelayServer(options = {}) {
           payload: {
             iss: hostIssuer,
             aud: `t3-env:${environmentId}`,
-            sub: principal.userId,
+            sub: proofSub,
             jti: NodeCrypto.randomUUID(),
             iat: now,
             exp: now + 60,
@@ -2223,8 +1981,6 @@ export function createSelfHostedRelayServer(options = {}) {
             category: "connect",
             event: "status",
             outcome: "ok",
-            userId: principal.userId,
-            username: principal.username,
             ip,
             target: link.label,
             detail: `online (${link.httpBaseUrl})`,
@@ -2241,8 +1997,6 @@ export function createSelfHostedRelayServer(options = {}) {
             category: "connect",
             event: "status",
             outcome: "fail",
-            userId: principal.userId,
-            username: principal.username,
             ip,
             target: link.label,
             detail: `${classifyEndpointError(err)}: ${err?.message || "unreachable"}`,
@@ -2266,7 +2020,7 @@ export function createSelfHostedRelayServer(options = {}) {
         if (!principal) return;
         const environmentId = decodeURIComponent(connectMatch[1]);
         const link = store.getEnvironmentLinkById(environmentId);
-        if (!link || link.userId !== principal.userId) {
+        if (!link) {
           sendJson(res, 403, {
             _tag: "RelayEnvironmentConnectNotAuthorizedError",
             code: "environment_connect_not_authorized",
@@ -2293,6 +2047,7 @@ export function createSelfHostedRelayServer(options = {}) {
         const now = Math.floor(Date.now() / 1000);
         const nonce = randomToken(18);
         const hostIssuer = link.relayIssuer || origin;
+        const proofSub = link.userId || workspaceId;
         const mintProof = signEd25519Jwt({
           privateKeyPem: mintKeys.privateKeyPem,
           typ: RELAY_MINT_REQUEST_TYP,
@@ -2300,7 +2055,7 @@ export function createSelfHostedRelayServer(options = {}) {
           payload: {
             iss: hostIssuer,
             aud: `t3-env:${environmentId}`,
-            sub: principal.userId,
+            sub: proofSub,
             jti: NodeCrypto.randomUUID(),
             iat: now,
             exp: now + 60,
@@ -2353,8 +2108,6 @@ export function createSelfHostedRelayServer(options = {}) {
             category: "connect",
             event: "mint",
             outcome: "ok",
-            userId: principal.userId,
-            username: principal.username,
             ip,
             target: link.label,
             detail: `${link.httpBaseUrl}${body.deviceId ? ` device=${body.deviceId}` : ""}`,
@@ -2375,8 +2128,6 @@ export function createSelfHostedRelayServer(options = {}) {
             category: "connect",
             event: "mint",
             outcome: "fail",
-            userId: principal.userId,
-            username: principal.username,
             ip,
             target: link.label,
             detail: `${failure}: ${err?.message || "endpoint_request_failed"}`,
@@ -2405,13 +2156,11 @@ export function createSelfHostedRelayServer(options = {}) {
         const principal = requireDpopClient(req, res, "mobile:registration", fullUrl);
         if (!principal) return;
         const body = await readParsedBody(req);
-        store.upsertMobileDevice(principal.userId, body);
+        store.upsertMobileDevice(body, workspaceId);
         recordAudit({
           category: "device",
           event: "register",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: body.label || body.deviceId || null,
           detail: `${body.platform || "unknown"}${body.appVersion ? ` v${body.appVersion}` : ""}`,
@@ -2439,13 +2188,11 @@ export function createSelfHostedRelayServer(options = {}) {
         const principal = requireDpopClient(req, res, "mobile:registration", fullUrl);
         if (!principal) return;
         const deviceId = decodeURIComponent(unregisterDeviceMatch[1]);
-        store.deleteMobileDevice(principal.userId, deviceId);
+        store.deleteMobileDeviceById(deviceId);
         recordAudit({
           category: "device",
           event: "unregister",
           outcome: "ok",
-          userId: principal.userId,
-          username: principal.username,
           ip,
           target: deviceId,
         });
@@ -2530,6 +2277,8 @@ export function createSelfHostedRelayServer(options = {}) {
     server,
     store,
     mintKeys,
+    workspaceId,
+    generatedToken: tokenInit.generatedToken,
     close: () =>
       new Promise((resolve) => {
         server.close(() => {
@@ -2550,19 +2299,19 @@ if (isMain) {
   const releasesDir = process.env.RELEASES_DIR || undefined;
   const publicDir = process.env.PUBLIC_DIR || undefined;
   const issuer = process.env.RELAY_PUBLIC_URL || process.env.PUBLIC_URL || undefined;
+  const relayToken = process.env.RELAY_TOKEN || process.env.INIT_PASSWORD || undefined;
   const instance = createSelfHostedRelayServer({
     dbPath,
     releasesDir,
     publicDir,
     issuer,
-    initUsername: process.env.INIT_USERNAME,
-    initPassword: process.env.INIT_PASSWORD,
-    initDisplayName: process.env.INIT_DISPLAY_NAME,
+    relayToken,
   });
   instance.server.listen(port, host, () => {
     console.log(`[self-hosted-relay] listening on http://${host}:${port}`);
     console.log(`[self-hosted-relay] db: ${dbPath}`);
     if (releasesDir) console.log(`[self-hosted-relay] releases: ${releasesDir}`);
+    console.log(`[self-hosted-relay] workspace: ${instance.workspaceId}`);
     console.log(`[self-hosted-relay] mint kid: ${instance.mintKeys.kid}`);
     if (issuer) console.log(`[self-hosted-relay] public issuer: ${issuer}`);
   });

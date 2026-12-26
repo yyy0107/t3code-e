@@ -174,18 +174,9 @@ export function DevicesSessionsView() {
         );
         toast(t("hosts.unlinked"), "success");
       } else if (confirmTarget.kind === "device") {
-        await api.deleteDevice(
-          confirmTarget.item.userId,
-          confirmTarget.item.deviceId,
-        );
+        await api.deleteDevice(confirmTarget.item.deviceId);
         setDevices((prev) =>
-          prev.filter(
-            (d) =>
-              !(
-                d.userId === confirmTarget.item.userId &&
-                d.deviceId === confirmTarget.item.deviceId
-              ),
-          ),
+          prev.filter((d) => d.deviceId !== confirmTarget.item.deviceId),
         );
         toast(t("mobile.removed"), "success");
       } else if (confirmTarget.kind === "session") {
@@ -250,10 +241,7 @@ export function DevicesSessionsView() {
     return {
       title: t("sessions.kickTitle"),
       message: t("sessions.kickMessage", {
-        name:
-          confirmTarget.item.deviceLabel ||
-          confirmTarget.item.username ||
-          confirmTarget.item.id,
+        name: confirmTarget.item.deviceLabel || confirmTarget.item.id,
       }),
       confirmLabel: t("sessions.kick"),
     };
@@ -341,7 +329,6 @@ export function DevicesSessionsView() {
                 <thead>
                   <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium text-zinc-500 dark:border-zinc-800/70 dark:bg-zinc-950/40 dark:text-zinc-400">
                     <th className="px-4 py-2.5">{t("hosts.label")}</th>
-                    <th className="px-3 py-2.5">{t("common.owner")}</th>
                     <th className="px-3 py-2.5">{t("hosts.endpoints")}</th>
                     <th className="px-3 py-2.5">{t("hosts.provider")}</th>
                     <th className="px-3 py-2.5">{t("hosts.reachability")}</th>
@@ -377,9 +364,6 @@ export function DevicesSessionsView() {
                               </Badge>
                             )}
                           </div>
-                        </td>
-                        <td className="px-3 py-3 text-zinc-700 dark:text-zinc-300">
-                          @{env.username}
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex items-center gap-1.5">
@@ -513,7 +497,6 @@ export function DevicesSessionsView() {
                 <thead>
                   <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium text-zinc-500 dark:border-zinc-800/70 dark:bg-zinc-950/40 dark:text-zinc-400">
                     <th className="px-4 py-2.5">{t("mobile.device")}</th>
-                    <th className="px-3 py-2.5">{t("common.owner")}</th>
                     <th className="px-3 py-2.5">{t("mobile.platform")}</th>
                     <th className="px-3 py-2.5">{t("mobile.appVersion")}</th>
                     <th className="px-3 py-2.5">{t("common.updatedAt")}</th>
@@ -536,7 +519,7 @@ export function DevicesSessionsView() {
 
                     return (
                       <tr
-                        key={`${dev.userId}:${dev.deviceId}`}
+                        key={dev.deviceId}
                         className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30"
                       >
                         <td className="px-4 py-3">
@@ -546,9 +529,6 @@ export function DevicesSessionsView() {
                           <div className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
                             {dev.deviceId}
                           </div>
-                        </td>
-                        <td className="px-3 py-3 text-zinc-700 dark:text-zinc-300">
-                          @{dev.username}
                         </td>
                         <td className="px-3 py-3">
                           <Badge
@@ -604,7 +584,6 @@ export function DevicesSessionsView() {
               <thead>
                 <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium text-zinc-500 dark:border-zinc-800/70 dark:bg-zinc-950/40 dark:text-zinc-400">
                   <th className="px-4 py-2.5">{t("sessions.deviceLabel")}</th>
-                  <th className="px-3 py-2.5">{t("sessions.user")}</th>
                   <th className="px-3 py-2.5">{t("sessions.sessionId")}</th>
                   <th className="px-3 py-2.5">{t("common.createdAt")}</th>
                   <th className="px-3 py-2.5">{t("sessions.expiresAt")}</th>
@@ -619,14 +598,6 @@ export function DevicesSessionsView() {
                   >
                     <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">
                       {sess.deviceLabel || t("common.unknown")}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className="text-zinc-900 dark:text-zinc-100">
-                        {sess.displayName || sess.username}
-                      </span>
-                      <span className="ml-1.5 text-zinc-400 dark:text-zinc-500">
-                        @{sess.username}
-                      </span>
                     </td>
                     <td className="px-3 py-3 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                       {sess.id.length > 16

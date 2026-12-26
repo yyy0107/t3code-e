@@ -18,9 +18,7 @@ import {
 } from "../components/ui";
 import { useI18n, type TranslationKey } from "../i18n";
 import type {
-  AdminUserItem,
   AuditLogEntry,
-  AuthUser,
   LogCategory,
   LogOutcome,
 } from "../types";
@@ -54,7 +52,7 @@ const CATEGORY_MAP: Record<string, TranslationKey> = {
   device: "logs.cat.device",
 };
 
-export function AuditLogsView({ user }: { user: AuthUser }) {
+export function AuditLogsView() {
   const { t, formatDateTime } = useI18n();
   const { toast } = useToast();
 
@@ -62,18 +60,15 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
   const [outcome, setOutcome] = useState<LogOutcome>("all");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [selectedUserId, setSelectedUserId] = useState("");
   const [offset, setOffset] = useState(0);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
-  const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
 
-  // Debounce search input
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(searchInput);
@@ -81,17 +76,6 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
-
-  // Load user list for admin filter dropdown
-  useEffect(() => {
-    if (user.role !== "admin") return;
-    api
-      .getUsers()
-      .then((res) => setUsers(res.users))
-      .catch(() => {
-        // ignore non-critical filter list failure
-      });
-  }, [user.role]);
 
   const fetchLogs = useCallback(
     async (silent = false) => {
@@ -102,7 +86,6 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
           category,
           outcome,
           q: debouncedQuery,
-          userId: selectedUserId || undefined,
           limit: PAGE_LIMIT,
           offset,
         });
@@ -120,7 +103,7 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
         setRefreshing(false);
       }
     },
-    [category, outcome, debouncedQuery, selectedUserId, offset, t, toast],
+    [category, outcome, debouncedQuery, offset, t, toast],
   );
 
   useEffect(() => {
@@ -143,7 +126,6 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
         category,
         outcome,
         q: debouncedQuery,
-        userId: selectedUserId || undefined,
         limit: 1000,
       });
       toast(t("logs.exportSuccess"), "success");
@@ -170,7 +152,6 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
           {t("logs.title")}
         </h1>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Auto-refresh toggle */}
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 select-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
             <input
               type="checkbox"
@@ -264,45 +245,25 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
           </div>
         </div>
 
-        {/* Search + User filter */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t("logs.searchPlaceholder")}
-              className="h-8 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 pr-8 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-600 dark:focus:bg-zinc-950"
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => setSearchInput("")}
-                aria-label={t("common.clear")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          {user.role === "admin" && users.length > 0 && (
-            <select
-              value={selectedUserId}
-              onChange={(e) => {
-                setSelectedUserId(e.target.value);
-                setOffset(0);
-              }}
-              className="h-8 rounded-lg border border-zinc-200 bg-zinc-50/50 px-2.5 text-xs text-zinc-800 focus:border-zinc-400 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-200 dark:focus:border-zinc-600"
+        {/* Search */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+          <input
+            type="text"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={t("logs.searchPlaceholder")}
+            className="h-8 w-full rounded-lg border border-zinc-200 bg-zinc-50/50 pr-8 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-600 dark:focus:bg-zinc-950"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={() => setSearchInput("")}
+              aria-label={t("common.clear")}
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
             >
-              <option value="">{t("logs.allUsers")}</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.displayName ? `${u.displayName} (@${u.username})` : `@${u.username}`}
-                </option>
-              ))}
-            </select>
+              <X className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
       </div>
@@ -328,7 +289,6 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
                   <th className="px-3 py-2.5">{t("logs.colCategory")}</th>
                   <th className="px-3 py-2.5">{t("logs.colEvent")}</th>
                   <th className="px-3 py-2.5">{t("logs.colOutcome")}</th>
-                  <th className="px-3 py-2.5">{t("logs.colUser")}</th>
                   <th className="px-3 py-2.5">{t("logs.colIp")}</th>
                   <th className="px-4 py-2.5">{t("logs.colTarget")}</th>
                 </tr>
@@ -368,9 +328,6 @@ export function AuditLogsView({ user }: { user: AuthUser }) {
                         <Badge variant={isFail ? "danger" : "success"}>
                           {isFail ? t("logs.outcome.fail") : t("logs.outcome.ok")}
                         </Badge>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-zinc-700 dark:text-zinc-300">
-                        {log.username ? `@${log.username}` : "—"}
                       </td>
                       <td className="tabular-nums whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                         {log.ip || "—"}

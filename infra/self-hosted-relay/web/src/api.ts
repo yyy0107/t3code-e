@@ -1,5 +1,4 @@
 import type {
-  AdminUserItem,
   AuthUser,
   DeviceItem,
   EnvironmentItem,
@@ -11,7 +10,6 @@ import type {
   ReleasesResponse,
   SessionItem,
   StoredSession,
-  UserRole,
 } from "./types";
 
 const SESSION_STORAGE_KEY = "t3-relay-admin-session";
@@ -183,13 +181,12 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 }
 
 export const api = {
-  async login(username: string, password: string): Promise<StoredSession> {
+  async login(token: string): Promise<StoredSession> {
     const res = await fetch("/v1/self-auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        username,
-        password,
+        token,
         deviceLabel: "Relay Admin Console",
       }),
     });
@@ -225,14 +222,21 @@ export const api = {
     return data;
   },
 
-  changeOwnPassword(
-    currentPassword: string,
-    newPassword: string,
+  async changeToken(
+    currentToken: string,
+    newToken: string,
   ): Promise<{ ok: true }> {
-    return requestJson("/v1/self-auth/password", {
+    const res = await requestJson<{ ok: true }>("/admin/api/token", {
       method: "POST",
-      body: JSON.stringify({ currentPassword, newPassword }),
+      body: JSON.stringify({ currentToken, newToken }),
     });
+    // Refresh this console's session with the new token since old refresh tokens were revoked
+    try {
+      await api.login(newToken);
+    } catch {
+      // ignore; user can re-sign in if needed
+    }
+    return res;
   },
 
   getOverview(): Promise<OverviewResponse> {
@@ -261,9 +265,9 @@ export const api = {
     return requestJson("/admin/api/devices");
   },
 
-  deleteDevice(userId: string, deviceId: string): Promise<{ ok: true }> {
+  deleteDevice(deviceId: string): Promise<{ ok: true }> {
     return requestJson(
-      `/admin/api/devices/${encodeURIComponent(userId)}/${encodeURIComponent(deviceId)}`,
+      `/admin/api/devices/${encodeURIComponent(deviceId)}`,
       { method: "DELETE" },
     );
   },
@@ -283,7 +287,6 @@ export const api = {
     category?: LogCategory;
     outcome?: LogOutcome;
     q?: string;
-    userId?: string;
     limit?: number;
     offset?: number;
   }): Promise<LogsResponse> {
@@ -291,7 +294,6 @@ export const api = {
     qs.set("category", params.category ?? "all");
     qs.set("outcome", params.outcome ?? "all");
     if (params.q?.trim()) qs.set("q", params.q.trim());
-    if (params.userId?.trim()) qs.set("userId", params.userId.trim());
     qs.set("limit", String(params.limit ?? 50));
     qs.set("offset", String(params.offset ?? 0));
     return requestJson(`/admin/api/logs?${qs.toString()}`);
@@ -302,7 +304,6 @@ export const api = {
     category?: LogCategory;
     outcome?: LogOutcome;
     q?: string;
-    userId?: string;
     limit?: number;
   }): Promise<void> {
     const qs = new URLSearchParams();
@@ -310,7 +311,6 @@ export const api = {
     qs.set("category", params.category ?? "all");
     qs.set("outcome", params.outcome ?? "all");
     if (params.q?.trim()) qs.set("q", params.q.trim());
-    if (params.userId?.trim()) qs.set("userId", params.userId.trim());
     qs.set("limit", String(params.limit ?? 1000));
 
     const res = await authedFetch(`/admin/api/logs/export?${qs.toString()}`);
@@ -337,55 +337,6 @@ export const api = {
     } finally {
       URL.revokeObjectURL(url);
     }
-  },
-
-  getUsers(): Promise<{ users: AdminUserItem[] }> {
-    return requestJson("/admin/api/users");
-  },
-
-  createUser(payload: {
-    username: string;
-    password: string;
-    displayName?: string;
-    role: UserRole;
-  }): Promise<{ user: AdminUserItem }> {
-    return requestJson("/admin/api/users", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  updateUser(
-    userId: string,
-    payload: {
-      displayName?: string;
-      role?: UserRole;
-      disabled?: boolean;
-    },
-  ): Promise<{ user: AdminUserItem }> {
-    return requestJson(`/admin/api/users/${encodeURIComponent(userId)}`, {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  resetUserPassword(
-    userId: string,
-    newPassword: string,
-  ): Promise<{ ok: true }> {
-    return requestJson(
-      `/admin/api/users/${encodeURIComponent(userId)}/password`,
-      {
-        method: "POST",
-        body: JSON.stringify({ newPassword }),
-      },
-    );
-  },
-
-  deleteUser(userId: string): Promise<{ ok: true }> {
-    return requestJson(`/admin/api/users/${encodeURIComponent(userId)}`, {
-      method: "DELETE",
-    });
   },
 
   getReleases(): Promise<ReleasesResponse> {

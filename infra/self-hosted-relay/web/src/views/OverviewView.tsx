@@ -10,7 +10,6 @@ import {
   RefreshCw,
   ShieldAlert,
   Smartphone,
-  Users,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError } from "../api";
@@ -24,7 +23,6 @@ import {
 import { useI18n, type TranslationKey } from "../i18n";
 import type {
   AuditLogEntry,
-  AuthUser,
   NavTab,
   OverviewResponse,
 } from "../types";
@@ -106,10 +104,8 @@ function KpiCard({
 }
 
 export function OverviewView({
-  user,
   onNavigate,
 }: {
-  user: AuthUser;
   onNavigate: (tab: NavTab) => void;
 }) {
   const { t, formatDateTime, formatRelativeTime } = useI18n();
@@ -166,11 +162,6 @@ export function OverviewView({
             <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
               {overview?.issuer || window.location.origin}
             </code>
-            {user.role !== "admin" && (
-              <span className="text-zinc-400 dark:text-zinc-500">
-                · {t("overview.scopeNoteUser")}
-              </span>
-            )}
           </div>
         </div>
         <Button
@@ -232,8 +223,8 @@ export function OverviewView({
 
       {/* KPI Grid */}
       {loading && !counts ? (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, i) => (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {Array.from({ length: 7 }).map((_, i) => (
             <div
               key={i}
               className="h-24 rounded-xl border border-zinc-200/70 bg-white p-4 dark:border-zinc-800/70 dark:bg-zinc-900/50"
@@ -244,16 +235,7 @@ export function OverviewView({
           ))}
         </div>
       ) : counts ? (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <KpiCard
-            label={t("overview.kpiUsers")}
-            value={counts.users}
-            sub={`${counts.activeUsers} ${t("overview.kpiActiveUsers")}`}
-            icon={<Users className="h-4 w-4" />}
-            onClick={
-              user.role === "admin" ? () => onNavigate("accounts") : undefined
-            }
-          />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           <KpiCard
             label={t("overview.kpiHosts")}
             value={counts.environments}
@@ -331,7 +313,6 @@ export function OverviewView({
                   <th className="px-3 py-2.5">{t("logs.colCategory")}</th>
                   <th className="px-3 py-2.5">{t("logs.colEvent")}</th>
                   <th className="px-3 py-2.5">{t("logs.colOutcome")}</th>
-                  <th className="px-3 py-2.5">{t("logs.colUser")}</th>
                   <th className="px-3 py-2.5">{t("logs.colIp")}</th>
                   <th className="px-4 py-2.5">{t("logs.colTarget")}</th>
                 </tr>
@@ -368,9 +349,6 @@ export function OverviewView({
                         <Badge variant={isFail ? "danger" : "success"}>
                           {isFail ? t("logs.outcome.fail") : t("logs.outcome.ok")}
                         </Badge>
-                      </td>
-                      <td className="px-3 py-2.5 text-zinc-700 dark:text-zinc-300">
-                        {log.username || "—"}
                       </td>
                       <td className="tabular-nums font-mono text-[11px] px-3 py-2.5 text-zinc-500 dark:text-zinc-400">
                         {log.ip || "—"}

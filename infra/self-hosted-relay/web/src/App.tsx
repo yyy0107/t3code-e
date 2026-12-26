@@ -12,16 +12,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Sun,
-  Users,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, loadStoredSession, onSessionExpired } from "./api";
-import { Badge, Button, ChangePasswordModal, useToast } from "./components/ui";
+import { Button, ChangeTokenModal, useToast } from "./components/ui";
 import { useI18n, type TranslationKey } from "./i18n";
 import { useTheme } from "./theme";
 import type { AuthUser, NavTab } from "./types";
-import { AccountsView } from "./views/AccountsView";
 import { AuditLogsView } from "./views/AuditLogsView";
 import { DevicesSessionsView } from "./views/DevicesSessionsView";
 import { LoginView } from "./views/LoginView";
@@ -34,7 +32,6 @@ interface NavItem {
   id: NavTab;
   labelKey: TranslationKey;
   icon: typeof LayoutDashboard;
-  adminOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -42,7 +39,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: "devices", labelKey: "nav.devices", icon: Laptop },
   { id: "logs", labelKey: "nav.logs", icon: FileText },
   { id: "releases", labelKey: "nav.releases", icon: Package },
-  { id: "accounts", labelKey: "nav.accounts", icon: Users, adminOnly: true },
 ];
 
 export function App() {
@@ -50,11 +46,11 @@ export function App() {
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
 
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [activeTab, setActiveTab] = useState<NavTab>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
@@ -63,7 +59,6 @@ export function App() {
     }
   });
 
-  // Bootstrap existing session
   useEffect(() => {
     const stored = loadStoredSession();
     if (!stored) {
@@ -73,20 +68,19 @@ export function App() {
     api
       .getMe()
       .then((res) => {
-        setUser(res.user);
+        setSessionUser(res.user);
       })
       .catch(() => {
-        setUser(null);
+        setSessionUser(null);
       })
       .finally(() => {
         setBootstrapping(false);
       });
   }, []);
 
-  // Listen for forced logout on failed refresh
   useEffect(() => {
     return onSessionExpired(() => {
-      setUser(null);
+      setSessionUser(null);
       setActiveTab("overview");
       toast(t("common.sessionExpired"), "error");
     });
@@ -104,31 +98,15 @@ export function App() {
     });
   }, []);
 
-  const visibleNavItems = useMemo(
-    () =>
-      NAV_ITEMS.filter(
-        (item) => !item.adminOnly || user?.role === "admin",
-      ),
-    [user?.role],
-  );
-
-  // Guard active tab if role changes
-  useEffect(() => {
-    if (activeTab === "accounts" && user && user.role !== "admin") {
-      setActiveTab("overview");
-    }
-  }, [activeTab, user]);
-
   const handleSignOut = async () => {
     await api.logout();
-    setUser(null);
+    setSessionUser(null);
     setActiveTab("overview");
     setMobileMenuOpen(false);
     toast(t("auth.signedOut"), "info");
   };
 
   const handleNavigate = (tab: NavTab) => {
-    if (tab === "accounts" && user?.role !== "admin") return;
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
@@ -144,11 +122,11 @@ export function App() {
     );
   }
 
-  if (!user) {
+  if (!sessionUser) {
     return (
       <LoginView
         onAuthenticated={(loggedInUser) => {
-          setUser(loggedInUser);
+          setSessionUser(loggedInUser);
           setActiveTab("overview");
         }}
       />
@@ -187,7 +165,7 @@ export function App() {
 
         {/* Navigation */}
         <nav className="flex-1 space-y-1 p-2.5">
-          {visibleNavItems.map((item) => {
+          {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -265,7 +243,7 @@ export function App() {
               </button>
             </div>
             <nav className="flex-1 space-y-1 p-3">
-              {visibleNavItems.map((item) => {
+              {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 return (
@@ -286,13 +264,8 @@ export function App() {
               })}
             </nav>
             <div className="border-t border-zinc-200/80 p-3 dark:border-zinc-800/80">
-              <div className="mb-2 flex items-center justify-between px-1">
-                <span className="truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                  {user.displayName || user.username}
-                </span>
-                <Badge variant={user.role === "admin" ? "violet" : "neutral"}>
-                  {user.role === "admin" ? t("role.admin") : t("role.user")}
-                </Badge>
+              <div className="mb-2 truncate px-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                {serverHost}
               </div>
               <Button
                 variant="secondary"
@@ -300,11 +273,11 @@ export function App() {
                 className="mb-1.5 w-full justify-start"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  setPasswordModalOpen(true);
+                  setTokenModalOpen(true);
                 }}
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                {t("password.change")}
+                {t("token.change")}
               </Button>
               <Button
                 variant="ghost"
@@ -350,25 +323,15 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Current User Badge */}
-            <div className="hidden items-center gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1 sm:flex dark:border-zinc-800 dark:bg-zinc-900">
-              <span className="max-w-[140px] truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                {user.displayName || user.username}
-              </span>
-              <Badge variant={user.role === "admin" ? "violet" : "neutral"}>
-                {user.role === "admin" ? t("role.admin") : t("role.user")}
-              </Badge>
-            </div>
-
-            {/* Change Password */}
+            {/* Change Token */}
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setPasswordModalOpen(true)}
-              title={t("password.change")}
+              onClick={() => setTokenModalOpen(true)}
+              title={t("token.change")}
             >
               <KeyRound className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">{t("password.change")}</span>
+              <span className="hidden md:inline">{t("token.change")}</span>
             </Button>
 
             {/* Language Toggle */}
@@ -417,7 +380,7 @@ export function App() {
 
         {/* Mobile Quick Nav Tabs */}
         <div className="flex gap-1 overflow-x-auto border-b border-zinc-200/80 bg-white px-3 py-2 lg:hidden dark:border-zinc-800/80 dark:bg-zinc-900/50">
-          {visibleNavItems.map((item) => {
+          {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -441,20 +404,17 @@ export function App() {
         {/* Page Container */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 lg:px-6">
           {activeTab === "overview" && (
-            <OverviewView user={user} onNavigate={handleNavigate} />
+            <OverviewView onNavigate={handleNavigate} />
           )}
           {activeTab === "devices" && <DevicesSessionsView />}
-          {activeTab === "logs" && <AuditLogsView user={user} />}
-          {activeTab === "releases" && <ReleasesView user={user} />}
-          {activeTab === "accounts" && user.role === "admin" && (
-            <AccountsView currentUser={user} />
-          )}
+          {activeTab === "logs" && <AuditLogsView />}
+          {activeTab === "releases" && <ReleasesView />}
         </main>
       </div>
 
-      <ChangePasswordModal
-        open={passwordModalOpen}
-        onClose={() => setPasswordModalOpen(false)}
+      <ChangeTokenModal
+        open={tokenModalOpen}
+        onClose={() => setTokenModalOpen(false)}
       />
     </div>
   );
