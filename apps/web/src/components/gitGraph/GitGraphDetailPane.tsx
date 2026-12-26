@@ -20,6 +20,8 @@ import { T, useGT, useMessages, Var, part, plural } from "gt-react";
 import {
   CheckIcon,
   CopyIcon,
+  FolderPlusIcon,
+  FolderTreeIcon,
   GitBranchIcon,
   GitBranchPlusIcon,
   GlobeIcon,
@@ -89,6 +91,9 @@ interface GitGraphDetailPaneProps {
   readonly onClose: () => void;
   readonly onSelectCommit: (sha: string) => void;
   readonly onOpenThread: (threadId: string) => void;
+  readonly canCreateWorktree: boolean;
+  readonly onCreateWorktreeFromCommit: (refName: string, label: string) => void;
+  readonly onSelectWorktree: (cwd: string) => void;
   readonly onGraphMutated: () => void;
 }
 
@@ -693,6 +698,24 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
                       </span>
                     </Button>
 
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={!props.canCreateWorktree}
+                      onClick={() => {
+                        const preferredLocal = commit.refs.find((ref) => ref.kind === "local");
+                        props.onCreateWorktreeFromCommit(
+                          preferredLocal?.name ?? commit.sha,
+                          preferredLocal?.name ?? commit.shortSha,
+                        );
+                      }}
+                    >
+                      <FolderPlusIcon aria-hidden />
+                      <span>
+                        <T>New worktree</T>
+                      </span>
+                    </Button>
+
                     <Button variant="secondary" size="xs" onClick={handleStartNewThread}>
                       <SquarePenIcon aria-hidden />
                       <span>
@@ -768,28 +791,47 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
                           <T>Refs</T>
                         </dt>
                         <dd className="flex flex-wrap items-center gap-1">
-                          {commit.refs.map((ref) => (
-                            <Badge
-                              key={ref.fullName}
-                              size="sm"
-                              variant={
-                                ref.isCurrent || ref.kind === "head"
-                                  ? "default"
-                                  : ref.kind === "tag"
-                                    ? "warning"
-                                    : "outline"
-                              }
-                            >
-                              {ref.kind === "tag" ? (
-                                <TagIcon aria-hidden className="size-2.5" />
-                              ) : ref.kind === "remote" ? (
-                                <GlobeIcon aria-hidden className="size-2.5" />
-                              ) : (
-                                <GitBranchIcon aria-hidden className="size-2.5" />
-                              )}
-                              <span dir="ltr">{ref.name}</span>
-                            </Badge>
-                          ))}
+                          {commit.refs.map((ref) =>
+                            ref.worktreePath ? (
+                              <SharedTooltipTrigger
+                                key={ref.fullName}
+                                label={gt`Switch to worktree: ${{ path: ref.worktreePath }}`}
+                                render={
+                                  <Button
+                                    variant={
+                                      ref.isCurrent || ref.kind === "head" ? "default" : "outline"
+                                    }
+                                    size="micro"
+                                    onClick={() => props.onSelectWorktree(ref.worktreePath!)}
+                                  />
+                                }
+                              >
+                                <FolderTreeIcon aria-hidden className="size-2.5" />
+                                <span dir="ltr">{ref.name}</span>
+                              </SharedTooltipTrigger>
+                            ) : (
+                              <Badge
+                                key={ref.fullName}
+                                size="sm"
+                                variant={
+                                  ref.isCurrent || ref.kind === "head"
+                                    ? "default"
+                                    : ref.kind === "tag"
+                                      ? "warning"
+                                      : "outline"
+                                }
+                              >
+                                {ref.kind === "tag" ? (
+                                  <TagIcon aria-hidden className="size-2.5" />
+                                ) : ref.kind === "remote" ? (
+                                  <GlobeIcon aria-hidden className="size-2.5" />
+                                ) : (
+                                  <GitBranchIcon aria-hidden className="size-2.5" />
+                                )}
+                                <span dir="ltr">{ref.name}</span>
+                              </Badge>
+                            ),
+                          )}
                         </dd>
                       </>
                     ) : null}

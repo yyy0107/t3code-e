@@ -46,6 +46,7 @@ import {
   gitGraphEnvironment,
   gitGraphRefreshRevisionAtom,
 } from "../../state/gitGraph.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
@@ -59,7 +60,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, hideToast, showToast } from "../../ui/uikit.ts";
+import { alert, confirm, hideToast, prompt, showToast } from "../../ui/uikit.ts";
 import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
@@ -643,6 +644,101 @@ export function GitGraphScreen() {
     setTimeout(() => hideToast(), 2_200);
   };
 
+  const handleCreateWorktree = async () => {
+    if (activeEnvironmentId === null || selectedProject === null || !canWrite) return;
+    const baseRef = firstPage?.currentBranch ?? firstPage?.headSha;
+    if (!baseRef) return;
+    const entered = await prompt({
+      title: m(msg("Create worktree")),
+      message: m(msg`New branch name starting from ${{ target: baseRef }}`),
+      placeholder: "feat/my-worktree",
+      initialValue: "",
+      confirmText: m(msg("Create")),
+    });
+    const branchName = entered?.trim() ?? "";
+    if (!branchName) return;
+    const outcome = await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.createWorktree,
+      {
+        environmentId: activeEnvironmentId,
+        input: {
+          cwd: selectedProject.workspaceRoot,
+          refName: baseRef,
+          newRefName: branchName,
+          path: null,
+        },
+      },
+      { reportFailure: false },
+    );
+    const failure = gitGraphCommandError(outcome, m);
+    if (failure !== null) {
+      alert(m(msg("Could not create worktree")), failure.message);
+      return;
+    }
+    if (outcome._tag === "Success") {
+      setSelectedWorktreePath(outcome.value.worktree.path);
+    }
+    bumpGitGraphRefresh();
+    const headAtom = pageAtoms[0];
+    if (headAtom) {
+      setSkips([0]);
+      appAtomRegistry.refresh(headAtom);
+    }
+    showToast({
+      message: m(msg`Created worktree ${{ branch: branchName }}`),
+      actionTitle: "",
+      onAction: () => {},
+      onDismiss: () => {},
+    });
+    setTimeout(() => hideToast(), 2_200);
+  };
+
+  const handleRemoveWorktree = async (worktree: GitGraphWorktree) => {
+    if (activeEnvironmentId === null || selectedProject === null || !canWrite) return;
+    const confirmed = await confirm({
+      title: m(msg("Remove worktree")),
+      message: m(
+        msg`Remove linked worktree ${{ name: worktreeDisplayLabel(worktree, m) }} from disk? The Git branch itself is preserved.`,
+      ),
+      confirmText: m(msg("Remove")),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    const outcome = await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.removeWorktree,
+      {
+        environmentId: activeEnvironmentId,
+        input: {
+          cwd: selectedProject.workspaceRoot,
+          path: worktree.path,
+          force: false,
+        },
+      },
+      { reportFailure: false },
+    );
+    const failure = gitGraphCommandError(outcome, m);
+    if (failure !== null) {
+      alert(m(msg("Could not remove worktree")), failure.message);
+      return;
+    }
+    setSelectedWorktreePath(null);
+    bumpGitGraphRefresh();
+    const headAtom = pageAtoms[0];
+    if (headAtom) {
+      setSkips([0]);
+      appAtomRegistry.refresh(headAtom);
+    }
+    showToast({
+      message: m(msg("Removed worktree")),
+      actionTitle: "",
+      onAction: () => {},
+      onDismiss: () => {},
+    });
+    setTimeout(() => hideToast(), 2_200);
+  };
+
   const hasMore = lastPage?.hasMore === true && lastPage.nextSkip !== null;
   const nextSkip = lastPage?.nextSkip ?? null;
 
@@ -733,19 +829,55 @@ export function GitGraphScreen() {
           onSelect={selectProject}
         />
       ) : null}
-      {isRepo && worktrees.length > 1 ? (
+      {isRepo && worktrees.length > 0 ? (
         <FilterMenuChip
           key="worktree"
           label={activeWorktree ? worktreeDisplayLabel(activeWorktree, m) : m(msg("Worktree"))}
           active={selectedWorktreePath !== null}
           accessibilityTitle={m(msg("Choose worktree"))}
-          items={worktrees.map((wt) => ({
-            id: wt.path,
-            title: worktreeDisplayLabel(wt, m),
-            group: m(msg("Worktrees")),
-            on: wt.path === (activeWorktree?.path ?? activeCwd),
-          }))}
-          onSelect={selectWorktree}
+          items={[
+            ...worktrees.map((wt) => ({
+              id: wt.path,
+              title: worktreeDisplayLabel(wt, m),
+              group: m(msg("Worktrees")),
+              on: wt.path === (activeWorktree?.path ?? activeCwd),
+            })),
+            ...(canWrite
+              ? [
+                  {
+                    id: "__create_worktree__",
+                    title: m(msg("Create worktree…")),
+                    group: m(msg("Actions")),
+                    on: false,
+                  },
+                ]
+              : []),
+            ...(canWrite &&
+            activeWorktree &&
+            !activeWorktree.isMain &&
+            selectedProject &&
+            activeWorktree.path !== selectedProject.workspaceRoot
+              ? [
+                  {
+                    id: "__remove_worktree__",
+                    title: m(msg("Remove current worktree")),
+                    group: m(msg("Actions")),
+                    on: false,
+                  },
+                ]
+              : []),
+          ]}
+          onSelect={(actionId) => {
+            if (actionId === "__create_worktree__") {
+              void handleCreateWorktree();
+              return;
+            }
+            if (actionId === "__remove_worktree__" && activeWorktree) {
+              void handleRemoveWorktree(activeWorktree);
+              return;
+            }
+            selectWorktree(actionId);
+          }}
         />
       ) : null}
       {isRepo && selectedProject !== null ? (

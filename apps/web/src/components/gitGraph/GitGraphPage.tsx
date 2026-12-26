@@ -9,7 +9,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { GitGraphCommit, GitGraphLogInput } from "@t3tools/contracts/gitGraph";
+import type {
+  GitGraphCommit,
+  GitGraphLogInput,
+  GitGraphWorktree,
+} from "@t3tools/contracts/gitGraph";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -35,6 +39,7 @@ import { toastManager } from "../ui/toast";
 import { GitGraphCommitList, type GitGraphSelection } from "./GitGraphCommitList";
 import { GitGraphDetailPane } from "./GitGraphDetailPane";
 import { GitGraphHeader, type GitGraphProjectGroup } from "./GitGraphHeader";
+import { CreateWorktreeDialog, RemoveWorktreeDialog } from "./GitGraphWorktreeDialogs";
 import {
   clampSplitPercent,
   mergeGitGraphCommits,
@@ -87,6 +92,13 @@ export function GitGraphPage() {
   const [extraPages, setExtraPages] = useState<ExtraPagesState | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
+  const [createWorktreeTarget, setCreateWorktreeTarget] = useState<{
+    readonly refName: string;
+    readonly label: string;
+  } | null>(null);
+  const [isCreatingWorktree, setIsCreatingWorktree] = useState(false);
+  const [removeWorktreeTarget, setRemoveWorktreeTarget] = useState<GitGraphWorktree | null>(null);
+  const [isRemovingWorktree, setIsRemovingWorktree] = useState(false);
 
   const activeProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
@@ -170,7 +182,21 @@ export function GitGraphPage() {
     reportFailure: false,
   });
 
+  const runCreateWorktree = useAtomCommand(vcsEnvironment.createWorktree, {
+    reportFailure: false,
+  });
+
+  const runRemoveWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
+    reportFailure: false,
+  });
+
   const canFetch = useAtomValue(gitGraphEnvironment.fetch.permissionAtom(selectedEnvironmentId));
+  const canCreateWorktree = useAtomValue(
+    vcsEnvironment.createWorktree.permissionAtom(selectedEnvironmentId),
+  );
+  const canRemoveWorktree = useAtomValue(
+    vcsEnvironment.removeWorktree.permissionAtom(selectedEnvironmentId),
+  );
 
   const logData = logQuery.data;
   const worktrees = logData?.worktrees ?? [];
@@ -417,6 +443,98 @@ export function GitGraphPage() {
     !includeRemotes ||
     !includeTags;
 
+  const handleCreateWorktreeSubmit = (branchName: string) => {
+    if (
+      !selectedEnvironmentId ||
+      !selectedProject ||
+      !createWorktreeTarget ||
+      !canCreateWorktree ||
+      isCreatingWorktree
+    ) {
+      return;
+    }
+    setIsCreatingWorktree(true);
+    void runCreateWorktree({
+      environmentId: selectedEnvironmentId,
+      input: {
+        cwd: selectedProject.workspaceRoot,
+        refName: createWorktreeTarget.refName,
+        newRefName: branchName,
+        path: null,
+      },
+    }).then((result) => {
+      setIsCreatingWorktree(false);
+      if (result._tag === "Success") {
+        setCreateWorktreeTarget(null);
+        setExtraPages(null);
+        toastManager.add({
+          type: "success",
+          title: gt`Created worktree ${{ branch: result.value.worktree.refName }}`,
+        });
+        updateSearch({
+          cwd: result.value.worktree.path,
+          commit: undefined,
+          workingTree: undefined,
+        });
+        logQuery.refresh();
+        return;
+      }
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not create worktree`,
+        description: thrownErrorMessage(error, messages) ?? gt`Worktree creation failed.`,
+      });
+    });
+  };
+
+  const handleRemoveWorktreeConfirm = (force: boolean) => {
+    if (
+      !selectedEnvironmentId ||
+      !selectedProject ||
+      !removeWorktreeTarget ||
+      !canRemoveWorktree ||
+      isRemovingWorktree
+    ) {
+      return;
+    }
+    const targetPath = removeWorktreeTarget.path;
+    setIsRemovingWorktree(true);
+    void runRemoveWorktree({
+      environmentId: selectedEnvironmentId,
+      input: {
+        cwd: selectedProject.workspaceRoot,
+        path: targetPath,
+        force,
+      },
+    }).then((result) => {
+      setIsRemovingWorktree(false);
+      if (result._tag === "Success") {
+        setRemoveWorktreeTarget(null);
+        setExtraPages(null);
+        toastManager.add({
+          type: "success",
+          title: gt`Removed worktree`,
+        });
+        updateSearch({
+          cwd: selectedProject.workspaceRoot,
+          commit: undefined,
+          workingTree: undefined,
+        });
+        logQuery.refresh();
+        return;
+      }
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not remove worktree`,
+        description: thrownErrorMessage(error, messages) ?? gt`Worktree removal failed.`,
+      });
+    });
+  };
+
   const handleClearFilters = () => {
     setAuthorDraft("");
     setSearchDraft("");
@@ -494,6 +612,17 @@ export function GitGraphPage() {
           worktrees={worktrees}
           effectiveCwd={effectiveCwd}
           onSelectWorktree={handleSelectWorktree}
+          canCreateWorktree={canCreateWorktree}
+          onCreateWorktree={() => {
+            const baseRef = logData?.currentBranch ?? logData?.headSha;
+            if (!baseRef) return;
+            setCreateWorktreeTarget({
+              refName: baseRef,
+              label: logData?.currentBranch ?? baseRef.slice(0, 7),
+            });
+          }}
+          canRemoveWorktree={canRemoveWorktree}
+          onRemoveWorktree={(worktree) => setRemoveWorktreeTarget(worktree)}
           refs={logData?.refs ?? []}
           refFilter={search.refFilter}
           onRefFilterChange={(refFilter) => {
@@ -702,6 +831,11 @@ export function GitGraphPage() {
                       },
                     });
                   }}
+                  canCreateWorktree={canCreateWorktree}
+                  onCreateWorktreeFromCommit={(refName, label) =>
+                    setCreateWorktreeTarget({ refName, label })
+                  }
+                  onSelectWorktree={handleSelectWorktree}
                   onGraphMutated={() => {
                     setExtraPages(null);
                     logQuery.refresh();
@@ -712,6 +846,27 @@ export function GitGraphPage() {
           </div>
         )}
       </div>
+
+      <CreateWorktreeDialog
+        open={createWorktreeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setCreateWorktreeTarget(null);
+        }}
+        baseLabel={createWorktreeTarget?.label ?? "HEAD"}
+        canCreate={canCreateWorktree}
+        isPending={isCreatingWorktree}
+        onSubmit={handleCreateWorktreeSubmit}
+      />
+
+      <RemoveWorktreeDialog
+        worktree={removeWorktreeTarget}
+        onOpenChange={(open) => {
+          if (!open) setRemoveWorktreeTarget(null);
+        }}
+        canRemove={canRemoveWorktree}
+        isPending={isRemovingWorktree}
+        onConfirm={handleRemoveWorktreeConfirm}
+      />
     </SidebarInset>
   );
 }

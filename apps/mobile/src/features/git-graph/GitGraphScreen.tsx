@@ -41,6 +41,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { readThreadShell, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { gitGraphEnvironment } from "../../state/gitGraph";
+import { vcsEnvironment } from "../../state/vcs";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -369,8 +370,22 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
   const canFetch = useAtomValue(
     gitGraphEnvironment.fetch.permissionAtom(selectedProject?.environmentId ?? null),
   );
+  const canCreateWorktree = useAtomValue(
+    vcsEnvironment.createWorktree.permissionAtom(selectedProject?.environmentId ?? null),
+  );
+  const canRemoveWorktree = useAtomValue(
+    vcsEnvironment.removeWorktree.permissionAtom(selectedProject?.environmentId ?? null),
+  );
   const runFetch = useAtomCommand(gitGraphEnvironment.fetch, {
     label: "git-graph:fetch",
+    reportFailure: false,
+  });
+  const runCreateWorktree = useAtomCommand(vcsEnvironment.createWorktree, {
+    label: "git-graph:create-worktree",
+    reportFailure: false,
+  });
+  const runRemoveWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
+    label: "git-graph:remove-worktree",
     reportFailure: false,
   });
   const [fetching, setFetching] = useState(false);
@@ -520,17 +535,117 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
     worktrees[0] ??
     null;
 
-  const worktreeMenuActions: GitGraphMenuAction[] = useMemo(
-    () =>
-      worktrees.map((wt) => ({
-        id: wt.path,
-        title: wt.isMain
-          ? gt`${{ name: worktreeDisplayLabel(wt) }} (main)`
-          : worktreeDisplayLabel(wt),
-        state: wt.path === activeCwd ? "on" : "off",
-      })),
-    [activeCwd, gt, worktrees],
-  );
+  const handleCreateWorktree = () => {
+    if (!selectedProject || !canCreateWorktree) return;
+    const baseRef = logResult?.currentBranch ?? logResult?.headSha;
+    if (!baseRef) return;
+    void Dialog.prompt({
+      title: gt`Create worktree`,
+      message: gt`Enter a new branch name starting from ${{ base: baseRef }}.`,
+      confirmText: gt`Create`,
+      initialValue: "",
+      onConfirm: (rawName) => {
+        const branchName = rawName.trim();
+        if (!branchName) return;
+        void runCreateWorktree({
+          environmentId: selectedProject.environmentId,
+          input: {
+            cwd: selectedProject.workspaceRoot,
+            refName: baseRef,
+            newRefName: branchName,
+            path: null,
+          },
+        }).then((result) => {
+          if (result._tag === "Success") {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            if (activeProjectKey) {
+              setWorktreeSelection({
+                projectKey: activeProjectKey,
+                cwd: result.value.worktree.path,
+              });
+            }
+            setExtraPages(null);
+            logQuery.refresh();
+            return;
+          }
+          const errorInfo = extractGitGraphActionError(result, gt`Worktree creation failed.`);
+          if (errorInfo) {
+            Dialog.alert(gt`Could not create worktree`, errorInfo.message);
+          }
+        });
+      },
+    });
+  };
+
+  const handleRemoveWorktree = (worktree: GitGraphWorktree) => {
+    if (!selectedProject || !canRemoveWorktree) return;
+    void Dialog.confirm({
+      title: gt`Remove worktree`,
+      message: gt`Remove linked worktree ${{ name: worktreeDisplayLabel(worktree) }} from disk? The Git branch itself is preserved.`,
+      confirmText: gt`Remove`,
+      destructive: true,
+      onConfirm: () => {
+        void runRemoveWorktree({
+          environmentId: selectedProject.environmentId,
+          input: {
+            cwd: selectedProject.workspaceRoot,
+            path: worktree.path,
+            force: false,
+          },
+        }).then((result) => {
+          if (result._tag === "Success") {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            setWorktreeSelection(null);
+            setExtraPages(null);
+            logQuery.refresh();
+            return;
+          }
+          const errorInfo = extractGitGraphActionError(result, gt`Worktree removal failed.`);
+          if (errorInfo) {
+            Dialog.alert(gt`Could not remove worktree`, errorInfo.message);
+          }
+        });
+      },
+    });
+  };
+
+  const worktreeMenuActions: GitGraphMenuAction[] = useMemo(() => {
+    const actions: GitGraphMenuAction[] = worktrees.map((wt) => ({
+      id: wt.path,
+      title: wt.isMain
+        ? gt`${{ name: worktreeDisplayLabel(wt) }} (main)`
+        : worktreeDisplayLabel(wt),
+      state: wt.path === activeCwd ? "on" : "off",
+    }));
+    if (canCreateWorktree) {
+      actions.push({
+        id: "__create_worktree__",
+        title: gt`Create worktree…`,
+      });
+    }
+    if (
+      canRemoveWorktree &&
+      activeWorktree &&
+      !activeWorktree.isMain &&
+      selectedProject &&
+      activeWorktree.path !== selectedProject.workspaceRoot
+    ) {
+      actions.push({
+        id: "__remove_worktree__",
+        title: gt`Remove current worktree`,
+        attributes: { destructive: true },
+      });
+    }
+    return actions;
+  }, [
+    activeCwd,
+    activeWorktree,
+    canCreateWorktree,
+    canRemoveWorktree,
+    gt,
+    selectedProject,
+    worktrees,
+  ]);
 
   const refFilterActions: GitGraphMenuAction[] = useMemo(() => {
     const refs = logResult?.refs ?? [];
@@ -636,15 +751,23 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
           </Menu>
         ) : null}
 
-        {worktrees.length > 1 && activeWorktree && activeProjectKey ? (
+        {worktrees.length > 0 && activeWorktree && activeProjectKey ? (
           <ListFilterMenu
             label={worktreeDisplayLabel(activeWorktree)}
             accessibilityLabel={gt`Select worktree`}
             selectionIcon="square.on.square"
             active={!activeWorktree.isMain}
             actions={worktreeMenuActions}
-            onSelect={(path) => {
-              setWorktreeSelection({ projectKey: activeProjectKey, cwd: path });
+            onSelect={(actionId) => {
+              if (actionId === "__create_worktree__") {
+                handleCreateWorktree();
+                return;
+              }
+              if (actionId === "__remove_worktree__") {
+                handleRemoveWorktree(activeWorktree);
+                return;
+              }
+              setWorktreeSelection({ projectKey: activeProjectKey, cwd: actionId });
               setRefFilter(null);
               setExtraPages(null);
             }}

@@ -5,6 +5,7 @@ import { T, useGT, useMessages } from "gt-react";
 import {
   CloudDownloadIcon,
   Columns2Icon,
+  FolderPlusIcon,
   FolderTreeIcon,
   GitBranchIcon,
   GitGraphIcon,
@@ -13,6 +14,7 @@ import {
   Rows2Icon,
   SearchIcon,
   TagIcon,
+  Trash2Icon,
   UserIcon,
   XIcon,
 } from "lucide-react";
@@ -56,6 +58,10 @@ interface GitGraphHeaderProps {
   readonly worktrees: ReadonlyArray<GitGraphWorktree>;
   readonly effectiveCwd: string | null;
   readonly onSelectWorktree: (cwd: string) => void;
+  readonly canCreateWorktree: boolean;
+  readonly onCreateWorktree: () => void;
+  readonly canRemoveWorktree: boolean;
+  readonly onRemoveWorktree: (worktree: GitGraphWorktree) => void;
   readonly refs: ReadonlyArray<GitGraphRef>;
   readonly refFilter: string | undefined;
   readonly onRefFilterChange: (refFilter: string | undefined) => void;
@@ -182,44 +188,93 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
             </div>
           ) : null}
 
-          {props.worktrees.length > 1 ? (
-            <div className="min-w-0 max-w-56">
-              <Select
-                value={props.effectiveCwd}
-                onValueChange={(value) => {
-                  if (value) props.onSelectWorktree(value);
-                }}
+          {props.worktrees.length > 0 ? (
+            <div className="flex min-w-0 items-center gap-1">
+              <div className="min-w-0 max-w-56">
+                <Select
+                  value={props.effectiveCwd}
+                  onValueChange={(value) => {
+                    if (value) props.onSelectWorktree(value);
+                  }}
+                >
+                  <SelectTrigger size="compact" aria-label={gt`Select worktree`}>
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <FolderTreeIcon aria-hidden className="size-3.5 shrink-0" />
+                      <SelectValue placeholder={gt`Worktree`}>
+                        <span dir="ltr" className="truncate">
+                          {selectedWorktree
+                            ? formatWorktreeLabel(selectedWorktree, messages)
+                            : undefined}
+                        </span>
+                      </SelectValue>
+                    </span>
+                  </SelectTrigger>
+                  <SelectPopup
+                    align="start"
+                    matchTriggerWidth={false}
+                    className="min-w-56 max-w-80"
+                  >
+                    {props.worktrees.map((worktree) => (
+                      <SelectItem key={worktree.path} value={worktree.path}>
+                        <span className="flex min-w-0 flex-col">
+                          <span dir="ltr" className="truncate text-xs font-medium">
+                            {formatWorktreeLabel(worktree, messages)}
+                          </span>
+                          <span
+                            dir="ltr"
+                            className="truncate font-mono text-2xs text-muted-foreground"
+                          >
+                            {worktree.path}
+                          </span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+
+              <SharedTooltipTrigger
+                label={
+                  props.canCreateWorktree
+                    ? gt`Create worktree`
+                    : gt`Source control write permission is required to manage worktrees`
+                }
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={gt`Create worktree`}
+                    disabled={!props.canCreateWorktree}
+                    onClick={props.onCreateWorktree}
+                  />
+                }
               >
-                <SelectTrigger size="compact" aria-label={gt`Select worktree`}>
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <FolderTreeIcon aria-hidden className="size-3.5 shrink-0" />
-                    <SelectValue placeholder={gt`Worktree`}>
-                      <span dir="ltr" className="truncate">
-                        {selectedWorktree
-                          ? formatWorktreeLabel(selectedWorktree, messages)
-                          : undefined}
-                      </span>
-                    </SelectValue>
-                  </span>
-                </SelectTrigger>
-                <SelectPopup align="start" matchTriggerWidth={false} className="min-w-56 max-w-80">
-                  {props.worktrees.map((worktree) => (
-                    <SelectItem key={worktree.path} value={worktree.path}>
-                      <span className="flex min-w-0 flex-col">
-                        <span dir="ltr" className="truncate text-xs font-medium">
-                          {formatWorktreeLabel(worktree, messages)}
-                        </span>
-                        <span
-                          dir="ltr"
-                          className="truncate font-mono text-2xs text-muted-foreground"
-                        >
-                          {worktree.path}
-                        </span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                <FolderPlusIcon aria-hidden className="size-3.5" />
+              </SharedTooltipTrigger>
+
+              {selectedWorktree &&
+              !selectedWorktree.isMain &&
+              props.selectedProject !== null &&
+              selectedWorktree.path !== props.selectedProject.workspaceRoot ? (
+                <SharedTooltipTrigger
+                  label={
+                    props.canRemoveWorktree
+                      ? gt`Remove current worktree`
+                      : gt`Source control write permission is required to manage worktrees`
+                  }
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={gt`Remove current worktree`}
+                      disabled={!props.canRemoveWorktree}
+                      onClick={() => props.onRemoveWorktree(selectedWorktree)}
+                    />
+                  }
+                >
+                  <Trash2Icon aria-hidden className="size-3.5 text-muted-foreground" />
+                </SharedTooltipTrigger>
+              ) : null}
             </div>
           ) : null}
         </div>
