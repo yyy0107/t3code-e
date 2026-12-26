@@ -329,6 +329,8 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`word break`,
             msg({ context: "settings search keyword" })`terminal size`,
             msg({ context: "settings search keyword" })`working animation`,
+            msg({ context: "settings search keyword" })`hide working text`,
+            msg({ context: "settings search keyword" })`animation only`,
             msg({ context: "settings search keyword" })`loading spinner`,
             msg({ context: "settings search keyword" })`status indicator`,
             "material you",

@@ -442,6 +442,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "working-indicator-icon-only",
+    title: msg("Hide Working text"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("working animation icon only hide label text compact spinner indicator sidebar status"),
+    ],
+  },
+  {
     id: "effort-display",
     title: msg("Effort display"),
     to: "/settings/appearance",

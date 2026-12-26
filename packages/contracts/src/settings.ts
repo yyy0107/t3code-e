@@ -496,6 +496,7 @@ export const ClientSettingsSchema = Schema.Struct({
   workingIndicatorAnimation: WorkingIndicatorAnimation.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKING_INDICATOR_ANIMATION)),
   ),
+  workingIndicatorIconOnly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   appearanceContrast: AppearanceContrast.pipe(

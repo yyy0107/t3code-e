@@ -518,6 +518,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.workingIndicatorAnimation !== DEFAULT_UNIFIED_SETTINGS.workingIndicatorAnimation
       ? [gt`Working animation`]
       : []),
+    ...(settings.workingIndicatorIconOnly !== DEFAULT_UNIFIED_SETTINGS.workingIndicatorIconOnly
+      ? [gt`Hide Working text`]
+      : []),
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt`Render math`]
       : []),
@@ -742,6 +745,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       workingIndicatorAnimation: DEFAULT_UNIFIED_SETTINGS.workingIndicatorAnimation,
+      workingIndicatorIconOnly: DEFAULT_UNIFIED_SETTINGS.workingIndicatorIconOnly,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,

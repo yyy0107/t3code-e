@@ -142,6 +142,12 @@ export const workingIndicatorAnimationAtom = Atom.make((get): WorkingIndicatorAn
   return preferences.value.workingIndicatorAnimation ?? DEFAULT_WORKING_INDICATOR_ANIMATION;
 });
 
+export const workingIndicatorIconOnlyAtom = Atom.make((get): boolean => {
+  const preferences = get(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences)) return false;
+  return preferences.value.workingIndicatorIconOnly === true;
+});
+
 export function resizeImageAttachmentsFromPreferences(
   preferences: MobilePreferences.Preferences | undefined,
 ): boolean {

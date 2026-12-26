@@ -11,6 +11,7 @@ import { WorkingIndicatorIcon } from "../../../../components/ui/WorkingIndicator
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../../state/preferences";
 import { useAtomCommand } from "../../../../state/use-atom-command";
 import { SettingsSection } from "../../components/SettingsSection";
+import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 
 export function WorkingAnimationAppearanceSection() {
   const gt = useGT();
@@ -20,6 +21,9 @@ export function WorkingAnimationAppearanceSection() {
   const selected = AsyncResult.isSuccess(preferences)
     ? (preferences.value.workingIndicatorAnimation ?? DEFAULT_WORKING_INDICATOR_ANIMATION)
     : null;
+  const iconOnly = AsyncResult.isSuccess(preferences)
+    ? preferences.value.workingIndicatorIconOnly === true
+    : false;
 
   return (
     <View className="gap-3">
@@ -48,6 +52,17 @@ export function WorkingAnimationAppearanceSection() {
       <Text className="px-2 text-sm text-foreground-muted">
         <T>Choose the animation shown next to Working threads in the thread list.</T>
       </Text>
+      <SettingsSection>
+        <SettingsSwitchRow
+          disabled={selected === null}
+          label={gt`Hide Working text`}
+          subtitle={gt`Show only the animation icon next to Working threads in the thread list.`}
+          value={iconOnly}
+          onValueChange={(workingIndicatorIconOnly) => {
+            void savePreferences({ workingIndicatorIconOnly });
+          }}
+        />
+      </SettingsSection>
     </View>
   );
 }

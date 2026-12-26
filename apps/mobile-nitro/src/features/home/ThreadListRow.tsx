@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -76,6 +77,7 @@ import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -759,6 +761,7 @@ interface ThreadCardProps {
   readonly live?: ThreadCardLive;
   /** Replaces the project icon in place (multi-select checkbox without shifting titles). */
   readonly projectIconReplacement?: ReactNode;
+  readonly workingIndicatorIconOnly?: boolean;
 }
 
 function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext) {
@@ -911,27 +914,33 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 opacity={fadeOpacity}
               />
             )}
-            <Text
-              fontSize={13}
-              fontWeight="bold"
-              color={statusColor}
-              layout={MARGIN_LEFT_4_LAYOUT}
-              style={fadeStyle}
-            >
-              {card.showsWoke
-                ? m(msg({ context: "thread came back from snooze" })`Woke`)
-                : m(card.entry!.label)}
-            </Text>
-            {card.showsTimer ? (
-              <View layout={MARGIN_LEFT_4_LAYOUT}>
-                <Duration
-                  environmentId={thread.environmentId}
-                  startedAt={card.timerStartedAt}
+            {!card.showsWoke &&
+            card.entry?.animatedWorking &&
+            props.workingIndicatorIconOnly ? null : (
+              <>
+                <Text
+                  fontSize={13}
+                  fontWeight="bold"
                   color={statusColor}
+                  layout={MARGIN_LEFT_4_LAYOUT}
                   style={fadeStyle}
-                />
-              </View>
-            ) : null}
+                >
+                  {card.showsWoke
+                    ? m(msg({ context: "thread came back from snooze" })`Woke`)
+                    : m(card.entry!.label)}
+                </Text>
+                {card.showsTimer ? (
+                  <View layout={MARGIN_LEFT_4_LAYOUT}>
+                    <Duration
+                      environmentId={thread.environmentId}
+                      startedAt={card.timerStartedAt}
+                      color={statusColor}
+                      style={fadeStyle}
+                    />
+                  </View>
+                ) : null}
+              </>
+            )}
           </Pressable>
         ) : undefined
       }
@@ -980,9 +989,12 @@ function renderStatusControl(input: {
   readonly theme: Theme;
   readonly m: MessageResolver;
   readonly onAcknowledgeWoke: () => void;
+  readonly workingIndicatorIconOnly: boolean;
 }) {
   const { card, theme, tone, m } = input;
   const hasStatus = card.showsWoke || card.entry !== undefined;
+  const isWorking = !card.showsWoke && card.entry?.animatedWorking === true;
+  const hideLabel = isWorking && input.workingIndicatorIconOnly;
   const color =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -995,7 +1007,7 @@ function renderStatusControl(input: {
       }}
       layout={ROW_CENTER_LAYOUT}
     >
-      {!card.showsWoke && card.entry?.animatedWorking ? (
+      {isWorking ? (
         <WorkingIndicatorIcon size={13} color={color} opacity={fadeOpacity} />
       ) : (
         <Icon
@@ -1005,29 +1017,33 @@ function renderStatusControl(input: {
           opacity={fadeOpacity}
         />
       )}
-      <Text
-        fontSize={13}
-        fontWeight={hasStatus ? "bold" : "regular"}
-        color={color}
-        layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
-        style={fadeStyle}
-      >
-        {card.showsWoke
-          ? m(msg({ context: "thread came back from snooze" })`Woke`)
-          : card.entry === undefined
-            ? input.timeLabel
-            : m(card.entry.label)}
-      </Text>
-      {card.showsTimer ? (
-        <View layout={MARGIN_LEFT_4_LAYOUT}>
-          <Duration
-            environmentId={input.environmentId}
-            startedAt={card.timerStartedAt}
+      {hideLabel ? null : (
+        <>
+          <Text
+            fontSize={13}
+            fontWeight={hasStatus ? "bold" : "regular"}
             color={color}
+            layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
             style={fadeStyle}
-          />
-        </View>
-      ) : null}
+          >
+            {card.showsWoke
+              ? m(msg({ context: "thread came back from snooze" })`Woke`)
+              : card.entry === undefined
+                ? input.timeLabel
+                : m(card.entry.label)}
+          </Text>
+          {card.showsTimer ? (
+            <View layout={MARGIN_LEFT_4_LAYOUT}>
+              <Duration
+                environmentId={input.environmentId}
+                startedAt={card.timerStartedAt}
+                color={color}
+                style={fadeStyle}
+              />
+            </View>
+          ) : null}
+        </>
+      )}
     </Pressable>
   );
 }
@@ -1121,6 +1137,7 @@ function defaultThreadCard(
             theme,
             m,
             onAcknowledgeWoke: live.onAcknowledgeWoke,
+            workingIndicatorIconOnly: props.workingIndicatorIconOnly === true,
           })}
         </View>
       </View>
@@ -1285,6 +1302,10 @@ function ThreadListRowView(props: ThreadRowData) {
   const theme = useTheme();
   const rowStyles = themeRowStyles(theme);
   const m = useMessages();
+  const workingIndicatorIconOnly = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.workingIndicatorIconOnly,
+  );
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { item, context } = props;
@@ -1722,6 +1743,7 @@ function ThreadListRowView(props: ThreadRowData) {
               tone,
               live,
               outline,
+              workingIndicatorIconOnly,
             },
             theme,
             m,
@@ -1743,6 +1765,7 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
+            workingIndicatorIconOnly,
             ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
           },
           theme,
@@ -1841,6 +1864,7 @@ function ThreadListRowView(props: ThreadRowData) {
             theme,
             m,
             onAcknowledgeWoke: live.onAcknowledgeWoke,
+            workingIndicatorIconOnly,
           })
         ) : snoozedRow && item.snoozeWakeLabelText !== undefined ? (
           <View layout={SLIM_WAKE_LAYOUT}>

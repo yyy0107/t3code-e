@@ -11,6 +11,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useClientSettings } from "~/hooks/useSettings";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
@@ -856,8 +857,13 @@ export function ThreadTopStatusLabel(props: {
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
 }) {
   const { topStatus, status, thread } = props;
-  const durationStart =
-    status === "preparing" || status === "working"
+  const workingIndicatorIconOnly = useClientSettings(
+    (settings) => settings.workingIndicatorIconOnly,
+  );
+  const hideLabel = workingIndicatorIconOnly && topStatus.icon === "working";
+  const durationStart = hideLabel
+    ? null
+    : status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
       : status === "waiting"
         ? (thread.latestRun?.completedAt ?? null)
@@ -868,12 +874,37 @@ export function ThreadTopStatusLabel(props: {
       {/* Not a live region: a collapsed sidebar is inert, so
           BackgroundThreadAnnouncer and the open thread's
           timeline speak status changes instead. */}
-      {topStatus.label}
+      {hideLabel ? <span className="sr-only">{topStatus.label}</span> : topStatus.label}
       {durationStart !== null ? (
         <span aria-hidden>
           <WorkingDuration environmentId={thread.environmentId} startedAt={durationStart} />
         </span>
       ) : null}
+    </span>
+  );
+}
+
+function FolderTopStatusLabel(props: {
+  topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
+  outline: boolean;
+}) {
+  const workingIndicatorIconOnly = useClientSettings(
+    (settings) => settings.workingIndicatorIconOnly,
+  );
+  const hideLabel = workingIndicatorIconOnly && props.topStatus.icon === "working";
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 text-xs font-medium",
+        props.topStatus.className,
+      )}
+    >
+      <TopStatusIcon icon={props.topStatus.icon} />
+      {props.outline ? null : hideLabel ? (
+        <span className="sr-only">{props.topStatus.label}</span>
+      ) : (
+        props.topStatus.label
+      )}
     </span>
   );
 }
@@ -2073,15 +2104,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ) : (inFolder || isWokeStatus) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 text-xs font-medium",
-                        topStatus.className,
-                      )}
-                    >
-                      <TopStatusIcon icon={topStatus.icon} />
-                      {outline ? null : topStatus.label}
-                    </span>
+                    <FolderTopStatusLabel topStatus={topStatus} outline={outline} />
                   ) : outline ? null : (
                     <span className="text-xs">
                       <RelativeTimeLabel

@@ -191,6 +191,7 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingIndicatorAnimation?: WorkingIndicatorAnimation;
+  readonly workingIndicatorIconOnly?: boolean;
   /** Unset means off; on, a thread opens at its last user message instead of its end. */
   readonly openThreadsAtLastUserMessage?: boolean;
   readonly threadSwipes?: ThreadSwipePreferences;
@@ -318,6 +319,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     workingIndicatorAnimation?: WorkingIndicatorAnimation;
+    workingIndicatorIconOnly?: boolean;
     openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -522,6 +524,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isWorkingIndicatorAnimation(parsed.workingIndicatorAnimation)) {
     preferences.workingIndicatorAnimation = parsed.workingIndicatorAnimation;
+  }
+  if (typeof parsed.workingIndicatorIconOnly === "boolean") {
+    preferences.workingIndicatorIconOnly = parsed.workingIndicatorIconOnly;
   }
   if (typeof parsed.openThreadsAtLastUserMessage === "boolean") {
     preferences.openThreadsAtLastUserMessage = parsed.openThreadsAtLastUserMessage;

@@ -87,6 +87,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { WorkingIndicatorIcon } from "../../components/ui/WorkingIndicatorIcon";
+import { workingIndicatorIconOnlyAtom } from "../../state/preferences";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -343,6 +344,7 @@ export function ThreadRowStatus(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const workingIndicatorIconOnly = useAtomValue(workingIndicatorIconOnlyAtom);
   const { selected, value } = props;
   if (value.kind === "woke") {
     return (
@@ -375,6 +377,7 @@ export function ThreadRowStatus(props: {
     );
   }
   const { label } = value;
+  const hideLabel = Boolean(label.animatedWorking) && workingIndicatorIconOnly;
   const colorClassName = selected ? selectedThreadRowColors.foregroundClassName : label.className;
   const tintColorClassName = selected
     ? selectedThreadRowColors.iconTintClassName
@@ -396,16 +399,18 @@ export function ThreadRowStatus(props: {
           weight="semibold"
         />
       )}
-      <Text className={cn("text-xs font-t3-bold", colorClassName)}>
-        {label.label === null ? null : m(label.label)}
-        {value.timerStartedAt === null ? null : (
-          <ThreadListDuration
-            environmentId={props.environmentId}
-            startedAt={value.timerStartedAt}
-            leadingSpace={label.label !== null}
-          />
-        )}
-      </Text>
+      {hideLabel ? null : (
+        <Text className={cn("text-xs font-t3-bold", colorClassName)}>
+          {label.label === null ? null : m(label.label)}
+          {value.timerStartedAt === null ? null : (
+            <ThreadListDuration
+              environmentId={props.environmentId}
+              startedAt={value.timerStartedAt}
+              leadingSpace={label.label !== null}
+            />
+          )}
+        </Text>
+      )}
     </View>
   );
 }

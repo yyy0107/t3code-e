@@ -253,6 +253,7 @@ const Preferences = Schema.Struct({
   darkThemeId: ThemeId,
   toolCallVisibility: ToolCallVisibility,
   workingIndicatorAnimation: WorkingIndicatorAnimation,
+  workingIndicatorIconOnly: Schema.Boolean,
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
   monoFontId: MobileMonoFontId,
@@ -338,6 +339,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   darkThemeId: "t3-code",
   toolCallVisibility: "showAll",
   workingIndicatorAnimation: DEFAULT_WORKING_INDICATOR_ANIMATION,
+  workingIndicatorIconOnly: false,
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,
@@ -483,6 +485,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       WorkingIndicatorAnimation,
       record.workingIndicatorAnimation,
       DEFAULT_PREFERENCES.workingIndicatorAnimation,
+    ),
+    workingIndicatorIconOnly: boolOr(
+      record.workingIndicatorIconOnly,
+      DEFAULT_PREFERENCES.workingIndicatorIconOnly,
     ),
     fontId: nullableFieldOr(MobileFontId, record.fontId, DEFAULT_PREFERENCES.fontId),
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),

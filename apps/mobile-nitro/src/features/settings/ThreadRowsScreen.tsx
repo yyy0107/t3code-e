@@ -436,6 +436,7 @@ export function ThreadRowsScreen() {
                       m,
                       previewNow,
                     ),
+                    workingIndicatorIconOnly: preferences.workingIndicatorIconOnly,
                     context: {
                       project: sample.project,
                       projectDisplayName: sample.project.title,

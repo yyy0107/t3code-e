@@ -395,10 +395,12 @@ export function AppearanceSettingsPanel() {
             <div className="flex w-full items-center justify-end gap-2.5 sm:w-auto">
               <span
                 aria-hidden
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium text-info-foreground"
+                className="inline-flex min-h-6 shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium text-info-foreground"
               >
                 <WorkingIndicatorIcon animation={settings.workingIndicatorAnimation} />
-                {gt({ context: "thread status" })`Working`}
+                {settings.workingIndicatorIconOnly
+                  ? null
+                  : gt({ context: "thread status" })`Working`}
               </span>
               <div className="w-full min-w-0 sm:w-40">
                 <Select
@@ -438,6 +440,32 @@ export function AppearanceSettingsPanel() {
                 </Select>
               </div>
             </div>
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("working-indicator-icon-only")}
+          description={gt`Show only the animation icon next to Working threads in the sidebar.`}
+          resetAction={
+            settings.workingIndicatorIconOnly !==
+            DEFAULT_UNIFIED_SETTINGS.workingIndicatorIconOnly ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset hide Working text to default`}
+                onClick={() =>
+                  updateSettings({
+                    workingIndicatorIconOnly: DEFAULT_UNIFIED_SETTINGS.workingIndicatorIconOnly,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.workingIndicatorIconOnly}
+              onCheckedChange={(checked) =>
+                updateSettings({ workingIndicatorIconOnly: Boolean(checked) })
+              }
+              aria-label={gt`Hide Working text`}
+            />
           }
         />
         <SettingsRow

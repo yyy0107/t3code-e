@@ -713,6 +713,18 @@ export function AppearanceScreen() {
             <Note>
               {m(msg("Choose the animation shown next to Working threads in the thread list."))}
             </Note>
+            <GroupedSection>
+              <ToggleRow
+                title={m(msg("Hide Working text"))}
+                description={m(
+                  msg("Show only the animation icon next to Working threads in the thread list."),
+                )}
+                value={preferencesLoaded ? preferences.workingIndicatorIconOnly : null}
+                onChange={(workingIndicatorIconOnly) =>
+                  void savePreferences({ workingIndicatorIconOnly })
+                }
+              />
+            </GroupedSection>
           </View>
 
           <GroupedSection
