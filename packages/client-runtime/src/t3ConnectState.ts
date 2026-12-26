@@ -14,7 +14,9 @@ export function isManagedTunnelActive(
   return (
     linkState.linkRevoked !== true &&
     localManagedTunnel &&
-    (relayProviderKind === undefined || relayProviderKind === "cloudflare_tunnel")
+    (relayProviderKind === undefined ||
+      relayProviderKind === "cloudflare_tunnel" ||
+      relayProviderKind === "t3_relay")
   );
 }
 

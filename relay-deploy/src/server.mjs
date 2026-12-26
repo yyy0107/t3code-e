@@ -13,6 +13,7 @@ import {
   verifyEd25519Jwt,
 } from "./crypto.mjs";
 import { RelayStore } from "./store.mjs";
+import { TunnelRegistry, rejectUpgrade } from "./tunnel.mjs";
 
 const USER_ACCESS_TOKEN_TYP = "t3-self-auth+jwt";
 const DPOP_ACCESS_TOKEN_TYP = "t3-relay-dpop+jwt";
@@ -440,6 +441,8 @@ function parseDpopAuth(req) {
 }
 
 function classifyEndpointError(err) {
+  if (err?.code === "TUNNEL_DOWN") return "tunnel_down";
+  if (err?.name === "AbortError") return "timeout";
   const message = String(err?.cause?.code || err?.code || err?.message || "");
   if (message.includes("AbortError") || message.includes("Timeout")) return "timeout";
   if (message.includes("ECONNREFUSED")) return "refused";
@@ -461,6 +464,7 @@ export function createSelfHostedRelayServer(options = {}) {
   const configuredIssuer = options.issuer ? options.issuer.replace(/\/+$/u, "") : null;
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const store = new RelayStore(dbPath);
+  const tunnels = new TunnelRegistry();
   const mintKeys = store.getOrCreateMintKeyPair();
   const workspaceId = store.getOrCreateWorkspaceId();
   const configuredRelayToken = options.relayToken ?? options.initPassword ?? undefined;
@@ -700,13 +704,31 @@ export function createSelfHostedRelayServer(options = {}) {
     sendJson(res, 200, { ok: true });
   }
 
-  const server = NodeHttp.createServer(async (req, res) => {
-    if (req.method === "OPTIONS") {
-      res.writeHead(204, CORS_HEADERS);
-      res.end();
-      return;
+  async function callLinkedEnvironment(link, apiPath, body, fallbackOrigin) {
+    if (link.providerKind === "t3_relay") {
+      const hostTunnel = tunnels.getHost(link.environmentId);
+      if (!hostTunnel) {
+        const err = new Error("Environment tunnel is not connected");
+        err.code = "TUNNEL_DOWN";
+        throw err;
+      }
+      const hostOrigin = link.relayIssuer || fallbackOrigin;
+      const parsedOrigin = new URL(hostOrigin);
+      const prefix = `/v1/t/${encodeURIComponent(link.environmentId)}`;
+      return await hostTunnel.callJson({
+        path: apiPath,
+        body,
+        host: parsedOrigin.host,
+        proto: parsedOrigin.protocol.replace(/:$/u, ""),
+        prefix,
+        timeoutMs: ENDPOINT_TIMEOUT_MS,
+      });
     }
+    const url = `${link.httpBaseUrl.replace(/\/+$/u, "")}${apiPath}`;
+    return await callEnvironmentEndpoint(url, body);
+  }
 
+  const server = NodeHttp.createServer(async (req, res) => {
     const origin = requestOrigin(req, configuredIssuer);
     const ip = clientIp(req);
     const rawPath = String(req.url || "/").split("?")[0];
@@ -721,6 +743,52 @@ export function createSelfHostedRelayServer(options = {}) {
     const parsedUrl = new URL(req.url || "/", origin);
     const pathname = parsedUrl.pathname;
     const fullUrl = `${origin}${pathname}`;
+
+    // ─── Built-in Reverse Tunnel HTTP Proxy (/v1/t/<envId>/*) ──────────
+    const tunnelProxyMatch = /^\/v1\/t\/([^/]+)(\/.*)?$/.exec(pathname);
+    if (tunnelProxyMatch) {
+      let environmentId;
+      try {
+        environmentId = decodeURIComponent(tunnelProxyMatch[1]);
+      } catch {
+        sendJson(res, 400, { code: "bad_request", message: "Invalid environment id." });
+        return;
+      }
+      const hostTunnel = tunnels.getHost(environmentId);
+      if (!hostTunnel) {
+        if (req.method === "OPTIONS") {
+          res.writeHead(204, CORS_HEADERS);
+          res.end();
+          return;
+        }
+        sendJson(res, 502, {
+          _tag: "RelayEnvironmentEndpointUnavailableError",
+          code: "environment_endpoint_unavailable",
+          reason: "endpoint_request_failed",
+          endpointFailure: "tunnel_down",
+          message: "Environment tunnel is offline.",
+          traceId: traceId(),
+        });
+        return;
+      }
+      const targetPath = `${tunnelProxyMatch[2] || "/"}${parsedUrl.search || ""}`;
+      const prefix = `/v1/t/${tunnelProxyMatch[1]}`;
+      const proto = parsedUrl.protocol.replace(/:$/u, "");
+      hostTunnel.proxyHttp(req, res, {
+        targetPath,
+        host: parsedUrl.host,
+        proto,
+        prefix,
+        corsHeaders: CORS_HEADERS,
+      });
+      return;
+    }
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, CORS_HEADERS);
+      res.end();
+      return;
+    }
 
     try {
       // Root status page
@@ -901,7 +969,10 @@ export function createSelfHostedRelayServer(options = {}) {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
         sendJson(res, 200, {
-          environments: store.listEnvironmentsDetailed(),
+          environments: store.listEnvironmentsDetailed().map((env) => ({
+            ...env,
+            tunnelConnected: tunnels.hasHost(env.environmentId),
+          })),
         });
         return;
       }
@@ -936,10 +1007,14 @@ export function createSelfHostedRelayServer(options = {}) {
             scope: ["environment:status"],
           },
         });
-        const healthUrl = `${link.httpBaseUrl.replace(/\/+$/u, "")}/api/t3-connect/health`;
         const startedAt = Date.now();
         try {
-          const resp = await callEnvironmentEndpoint(healthUrl, { proof: healthProof });
+          const resp = await callLinkedEnvironment(
+            link,
+            "/api/t3-connect/health",
+            { proof: healthProof },
+            origin,
+          );
           const latencyMs = Date.now() - startedAt;
           if (!resp.ok || !resp.json || typeof resp.json.proof !== "string") {
             const checkedAt = new Date().toISOString();
@@ -1026,6 +1101,7 @@ export function createSelfHostedRelayServer(options = {}) {
           sendJson(res, 404, { code: "not_found", message: "Environment not found." });
           return;
         }
+        tunnels.disconnectHost(environmentId, "unlinked");
         store.deleteEnvironmentLinkById(environmentId);
         recordAudit({
           category: "env",
@@ -1823,11 +1899,23 @@ export function createSelfHostedRelayServer(options = {}) {
           return;
         }
 
-        const endpoint = {
-          httpBaseUrl: p.endpoint.httpBaseUrl,
-          wsBaseUrl: p.endpoint.wsBaseUrl,
-          providerKind: "manual",
-        };
+        const useRelayTunnel =
+          body.managedTunnelsEnabled === true ||
+          p.endpoint?.providerKind === "t3_relay" ||
+          p.endpoint?.providerKind === "cloudflare_tunnel";
+        const wsOrigin = origin.replace(/^http:/iu, "ws:").replace(/^https:/iu, "wss:");
+        const encodedEnvId = encodeURIComponent(environmentId);
+        const endpoint = useRelayTunnel
+          ? {
+              httpBaseUrl: `${origin}/v1/t/${encodedEnvId}`,
+              wsBaseUrl: `${wsOrigin}/v1/t/${encodedEnvId}/ws`,
+              providerKind: "t3_relay",
+            }
+          : {
+              httpBaseUrl: p.endpoint.httpBaseUrl,
+              wsBaseUrl: p.endpoint.wsBaseUrl,
+              providerKind: "manual",
+            };
         const label = p.descriptor?.label || environmentId;
         const saved = store.upsertEnvironmentLink({
           environmentId,
@@ -1855,7 +1943,7 @@ export function createSelfHostedRelayServer(options = {}) {
           outcome: "ok",
           ip,
           target: label,
-          detail: `${endpoint.httpBaseUrl} (${environmentId})`,
+          detail: `${endpoint.httpBaseUrl} (${environmentId}, ${endpoint.providerKind})`,
         });
 
         sendJson(res, 200, {
@@ -1863,7 +1951,14 @@ export function createSelfHostedRelayServer(options = {}) {
           cloudUserId: workspaceId,
           environmentId,
           endpoint,
-          endpointRuntime: null,
+          endpointRuntime: useRelayTunnel
+            ? {
+                providerKind: "t3_relay",
+                connectorToken: saved.environmentCredential,
+                tunnelId: environmentId,
+                tunnelName: label,
+              }
+            : null,
           relayIssuer: origin,
           environmentCredential: saved.environmentCredential,
           cloudMintPublicKey: mintKeys.publicKeyPem,
@@ -1877,6 +1972,7 @@ export function createSelfHostedRelayServer(options = {}) {
         if (!principal) return;
         const environmentId = decodeURIComponent(unlinkMatch[1]);
         const existingLink = store.getEnvironmentLinkById(environmentId);
+        tunnels.disconnectHost(environmentId, "unlinked");
         store.deleteEnvironmentLinkById(environmentId);
         recordAudit({
           category: "env",
@@ -1941,9 +2037,13 @@ export function createSelfHostedRelayServer(options = {}) {
             scope: ["environment:status"],
           },
         });
-        const healthUrl = `${link.httpBaseUrl.replace(/\/+$/u, "")}/api/t3-connect/health`;
         try {
-          const resp = await callEnvironmentEndpoint(healthUrl, { proof: healthProof });
+          const resp = await callLinkedEnvironment(
+            link,
+            "/api/t3-connect/health",
+            { proof: healthProof },
+            origin,
+          );
           if (!resp.ok || !resp.json || typeof resp.json.proof !== "string") {
             sendJson(res, 200, {
               environmentId,
@@ -2062,9 +2162,13 @@ export function createSelfHostedRelayServer(options = {}) {
             scope: ["environment:connect"],
           },
         });
-        const mintUrl = `${link.httpBaseUrl.replace(/\/+$/u, "")}/api/t3-connect/mint-credential`;
         try {
-          const resp = await callEnvironmentEndpoint(mintUrl, { proof: mintProof });
+          const resp = await callLinkedEnvironment(
+            link,
+            "/api/t3-connect/mint-credential",
+            { proof: mintProof },
+            origin,
+          );
           if (!resp.ok || !resp.json || typeof resp.json.proof !== "string") {
             sendJson(res, 502, {
               _tag: "RelayEnvironmentEndpointUnavailableError",
@@ -2196,6 +2300,19 @@ export function createSelfHostedRelayServer(options = {}) {
       }
 
       // ─── Relay Environment-Authenticated Server Routes ─────────────────
+      const tunnelRecoveryMatch = /^\/v1\/environments\/([^/]+)\/tunnel\/recovery$/.exec(pathname);
+      if (req.method === "POST" && tunnelRecoveryMatch) {
+        const env = requireEnvironmentBearer(req, res);
+        if (!env) return;
+        const environmentId = decodeURIComponent(tunnelRecoveryMatch[1]);
+        if (env.environmentId !== environmentId) {
+          sendAuthError(res, "not_authorized");
+          return;
+        }
+        sendJson(res, 200, { status: "ready" });
+        return;
+      }
+
       const readinessMatch = /^\/v1\/environments\/([^/]+)\/mint-key-readiness$/.exec(pathname);
       if (req.method === "POST" && readinessMatch) {
         const env = requireEnvironmentBearer(req, res);
@@ -2268,14 +2385,95 @@ export function createSelfHostedRelayServer(options = {}) {
     }
   });
 
+  server.on("upgrade", (req, socket, head) => {
+    const origin = requestOrigin(req, configuredIssuer);
+    const ip = clientIp(req);
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || "/", origin);
+    } catch {
+      rejectUpgrade(socket, 400, "Invalid URL");
+      return;
+    }
+    const pathname = parsedUrl.pathname;
+
+    if (pathname === "/v1/tunnel/connect") {
+      const token = parseBearer(req);
+      if (!token) {
+        rejectUpgrade(socket, 401, "Missing bearer token");
+        return;
+      }
+      const env = store.authenticateEnvironment(token);
+      if (!env) {
+        rejectUpgrade(socket, 401, "Invalid environment credential");
+        return;
+      }
+      const link = store.getEnvironmentLinkById(env.environmentId);
+      const targetLabel = link?.label || env.environmentId;
+      const attached = tunnels.attachHost(env.environmentId, req, socket, head, {
+        onClose: () => {
+          recordAudit({
+            category: "connect",
+            event: "tunnel_offline",
+            outcome: "ok",
+            ip,
+            target: targetLabel,
+            detail: env.environmentId,
+          });
+        },
+      });
+      if (attached) {
+        recordAudit({
+          category: "connect",
+          event: "tunnel_online",
+          outcome: "ok",
+          ip,
+          target: targetLabel,
+          detail: env.environmentId,
+        });
+      }
+      return;
+    }
+
+    const tunnelProxyMatch = /^\/v1\/t\/([^/]+)(\/.*)?$/.exec(pathname);
+    if (tunnelProxyMatch) {
+      let environmentId;
+      try {
+        environmentId = decodeURIComponent(tunnelProxyMatch[1]);
+      } catch {
+        rejectUpgrade(socket, 400, "Invalid environment id");
+        return;
+      }
+      const hostTunnel = tunnels.getHost(environmentId);
+      if (!hostTunnel) {
+        rejectUpgrade(socket, 502, "Environment tunnel is offline");
+        return;
+      }
+      const targetPath = `${tunnelProxyMatch[2] || "/"}${parsedUrl.search || ""}`;
+      const prefix = `/v1/t/${tunnelProxyMatch[1]}`;
+      const proto = parsedUrl.protocol.replace(/:$/u, "");
+      hostTunnel.proxyWebSocket(req, socket, head, {
+        targetPath,
+        host: parsedUrl.host,
+        proto,
+        prefix,
+      });
+      return;
+    }
+
+    rejectUpgrade(socket, 404, "Not found");
+  });
+
   return {
     server,
     store,
+    tunnels,
     mintKeys,
     workspaceId,
     generatedToken: tokenInit.generatedToken,
     close: () =>
       new Promise((resolve) => {
+        tunnels.closeAll();
         server.close(() => {
           store.close();
           resolve();

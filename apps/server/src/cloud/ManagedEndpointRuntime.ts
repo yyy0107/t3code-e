@@ -30,7 +30,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { RELAY_URL_SECRET } from "./config.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
+import { SelfHostedTunnelClient } from "./SelfHostedTunnelClient.ts";
 
 export type CloudManagedEndpointRuntimeStatus =
   | {
@@ -46,7 +48,7 @@ export type CloudManagedEndpointRuntimeStatus =
     }
   | {
       readonly status: "running";
-      readonly providerKind: "cloudflare_tunnel";
+      readonly providerKind: "cloudflare_tunnel" | "t3_relay";
       readonly pid: number;
       readonly tunnelId?: string;
       readonly tunnelName?: string;
@@ -81,11 +83,17 @@ export interface CloudManagedEndpointRecoveryRequest {
   readonly nextRejection: Effect.Effect<void>;
 }
 
+export interface ManagedEndpointApplyOptions {
+  readonly relayUrl?: string;
+  readonly localOrigin?: string;
+}
+
 export class CloudManagedEndpointRuntime extends Context.Service<
   CloudManagedEndpointRuntime,
   {
     readonly applyConfig: (
       config: RelayManagedEndpointRuntimeConfig | null,
+      options?: ManagedEndpointApplyOptions,
     ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
     /** `null` when no connector is running. */
     readonly inspectConnector: Effect.Effect<ConnectorFacts | null>;
@@ -124,6 +132,12 @@ interface ActiveConnector {
   /** `--protocol http2` came from the automatic fallback, so it rolls back if it never registers. */
   readonly automaticHttp2: boolean;
   readonly superseded: Ref.Ref<ActiveConnector | null>;
+}
+
+interface ActiveRelayTunnel {
+  readonly configKey: string;
+  readonly config: RelayManagedEndpointRuntimeConfig;
+  readonly client: SelfHostedTunnelClient;
 }
 
 // An instantly failing relay client otherwise respawns ~100 times/sec and exhausts V8 via tracing.
@@ -285,6 +299,7 @@ export const make = Effect.gen(function* () {
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
+  const activeRelayTunnelRef = yield* Ref.make<ActiveRelayTunnel | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
   const connectedOrConfiguredAtRef = yield* Ref.make(0);
   const tunnelWanted = yield* SubscriptionRef.make(false);
@@ -370,7 +385,7 @@ export const make = Effect.gen(function* () {
     superseded?: ActiveConnector | null,
   ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
 
-  const { logsDir } = yield* ServerConfig.ServerConfig;
+  const { logsDir, port: serverPort } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const relayClientLogPath = path.join(logsDir, RELAY_CLIENT_LOG_FILE);
   // Synchronous appends avoid a flush timer for this low-volume log.
@@ -436,6 +451,10 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const active = yield* Ref.getAndSet(activeRef, null);
       yield* stopConnector(active);
+      const activeRelay = yield* Ref.getAndSet(activeRelayTunnelRef, null);
+      if (activeRelay !== null) {
+        yield* Effect.sync(() => activeRelay.client.stop());
+      }
     }),
   );
 
@@ -1046,6 +1065,89 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  const runInRuntime = Effect.runPromiseWith(yield* Effect.context<never>());
+  const readStoredRelayUrl = secrets.get(RELAY_URL_SECRET).pipe(
+    Effect.map((bytes) =>
+      Option.isSome(bytes) && bytes.value.length > 0
+        ? new TextDecoder().decode(bytes.value).trim()
+        : null,
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+
+  const reconcileRelayTunnel = Effect.fn("CloudManagedEndpointRuntime.reconcileRelayTunnel")(
+    function* (config: RelayManagedEndpointRuntimeConfig, options?: ManagedEndpointApplyOptions) {
+      const relayUrl = options?.relayUrl?.trim() || (yield* readStoredRelayUrl);
+      const localOrigin = options?.localOrigin?.trim() || `http://127.0.0.1:${serverPort}`;
+      if (!relayUrl) {
+        yield* stopActive;
+        return {
+          status: "failed",
+          providerKind: "t3_relay",
+          failure: "spawn-failed",
+          reason: "Relay URL is missing for self-hosted tunnel.",
+          ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+          ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+        } satisfies CloudManagedEndpointRuntimeStatus;
+      }
+
+      const nextConfigKey = `${runtimeConfigKey(config)}|${relayUrl}|${localOrigin}`;
+      const existing = yield* Ref.get(activeRelayTunnelRef);
+      if (existing?.configKey === nextConfigKey) {
+        return {
+          status: "running",
+          providerKind: "t3_relay",
+          pid: process.pid,
+          ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+          ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+        } satisfies CloudManagedEndpointRuntimeStatus;
+      }
+
+      yield* stopActive;
+
+      const client = new SelfHostedTunnelClient({
+        relayUrl,
+        connectorToken: config.connectorToken,
+        localOrigin,
+        onConnected: () => {
+          void runInRuntime(
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) => Ref.set(connectedOrConfiguredAtRef, now)),
+              Effect.andThen(Queue.offer(tunnelConnections, undefined)),
+              Effect.andThen(Queue.offer(readinessChanges, undefined)),
+            ),
+          );
+        },
+        onDisconnected: () => {
+          void runInRuntime(Queue.offer(readinessChanges, undefined));
+        },
+        onUnauthorized: () => {
+          void runInRuntime(
+            Effect.logWarning("Self-hosted relay rejected tunnel credentials; stopping tunnel", {
+              tunnelId: config.tunnelId,
+              tunnelName: config.tunnelName,
+            }).pipe(Effect.andThen(Queue.offer(readinessChanges, undefined))),
+          );
+        },
+      });
+      yield* Ref.set(activeRelayTunnelRef, { configKey: nextConfigKey, config, client });
+      yield* Effect.sync(() => client.start());
+      yield* Effect.logInfo("Self-hosted relay tunnel started", {
+        relayUrl,
+        localOrigin,
+        tunnelId: config.tunnelId,
+        tunnelName: config.tunnelName,
+      });
+      return {
+        status: "running",
+        providerKind: "t3_relay",
+        pid: process.pid,
+        ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
+        ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+      } satisfies CloudManagedEndpointRuntimeStatus;
+    },
+  );
+
   reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(function* (
     config,
     superseded = null,
@@ -1242,7 +1344,7 @@ export const make = Effect.gen(function* () {
   });
 
   const applyConfig = Effect.fn("CloudManagedEndpointRuntime.applyConfig")(
-    (requested: RelayManagedEndpointRuntimeConfig | null) =>
+    (requested: RelayManagedEndpointRuntimeConfig | null, options?: ManagedEndpointApplyOptions) =>
       reconcileSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const config = connectAllowed ? requested : null;
@@ -1258,6 +1360,9 @@ export const make = Effect.gen(function* () {
           }
           yield* Ref.set(desiredConfigRef, config);
           yield* SubscriptionRef.set(tunnelWanted, config !== null);
+          if (config?.providerKind === "t3_relay") {
+            return yield* reconcileRelayTunnel(config, options);
+          }
           return yield* reconcileConfig(config);
         }),
       ),
@@ -1292,6 +1397,17 @@ export const make = Effect.gen(function* () {
     );
 
   const inspectConnector = Effect.gen(function* () {
+    const activeRelay = yield* Ref.get(activeRelayTunnelRef);
+    if (activeRelay !== null) {
+      return {
+        pid: process.pid,
+        readyConnections: activeRelay.client.isConnected ? 1 : 0,
+        hostname: activeRelay.client.relayHostname,
+        origin: activeRelay.client.localOrigin,
+        protocol: "t3_relay",
+        connectedOrConfiguredAt: Ref.get(connectedOrConfiguredAtRef),
+      } satisfies ConnectorFacts;
+    }
     const active = yield* Ref.get(activeRef);
     if (!active || !(yield* active.child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
       return null;

@@ -1,5 +1,7 @@
+import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
 import { T, useGT } from "gt-react";
 import { RefreshCwIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useManagedRelayDevices, useManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
@@ -8,9 +10,13 @@ import {
   openSelfHostedSignIn,
   useSelfHostedAuthSnapshot,
 } from "../../cloud/selfHostedAuth";
+import { useCloudLinkController } from "../../cloud/useCloudLinkController";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironmentCanConfigureRelay, useEnvironmentScope } from "../../state/session";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
+import { toastManager } from "../ui/toast";
 
 export function useSelfHostedBoundCounts() {
   const environments = useManagedRelayEnvironments();
@@ -55,6 +61,13 @@ export function SelfHostedBoundDevicesSummary({
   readonly showDeviceTags?: boolean;
 }) {
   const gt = useGT();
+  const snapshot = useSelfHostedAuthSnapshot();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canReadRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope);
+  const canWriteRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayWriteScope);
+  const canConfigureRelay = useEnvironmentCanConfigureRelay(primaryEnvironmentId);
+  const cloudLink = useCloudLinkController(primaryEnvironmentId);
+  const [registering, setRegistering] = useState(false);
   const {
     hostList,
     mobileList,
@@ -66,6 +79,47 @@ export function SelfHostedBoundDevicesSummary({
     error,
     refresh,
   } = useSelfHostedBoundCounts();
+
+  const canRegisterThisDevice =
+    snapshot.isSignedIn &&
+    primaryEnvironmentId !== null &&
+    canReadRelay &&
+    canWriteRelay &&
+    canConfigureRelay;
+  const isThisDeviceInPool =
+    primaryEnvironmentId !== null &&
+    hostList.some((host) => host.environmentId === primaryEnvironmentId);
+  const needsThisDeviceRegistration =
+    canRegisterThisDevice &&
+    !isInitialLoad &&
+    (!isThisDeviceInPool || !cloudLink.managedTunnelActive);
+
+  const handleRegisterThisDevice = async () => {
+    if (registering || primaryEnvironmentId === null) return;
+    setRegistering(true);
+    try {
+      const currentLink = cloudLink.linkState.data;
+      if (
+        currentLink?.linked &&
+        snapshot.user &&
+        currentLink.cloudUserId &&
+        currentLink.cloudUserId !== snapshot.user.id
+      ) {
+        await cloudLink.reconcileCloudState({ managedTunnel: false, publish: false });
+      }
+      const ok = await cloudLink.reconcileCloudState({ managedTunnel: true, publish: true });
+      if (ok) {
+        refresh();
+        toastManager.add({
+          type: "success",
+          title: gt`T3 Connect linked`,
+          description: gt`This environment is available to your other devices through T3 Connect.`,
+        });
+      }
+    } finally {
+      setRegistering(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-2 pb-3">
@@ -100,6 +154,23 @@ export function SelfHostedBoundDevicesSummary({
           ) : null}
         </div>
       </div>
+
+      {needsThisDeviceRegistration ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-xs">
+          <span className="text-muted-foreground">
+            <T>This device is not registered on this server yet.</T>
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={registering || cloudLink.linkState.isPending}
+            onClick={() => void handleRegisterThisDevice()}
+          >
+            {registering ? gt`Enabling…` : gt`Register this device`}
+          </Button>
+        </div>
+      ) : null}
 
       {showDeviceTags && (hostList.length > 0 || mobileList.length > 0) ? (
         <div className="flex flex-wrap gap-1.5">

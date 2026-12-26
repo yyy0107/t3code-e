@@ -667,8 +667,8 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
         }),
     });
   }
-  const publishOnly = (options.publishOnly ?? false) || hasManualEndpoint || isSelfHostedCloudAuth;
-  if (!publishOnly) {
+  const publishOnly = (options.publishOnly ?? false) || hasManualEndpoint;
+  if (!publishOnly && !isSelfHostedCloudAuth) {
     const relayClient = yield* RelayClient.RelayClient;
     const installed = yield* acquireRelayClientForLink(
       relayClient,
@@ -707,89 +707,90 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 });
 export { linkEnvironmentForConnect };
 
-const applyManualLinkToRunningServer = Effect.fn("cloud.cli.apply_manual_link_live")(function* (
-  localOrigin: string,
-  manualEndpointRaw: string,
-) {
-  const tokens = yield* CliTokenManager.CloudCliTokenManager;
-  const tokenOption = yield* tokens.getExisting;
-  if (Option.isNone(tokenOption)) {
-    return false;
-  }
-  const relayUrl = yield* relayUrlConfig;
-  if (relayUrl === null) {
-    return false;
-  }
-  const parsedLocal = parseManagedEndpointLocalOrigin(localOrigin);
-  const parsedManual = parseManagedEndpointLocalOrigin(manualEndpointRaw);
-  const httpClient = yield* HttpClient.HttpClient;
-  const challenge = yield* HttpClientRequest.post(
-    `${relayUrl}/v1/client/environment-link-challenges`,
-  ).pipe(
-    HttpClientRequest.bearerToken(tokenOption.value.accessToken),
-    HttpClientRequest.bodyJson({
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
-      managedTunnelsEnabled: false,
-    }),
-    Effect.flatMap(httpClient.execute),
-    Effect.flatMap(filterRelayResponse),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkChallengeResponse)),
-    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
-    withRelayClientTracing,
-  );
-  const proof = yield* RunningServer.serverClient(localOrigin, [AuthRelayConfigureScope]).pipe(
-    Effect.flatMap((client) =>
-      client.connect.linkProof({
-        headers: {},
-        payload: {
-          challenge: challenge.challenge,
-          relayIssuer: relayUrl,
-          endpoint: {
-            httpBaseUrl: parsedManual.httpBaseUrl,
-            wsBaseUrl: parsedManual.wsBaseUrl,
-            providerKind: "manual",
+const applySelfHostedLinkToRunningServer = Effect.fn("cloud.cli.apply_self_hosted_link_live")(
+  function* (localOrigin: string, manualEndpointRaw: string | null) {
+    const tokens = yield* CliTokenManager.CloudCliTokenManager;
+    const tokenOption = yield* tokens.getExisting;
+    if (Option.isNone(tokenOption)) {
+      return null;
+    }
+    const relayUrl = yield* relayUrlConfig;
+    if (relayUrl === null) {
+      return null;
+    }
+    const parsedLocal = parseManagedEndpointLocalOrigin(localOrigin);
+    const parsedEndpoint =
+      manualEndpointRaw !== null ? parseManagedEndpointLocalOrigin(manualEndpointRaw) : parsedLocal;
+    const useRelayTunnel = manualEndpointRaw === null;
+    const httpClient = yield* HttpClient.HttpClient;
+    const challenge = yield* HttpClientRequest.post(
+      `${relayUrl}/v1/client/environment-link-challenges`,
+    ).pipe(
+      HttpClientRequest.bearerToken(tokenOption.value.accessToken),
+      HttpClientRequest.bodyJson({
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: useRelayTunnel,
+      }),
+      Effect.flatMap(httpClient.execute),
+      Effect.flatMap(filterRelayResponse),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkChallengeResponse)),
+      Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+      withRelayClientTracing,
+    );
+    const proof = yield* RunningServer.serverClient(localOrigin, [AuthRelayConfigureScope]).pipe(
+      Effect.flatMap((client) =>
+        client.connect.linkProof({
+          headers: {},
+          payload: {
+            challenge: challenge.challenge,
+            relayIssuer: relayUrl,
+            endpoint: {
+              httpBaseUrl: parsedEndpoint.httpBaseUrl,
+              wsBaseUrl: parsedEndpoint.wsBaseUrl,
+              providerKind: useRelayTunnel ? "t3_relay" : "manual",
+            },
+            origin: parsedLocal.origin,
           },
-          origin: parsedLocal.origin,
-        },
+        }),
+      ),
+      Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+      Effect.scoped,
+    );
+    const link = yield* HttpClientRequest.post(`${relayUrl}/v1/client/environment-links`).pipe(
+      HttpClientRequest.bearerToken(tokenOption.value.accessToken),
+      HttpClientRequest.bodyJson({
+        proof,
+        notificationsEnabled: true,
+        liveActivitiesEnabled: true,
+        managedTunnelsEnabled: useRelayTunnel,
       }),
-    ),
-    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
-    Effect.scoped,
-  );
-  const link = yield* HttpClientRequest.post(`${relayUrl}/v1/client/environment-links`).pipe(
-    HttpClientRequest.bearerToken(tokenOption.value.accessToken),
-    HttpClientRequest.bodyJson({
-      proof,
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
-      managedTunnelsEnabled: false,
-    }),
-    Effect.flatMap(httpClient.execute),
-    Effect.flatMap(filterRelayResponse),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkResponse)),
-    Effect.timeout(Duration.seconds(15)),
-    withRelayClientTracing,
-  );
-  yield* RunningServer.serverClient(localOrigin, [AuthRelayConfigureScope]).pipe(
-    Effect.flatMap((client) =>
-      client.connect.relayConfig({
-        headers: {},
-        payload: {
-          relayUrl,
-          relayIssuer: link.relayIssuer,
-          cloudUserId: link.cloudUserId,
-          environmentCredential: link.environmentCredential,
-          cloudMintPublicKey: link.cloudMintPublicKey,
-          endpointRuntime: link.endpointRuntime,
-        },
-      }),
-    ),
-    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
-    Effect.scoped,
-  );
-  return true;
-});
+      Effect.flatMap(httpClient.execute),
+      Effect.flatMap(filterRelayResponse),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkResponse)),
+      Effect.timeout(Duration.seconds(15)),
+      withRelayClientTracing,
+    );
+    yield* RunningServer.serverClient(localOrigin, [AuthRelayConfigureScope]).pipe(
+      Effect.flatMap((client) =>
+        client.connect.relayConfig({
+          headers: {},
+          payload: {
+            relayUrl,
+            relayIssuer: link.relayIssuer,
+            cloudUserId: link.cloudUserId,
+            environmentCredential: link.environmentCredential,
+            cloudMintPublicKey: link.cloudMintPublicKey,
+            endpointRuntime: link.endpointRuntime,
+          },
+        }),
+      ),
+      Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+      Effect.scoped,
+    );
+    return link.endpoint.httpBaseUrl;
+  },
+);
 
 const connectLoginCommand = Command.make("login", {
   ...projectLocationFlags,
@@ -836,13 +837,16 @@ const connectLinkCommand = Command.make("link", {
         if (linked) {
           const config = yield* ServerConfig.ServerConfig;
           const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-          if (Option.isSome(running) && linked.manualEndpointRaw !== null) {
+          if (
+            Option.isSome(running) &&
+            (linked.manualEndpointRaw !== null || (isSelfHostedCloudAuth && !flags.publishOnly))
+          ) {
             const liveExit = yield* Effect.exit(
-              applyManualLinkToRunningServer(running.value.origin, linked.manualEndpointRaw),
+              applySelfHostedLinkToRunningServer(running.value.origin, linked.manualEndpointRaw),
             );
-            if (Exit.isSuccess(liveExit) && liveExit.value) {
+            if (Exit.isSuccess(liveExit) && liveExit.value !== null) {
               yield* Console.log(
-                `✓ Authorized${connectedAs(linked.identity)} and linked running server live (${linked.manualEndpointRaw}).`,
+                `✓ Authorized${connectedAs(linked.identity)} and linked running server live (${liveExit.value}).`,
               );
               return;
             }

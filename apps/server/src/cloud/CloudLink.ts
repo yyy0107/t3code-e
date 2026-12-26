@@ -104,6 +104,7 @@ import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isSelfHostedCloudAuth } from "./hasCloudPublicConfig.ts";
 import { relayUrlConfig } from "./publicConfig.ts";
 import {
   filterRelayResponse,
@@ -707,6 +708,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       readonly config: RelayManagedEndpointRuntimeConfig;
       readonly configJson: string;
       readonly origin: RelayManagedEndpointOrigin;
+      readonly relayUrl?: string;
+      readonly localOrigin?: string;
     }) {
       return yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
@@ -717,7 +720,15 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           ) {
             return null;
           }
-          const status = yield* endpointRuntime.applyConfig(input.config);
+          const status = yield* endpointRuntime.applyConfig(
+            input.config,
+            input.relayUrl !== undefined || input.localOrigin !== undefined
+              ? {
+                  ...(input.relayUrl !== undefined ? { relayUrl: input.relayUrl } : {}),
+                  ...(input.localOrigin !== undefined ? { localOrigin: input.localOrigin } : {}),
+                }
+              : undefined,
+          );
           if (status.status !== "running") {
             return yield* new CloudLinkEndpointUnavailableError({
               reason: "runtime-not-started",
@@ -740,6 +751,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       readonly config: RelayManagedEndpointRuntimeConfig;
       readonly configJson: string;
       readonly origin: RelayManagedEndpointOrigin;
+      readonly relayUrl?: string;
+      readonly localOrigin?: string;
     },
     retryRuntimeFailures: boolean,
   ) => {
@@ -773,13 +786,39 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     });
     return yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const [runtimeBytes, markerBytes] = yield* Effect.all([
+        const [runtimeBytes, markerBytes, relayUrlBytes] = yield* Effect.all([
           secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
           secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+          secrets.get(RELAY_URL_SECRET),
         ]);
         if (Option.isNone(runtimeBytes)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
-        if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
+        if (
+          config === null ||
+          (config.providerKind !== "cloudflare_tunnel" && config.providerKind !== "t3_relay")
+        ) {
+          return false;
+        }
+        if (config.providerKind === "t3_relay") {
+          const relayUrl = Option.isSome(relayUrlBytes) ? bytesToString(relayUrlBytes.value) : null;
+          if (!relayUrl) return false;
+          const status = yield* endpointRuntime.applyConfig(config, {
+            relayUrl,
+            localOrigin: parsedOrigin.httpBaseUrl,
+          });
+          if (status.status !== "running") {
+            return yield* new CloudLinkEndpointUnavailableError({
+              reason: "runtime-not-started",
+              endpointRuntimeStatus: status,
+            });
+          }
+          const marker = yield* encodeConfirmedOriginJson({
+            config,
+            origin: parsedOrigin.origin,
+          }).pipe(Effect.orDie);
+          yield* secrets.set(CLOUD_ENDPOINT_CONFIRMED_ORIGIN, stringToBytes(marker));
+          return true;
+        }
         // The tunnel's ingress targets the origin the relay confirmed, and another process can
         // hold any other port, so only a confirmed match for this config and listener starts it.
         if (Option.isNone(markerBytes)) return false;
@@ -818,7 +857,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
         payload.endpointRuntime !== null &&
-        payload.endpointRuntime.providerKind !== "cloudflare_tunnel"
+        payload.endpointRuntime.providerKind !== "cloudflare_tunnel" &&
+        payload.endpointRuntime.providerKind !== "t3_relay"
       ) {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
@@ -895,7 +935,15 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           endpointRuntimeStatus: { status: "disabled" },
         } satisfies EnvironmentCloudRelayConfigResult;
       }
-      const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(payload.endpointRuntime);
+      const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(
+        payload.endpointRuntime,
+        payload.endpointRuntime.providerKind === "t3_relay"
+          ? {
+              relayUrl: payload.relayUrl,
+              localOrigin: `http://${options.confirmedOrigin.localHttpHost}:${options.confirmedOrigin.localHttpPort}`,
+            }
+          : undefined,
+      );
       if (endpointRuntimeStatus.status !== "running") {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
@@ -946,7 +994,11 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       endpoint: {
         httpBaseUrl: endpointSource.httpBaseUrl,
         wsBaseUrl: endpointSource.wsBaseUrl,
-        providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+        providerKind: managedTunnelsEnabled
+          ? isSelfHostedCloudAuth
+            ? "t3_relay"
+            : "cloudflare_tunnel"
+          : "manual",
       },
       origin: parsedOrigin.origin,
     });
@@ -1183,7 +1235,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     }
 
     const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)));
-    if (config?.providerKind !== "cloudflare_tunnel") {
+    if (config?.providerKind !== "cloudflare_tunnel" && config?.providerKind !== "t3_relay") {
       return { status: "not_linked" as const };
     }
 
@@ -1260,6 +1312,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         config,
         configJson,
         origin,
+        ...(config.providerKind === "t3_relay"
+          ? { relayUrl: relayUrlValue, localOrigin: parsedOrigin.httpBaseUrl }
+          : {}),
       },
       options?.retryRuntimeFailures === true,
     );
@@ -1383,6 +1438,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const applyRelayConfig = Effect.fn("environment.cloud.relayConfig")(
     function* (payload: RelayEnvironmentConfigRequest) {
+      if (payload.endpointRuntime?.providerKind === "t3_relay") {
+        const origin = yield* serverLoopbackOrigin;
+        return yield* applyCloudRelayConfig(payload, {
+          replaceRevokedLink: true,
+          confirmedOrigin: origin,
+        });
+      }
       const result = yield* applyCloudRelayConfig(payload, { replaceRevokedLink: true });
       if (payload.endpointRuntime?.providerKind === "cloudflare_tunnel") {
         const address = httpServer.address;

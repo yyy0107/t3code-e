@@ -29,7 +29,12 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
     }
     // The browser may run on the host's loopback address. Fetch signed bytes
     // through this client's environment connection, including remote routes.
-    return new URL(`${url.pathname}${url.search}${url.hash}`, baseUrl).href;
+    const basePath = baseUrl.pathname.replace(/\/+$/u, "");
+    const targetPath =
+      basePath.length > 0 && !url.pathname.startsWith(`${basePath}/`)
+        ? `${basePath}${url.pathname}`
+        : url.pathname;
+    return new URL(`${targetPath}${url.search}${url.hash}`, baseUrl.origin).href;
   } catch {
     return null;
   }

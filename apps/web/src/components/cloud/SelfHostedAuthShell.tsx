@@ -1,8 +1,16 @@
 import { normalizeSelfHostedRelayInput } from "@t3tools/client-runtime/relay";
+import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
 import { T, useGT } from "gt-react";
 import { KeyRoundIcon, LogOutIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 
+import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
+import {
+  linkEnvironment as linkEnvironmentAtom,
+  readLinkState as readLinkStateAtom,
+  unlinkEnvironment as unlinkEnvironmentAtom,
+  updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
+} from "../../cloud/linkEnvironmentAtoms";
 import { resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import {
   closeSelfHostedAuthDialog,
@@ -11,11 +19,16 @@ import {
   useSelfHostedAuthSnapshot,
 } from "../../cloud/selfHostedAuth";
 import { I18nProvider } from "../../i18n/I18nProvider";
-import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { relayEnvironmentDiscovery } from "../../state/relay";
+import { useEnvironmentCanConfigureRelay, useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { MobileClientsUserProfilePage } from "../clerk/MobileClientsUserProfilePage";
 import { T3ConnectUserProfilePage } from "../clerk/T3ConnectUserProfilePage";
 import { SelfHostedBoundDevicesSummary } from "./SelfHostedBoundDevicesSummary";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -67,11 +80,27 @@ function SelfHostedAuthDialog() {
 function SignInPopup() {
   const gt = useGT();
   const snapshot = useSelfHostedAuthSnapshot();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canReadRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope);
+  const canWriteRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayWriteScope);
+  const canConfigureRelay = useEnvironmentCanConfigureRelay(primaryEnvironmentId);
+  const canRegisterThisDevice =
+    primaryEnvironmentId !== null && canReadRelay && canWriteRelay && canConfigureRelay;
+  const readLinkState = useAtomCommand(readLinkStateAtom, { reportFailure: false });
+  const linkEnvironment = useAtomCommand(linkEnvironmentAtom, { reportFailure: false });
+  const unlinkEnvironment = useAtomCommand(unlinkEnvironmentAtom, { reportFailure: false });
+  const updatePreferences = useAtomCommand(updateEnvironmentPreferencesAtom, {
+    reportFailure: false,
+  });
+  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+  });
   const initialRelayUrl = snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl ?? "";
   const serverUrlId = useId();
   const tokenId = useId();
   const [serverUrl, setServerUrl] = useState(initialRelayUrl);
   const [token, setToken] = useState("");
+  const [registerThisDevice, setRegisterThisDevice] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,10 +121,32 @@ function SignInPopup() {
     setSubmitting(true);
     setError(null);
     try {
-      await selfHostedAuthController.signIn({
+      const session = await selfHostedAuthController.signIn({
         relayUrl: normalizedServerUrl,
         token,
       });
+      if (registerThisDevice && canRegisterThisDevice && primaryEnvironmentId !== null) {
+        const target = { environmentId: primaryEnvironmentId };
+        const stateResult = await readLinkState({ target });
+        const currentState = stateResult._tag === "Success" ? stateResult.value : null;
+        if (
+          currentState?.linked &&
+          currentState.cloudUserId &&
+          currentState.cloudUserId !== session.user.id
+        ) {
+          await unlinkEnvironment({ target, clerkToken: null });
+        }
+        const linked = await linkEnvironment({
+          target,
+          clerkToken: session.accessToken,
+          mode: "managed",
+        });
+        if (linked._tag === "Success") {
+          await updatePreferences({ target, publishAgentActivity: true });
+          appAtomRegistry.refresh(cloudLinkStateAtom(primaryEnvironmentId));
+          await refreshRelayEnvironments();
+        }
+      }
       setToken("");
       closeSelfHostedAuthDialog();
     } catch (cause) {
@@ -155,6 +206,16 @@ function SignInPopup() {
                 placeholder="••••••••"
               />
             </div>
+            {canRegisterThisDevice ? (
+              <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-muted-foreground">
+                <Checkbox
+                  checked={registerThisDevice}
+                  disabled={submitting}
+                  onCheckedChange={(checked) => setRegisterThisDevice(checked === true)}
+                />
+                <T>Register this device for remote access</T>
+              </label>
+            ) : null}
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
           </div>
         </DialogPanel>

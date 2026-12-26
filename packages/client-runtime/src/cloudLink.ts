@@ -139,6 +139,8 @@ export const readCloudLinkState = Effect.fn("cloudLink.readCloudLinkState")(func
 export interface CloudLinkHost {
   readonly relayUrl: string | null;
   readonly m: M;
+  /** Managed tunnel provider for this relay (defaults to `cloudflare_tunnel`; self-hosted uses `t3_relay`). */
+  readonly managedProviderKind?: "cloudflare_tunnel" | "t3_relay";
   /** Makes sure the environment can run a tunnel, before one is made for it. */
   readonly prepareTunnel: (
     environmentId: EnvironmentId,
@@ -344,13 +346,12 @@ const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud
     });
   }
   const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
-  const providerKind = managedTunnelsEnabled
-    ? MANAGED_ENDPOINT_PROVIDER_KIND
-    : PUBLISH_ONLY_PROVIDER_KIND;
+  const managedProviderKind = host.managedProviderKind ?? MANAGED_ENDPOINT_PROVIDER_KIND;
+  const providerKind = managedTunnelsEnabled ? managedProviderKind : PUBLISH_ONLY_PROVIDER_KIND;
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   // The environment only signs a proof for the loopback origin this request reaches it on.
   const endpoint = yield* preparedEndpoint(input.target, m);
-  if (managedTunnelsEnabled) {
+  if (managedTunnelsEnabled && managedProviderKind === MANAGED_ENDPOINT_PROVIDER_KIND) {
     yield* host.prepareTunnel(input.target.environmentId);
   }
 

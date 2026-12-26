@@ -493,6 +493,17 @@ const make = Effect.gen(function* () {
       yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG).pipe(Effect.orElseSucceed(Option.none)),
     );
     const connector = managedTunnelConfigured ? yield* runtime.inspectConnector : null;
+    if (connector?.protocol === "t3_relay") {
+      return {
+        managedTunnelConfigured,
+        connector,
+        endpoint:
+          (connector.readyConnections ?? 0) > 0 ? ({ kind: "status", status: 200 } as const) : null,
+        edgeReachable: (connector.readyConnections ?? 0) > 0,
+        exitNode: null,
+        connectorStalled: false,
+      } satisfies ReachabilityFacts;
+    }
     const endpoint =
       connector?.hostname && connector.readyConnections !== 0
         ? yield* probeEndpoint(connector.hostname, connector.pid)

@@ -58,6 +58,7 @@ export function isLoopbackEndpointOrigin(origin: RelayManagedEndpointOrigin): bo
 export function isSupportedLinkProviderKind(request: RelayLinkProofRequest): boolean {
   return (
     request.endpoint.providerKind === "cloudflare_tunnel" ||
+    request.endpoint.providerKind === "t3_relay" ||
     request.endpoint.providerKind === "manual"
   );
 }
@@ -65,7 +66,8 @@ export function isSupportedLinkProviderKind(request: RelayLinkProofRequest): boo
 export function linkProofScopes(
   request: RelayLinkProofRequest,
 ): RelayEnvironmentLinkProofPayload["scopes"] {
-  return request.endpoint.providerKind === "cloudflare_tunnel"
+  return request.endpoint.providerKind === "cloudflare_tunnel" ||
+    request.endpoint.providerKind === "t3_relay"
     ? ["agent_activity_notifications", "managed_tunnels"]
     : ["agent_activity_notifications"];
 }

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { getMessages } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { resolveCloudPublicConfig } from "./publicConfig";
+import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "./publicConfig";
 import { ensureRelayClientAvailable } from "./relayClientInstall";
 
 export const cloudLinkCommands = createCloudLinkCommands(
@@ -11,11 +11,16 @@ export const cloudLinkCommands = createCloudLinkCommands(
   "web",
   Effect.map(
     Effect.promise(() => getMessages()),
-    (m) => ({
-      relayUrl: resolveCloudPublicConfig().relayUrl,
-      m,
-      prepareTunnel: ensureRelayClientAvailable,
-    }),
+    (m) => {
+      const config = resolveCloudPublicConfig();
+      const selfHosted = hasSelfHostedCloudConfig(config);
+      return {
+        relayUrl: config.relayUrl,
+        m,
+        managedProviderKind: selfHosted ? ("t3_relay" as const) : ("cloudflare_tunnel" as const),
+        prepareTunnel: selfHosted ? () => Effect.void : ensureRelayClientAvailable,
+      };
+    },
   ),
 );
 

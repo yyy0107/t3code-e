@@ -20,6 +20,12 @@ import {
   verifyEd25519Jwt,
 } from "./crypto.mjs";
 import { createSelfHostedRelayServer } from "./server.mjs";
+import {
+  RawWebSocket,
+  acceptWebSocketUpgrade,
+  decodeTunnelPacket,
+  encodeTunnelPacket,
+} from "./tunnel.mjs";
 
 function makeDpopSigner() {
   const { publicKey, privateKey } = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -1187,6 +1193,465 @@ NodeTest.test(
     } finally {
       await relay.close();
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "built-in t3_relay reverse tunnel proxies HTTP, WebSocket, health probes, and credential minting",
+  async () => {
+    const relay = createSelfHostedRelayServer({
+      dbPath: ":memory:",
+      relayToken: "tunnel-test-token",
+    });
+    await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
+    const relayPort = relay.server.address().port;
+    const origin = `http://127.0.0.1:${relayPort}`;
+    const wsOrigin = `ws://127.0.0.1:${relayPort}`;
+
+    const envKeys = generateEd25519KeyPair();
+    const envId = "env_windows_pc";
+    let pinnedMintKey = null;
+
+    // Local mock T3 server behind NAT (only reachable by the host tunnel client)
+    const localHostServer = NodeHttp.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const raw = Buffer.concat(chunks).toString("utf8");
+
+      if (req.url === "/api/t3-connect/health") {
+        const body = JSON.parse(raw);
+        const verified = verifyEd25519Jwt({
+          token: body.proof,
+          publicKeyPem: pinnedMintKey,
+          expectedTyp: "t3-cloud-health+jwt",
+          expectedIssuer: origin,
+          expectedAudience: `t3-env:${envId}`,
+        });
+        const now = Math.floor(Date.now() / 1000);
+        const proof = signEd25519Jwt({
+          privateKeyPem: envKeys.privateKeyPem,
+          typ: "t3-env-health+jwt",
+          kid: "env-k1",
+          payload: {
+            iss: `t3-env:${envId}`,
+            aud: origin,
+            sub: envId,
+            jti: NodeCrypto.randomUUID(),
+            iat: now,
+            exp: now + 300,
+            environmentId: envId,
+            requestNonce: verified.payload.nonce,
+            status: "online",
+            descriptor: { environmentId: envId, label: "Windows PC" },
+            checkedAt: new Date().toISOString(),
+          },
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            environmentId: envId,
+            status: "online",
+            descriptor: { environmentId: envId, label: "Windows PC" },
+            checkedAt: new Date().toISOString(),
+            proof,
+          }),
+        );
+        return;
+      }
+
+      if (req.url === "/api/t3-connect/mint-credential") {
+        const body = JSON.parse(raw);
+        const verified = verifyEd25519Jwt({
+          token: body.proof,
+          publicKeyPem: pinnedMintKey,
+          expectedTyp: "t3-cloud-mint+jwt",
+          expectedIssuer: origin,
+          expectedAudience: `t3-env:${envId}`,
+        });
+        const now = Math.floor(Date.now() / 1000);
+        const credential = "t3_boot_tunnel_123";
+        const proof = signEd25519Jwt({
+          privateKeyPem: envKeys.privateKeyPem,
+          typ: "t3-env-mint+jwt",
+          kid: "env-k1",
+          payload: {
+            iss: `t3-env:${envId}`,
+            aud: origin,
+            sub: envId,
+            jti: NodeCrypto.randomUUID(),
+            iat: now,
+            exp: now + 300,
+            environmentId: envId,
+            clientProofKeyThumbprint: verified.payload.clientProofKeyThumbprint,
+            requestNonce: verified.payload.nonce,
+            credential,
+          },
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            credential,
+            expiresAt: new Date((now + 300) * 1000).toISOString(),
+            proof,
+          }),
+        );
+        return;
+      }
+
+      if (req.url?.startsWith("/echo")) {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "X-Echo-Reply": "ok",
+        });
+        res.end(
+          JSON.stringify({
+            method: req.method,
+            url: req.url,
+            host: req.headers.host,
+            prefix: req.headers["x-t3-forwarded-prefix"] ?? null,
+            body: raw,
+          }),
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end("not found");
+    });
+
+    localHostServer.on("upgrade", (req, socket, head) => {
+      const ws = acceptWebSocketUpgrade(req, socket, head);
+      if (!ws) return;
+      ws.on("message", (payload, opcode) => {
+        if (opcode === 0x1) {
+          ws.sendText(`echo:${payload.toString("utf8")}`);
+        } else {
+          ws.sendBinary(Buffer.concat([Buffer.from("bin:"), payload]));
+        }
+      });
+    });
+
+    await new Promise((resolve) => localHostServer.listen(0, "127.0.0.1", resolve));
+    const localPort = localHostServer.address().port;
+
+    let tunnelSocket = null;
+    try {
+      const login = await loginWithToken(origin, "tunnel-test-token", "Windows Desktop");
+      NodeAssert.equal(login.status, 200);
+      const token = login.json.accessToken;
+
+      // 1. Link environment with managedTunnelsEnabled: true -> receives t3_relay endpoint & runtime
+      const chalRes = await fetch(`${origin}/v1/client/environment-link-challenges`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: true,
+        }),
+      });
+      NodeAssert.equal(chalRes.status, 200);
+      const { challenge } = await chalRes.json();
+
+      const now = Math.floor(Date.now() / 1000);
+      const linkProof = signEd25519Jwt({
+        privateKeyPem: envKeys.privateKeyPem,
+        typ: "t3-env-link+jwt",
+        kid: "env-k1",
+        payload: {
+          iss: `t3-env:${envId}`,
+          aud: origin,
+          sub: envId,
+          jti: NodeCrypto.randomUUID(),
+          iat: now,
+          exp: now + 300,
+          challenge,
+          descriptor: { environmentId: envId, label: "Windows PC" },
+          environmentId: envId,
+          environmentPublicKey: envKeys.publicKeyPem,
+          endpoint: {
+            httpBaseUrl: `http://127.0.0.1:${localPort}`,
+            wsBaseUrl: `ws://127.0.0.1:${localPort}`,
+            providerKind: "t3_relay",
+          },
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: localPort },
+          scopes: ["agent_activity_notifications", "managed_tunnels"],
+        },
+      });
+
+      const linkRes = await fetch(`${origin}/v1/client/environment-links`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          proof: linkProof,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: true,
+        }),
+      });
+      NodeAssert.equal(linkRes.status, 200);
+      const linkBody = await linkRes.json();
+      pinnedMintKey = linkBody.cloudMintPublicKey;
+      NodeAssert.equal(linkBody.endpoint.providerKind, "t3_relay");
+      NodeAssert.equal(linkBody.endpoint.httpBaseUrl, `${origin}/v1/t/${envId}`);
+      NodeAssert.equal(linkBody.endpoint.wsBaseUrl, `${wsOrigin}/v1/t/${envId}/ws`);
+      NodeAssert.deepEqual(linkBody.endpointRuntime, {
+        providerKind: "t3_relay",
+        connectorToken: linkBody.environmentCredential,
+        tunnelId: envId,
+        tunnelName: "Windows PC",
+      });
+
+      // 2. Before host tunnel connects: status reports offline/tunnel_down and HTTP proxy returns 502
+      const dpopSigner = makeDpopSigner();
+      const dpopUrl = `${origin}/v1/client/dpop-token`;
+      const dpopRes = await fetch(dpopUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          DPoP: dpopSigner.sign({ method: "POST", url: dpopUrl }),
+        },
+        body: JSON.stringify({
+          grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+          subject_token: token,
+          subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
+          requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          client_id: "t3-mac-client",
+          scope: "environment:status environment:connect",
+        }),
+      });
+      NodeAssert.equal(dpopRes.status, 200);
+      const { access_token: dpopAccessToken } = await dpopRes.json();
+
+      const offlineStatusUrl = `${origin}/v1/environments/${envId}/status`;
+      const offlineStatusRes = await fetch(offlineStatusUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `DPoP ${dpopAccessToken}`,
+          DPoP: dpopSigner.sign({
+            method: "POST",
+            url: offlineStatusUrl,
+            accessToken: dpopAccessToken,
+          }),
+        },
+      });
+      NodeAssert.equal(offlineStatusRes.status, 200);
+      const offlineStatus = await offlineStatusRes.json();
+      NodeAssert.equal(offlineStatus.status, "offline");
+      NodeAssert.equal(offlineStatus.endpointFailure, "tunnel_down");
+
+      const offlineProxy = await fetch(`${origin}/v1/t/${envId}/echo`);
+      NodeAssert.equal(offlineProxy.status, 502);
+
+      // 3. Connect host tunnel WebSocket to /v1/tunnel/connect
+      tunnelSocket = await new Promise((resolve, reject) => {
+        const key = NodeCrypto.randomBytes(16).toString("base64");
+        const req = NodeHttp.request({
+          hostname: "127.0.0.1",
+          port: relayPort,
+          path: "/v1/tunnel/connect",
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${linkBody.environmentCredential}`,
+            Connection: "Upgrade",
+            Upgrade: "websocket",
+            "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": key,
+          },
+        });
+        req.on("upgrade", (_res, socket, head) => {
+          resolve(new RawWebSocket(socket, head, { isClient: true }));
+        });
+        req.on("response", (res) => reject(new Error(`Unexpected HTTP ${res.statusCode}`)));
+        req.on("error", reject);
+        req.end();
+      });
+
+      // Wire mock host tunnel forwarding to localHostServer
+      const activeLocalReqs = new Map();
+      const activeLocalWs = new Map();
+      tunnelSocket.on("message", (payload) => {
+        const packet = decodeTunnelPacket(payload);
+        if (!packet) return;
+        const { header, payload: body } = packet;
+        if (header.t === "http_req_start") {
+          const req = NodeHttp.request(
+            {
+              hostname: "127.0.0.1",
+              port: localPort,
+              method: header.method,
+              path: header.path,
+              headers: {
+                ...header.headers,
+                host: header.host,
+                "x-t3-forwarded-prefix": header.prefix,
+              },
+            },
+            (res) => {
+              const chunks = [];
+              res.on("data", (c) => chunks.push(c));
+              res.on("end", () => {
+                activeLocalReqs.delete(header.id);
+                tunnelSocket.sendBinary(
+                  encodeTunnelPacket(
+                    {
+                      t: "http_res_start",
+                      id: header.id,
+                      status: res.statusCode,
+                      headers: res.headers,
+                    },
+                    Buffer.concat(chunks),
+                  ),
+                );
+                tunnelSocket.sendBinary(encodeTunnelPacket({ t: "http_res_end", id: header.id }));
+              });
+            },
+          );
+          activeLocalReqs.set(header.id, req);
+          if (body.length > 0) req.write(body);
+          if (header.end) req.end();
+        } else if (header.t === "http_req_body") {
+          const req = activeLocalReqs.get(header.id);
+          if (req && body.length > 0) req.write(body);
+        } else if (header.t === "http_req_end") {
+          const req = activeLocalReqs.get(header.id);
+          if (req) req.end();
+        } else if (header.t === "http_req_abort") {
+          const req = activeLocalReqs.get(header.id);
+          if (req) {
+            activeLocalReqs.delete(header.id);
+            req.destroy();
+          }
+        } else if (header.t === "ws_open") {
+          const key = NodeCrypto.randomBytes(16).toString("base64");
+          const req = NodeHttp.request({
+            hostname: "127.0.0.1",
+            port: localPort,
+            path: header.path,
+            method: "GET",
+            headers: {
+              Connection: "Upgrade",
+              Upgrade: "websocket",
+              "Sec-WebSocket-Version": "13",
+              "Sec-WebSocket-Key": key,
+            },
+          });
+          req.on("upgrade", (_res, socket, head) => {
+            const localWs = new RawWebSocket(socket, head, { isClient: true });
+            activeLocalWs.set(header.id, localWs);
+            tunnelSocket.sendBinary(encodeTunnelPacket({ t: "ws_opened", id: header.id }));
+            localWs.on("message", (msg, opcode) => {
+              tunnelSocket.sendBinary(
+                encodeTunnelPacket({ t: "ws_msg", id: header.id, opcode }, msg),
+              );
+            });
+            localWs.on("close", (code, reason) => {
+              activeLocalWs.delete(header.id);
+              tunnelSocket.sendBinary(
+                encodeTunnelPacket({ t: "ws_close", id: header.id, code, reason }),
+              );
+            });
+          });
+          req.end();
+        } else if (header.t === "ws_msg") {
+          const localWs = activeLocalWs.get(header.id);
+          if (localWs) localWs.sendOpcode(header.opcode === 1 ? 0x1 : 0x2, body);
+        } else if (header.t === "ws_close") {
+          const localWs = activeLocalWs.get(header.id);
+          if (localWs) {
+            activeLocalWs.delete(header.id);
+            localWs.close(header.code, header.reason);
+          }
+        }
+      });
+
+      // 4. Status & connect (mint) succeed over the reverse tunnel!
+      const onlineStatusRes = await fetch(offlineStatusUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `DPoP ${dpopAccessToken}`,
+          DPoP: dpopSigner.sign({
+            method: "POST",
+            url: offlineStatusUrl,
+            accessToken: dpopAccessToken,
+          }),
+        },
+      });
+      NodeAssert.equal(onlineStatusRes.status, 200);
+      const onlineStatus = await onlineStatusRes.json();
+      NodeAssert.equal(onlineStatus.status, "online");
+      NodeAssert.equal(onlineStatus.descriptor.label, "Windows PC");
+
+      const connectUrl = `${origin}/v1/environments/${envId}/connect`;
+      const connectRes = await fetch(connectUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `DPoP ${dpopAccessToken}`,
+          DPoP: dpopSigner.sign({
+            method: "POST",
+            url: connectUrl,
+            accessToken: dpopAccessToken,
+          }),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+      });
+      NodeAssert.equal(connectRes.status, 200);
+      const connectBody = await connectRes.json();
+      NodeAssert.equal(connectBody.credential, "t3_boot_tunnel_123");
+      NodeAssert.equal(connectBody.endpoint.httpBaseUrl, `${origin}/v1/t/${envId}`);
+
+      // 5. HTTP proxy over /v1/t/<envId>/echo
+      const httpProxyRes = await fetch(`${origin}/v1/t/${envId}/echo?foo=bar`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: "hello-windows",
+      });
+      NodeAssert.equal(httpProxyRes.status, 200);
+      NodeAssert.equal(httpProxyRes.headers.get("x-echo-reply"), "ok");
+      const echoed = await httpProxyRes.json();
+      NodeAssert.equal(echoed.method, "POST");
+      NodeAssert.equal(echoed.url, "/echo?foo=bar");
+      NodeAssert.equal(echoed.prefix, `/v1/t/${envId}`);
+      NodeAssert.equal(echoed.body, "hello-windows");
+
+      // 6. WebSocket proxy over /v1/t/<envId>/ws
+      const wsReply = await new Promise((resolve, reject) => {
+        const clientWs = new WebSocket(`${wsOrigin}/v1/t/${envId}/ws?ticket=abc`);
+        clientWs.addEventListener("open", () => clientWs.send("ping-from-mac"));
+        clientWs.addEventListener("message", (event) => {
+          clientWs.close();
+          resolve(event.data);
+        });
+        clientWs.addEventListener("error", (err) => reject(err));
+      });
+      NodeAssert.equal(wsReply, "echo:ping-from-mac");
+
+      // 7. Recovery endpoint returns ready while linked, and 401 after unlink
+      const recRes = await fetch(`${origin}/v1/environments/${envId}/tunnel/recovery`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${linkBody.environmentCredential}` },
+      });
+      NodeAssert.equal(recRes.status, 200);
+      NodeAssert.equal((await recRes.json()).status, "ready");
+
+      const unlinkRes = await fetch(`${origin}/v1/client/environment-links/${envId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      NodeAssert.equal(unlinkRes.status, 200);
+      NodeAssert.equal(relay.tunnels.hasHost(envId), false);
+
+      const recAfterUnlink = await fetch(`${origin}/v1/environments/${envId}/tunnel/recovery`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${linkBody.environmentCredential}` },
+      });
+      NodeAssert.equal(recAfterUnlink.status, 401);
+    } finally {
+      if (tunnelSocket) tunnelSocket.close();
+      await new Promise((resolve) => localHostServer.close(resolve));
+      await relay.close();
     }
   },
 );
