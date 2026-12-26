@@ -9,7 +9,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { openStorePage, storeUpdateAtom } from "./storeUpdate.ts";
+import { openStorePage, storeUpdateAtom, storeUpdateInstallingAtom } from "./storeUpdate.ts";
 
 /** The store release to offer, or null once the user has closed its notice. */
 export function useOfferedStoreUpdate(): string | null {
@@ -22,6 +22,7 @@ export function useOfferedStoreUpdate(): string | null {
 export function StoreUpdatePill(props: { readonly update: string }) {
   const theme = useTheme();
   const m = useMessages();
+  const installing = useAtomValue(storeUpdateInstallingAtom);
   const insets = useSafeArea("left", "right");
   const bottom = useFloatingBottom(12);
   return (
@@ -51,10 +52,15 @@ export function StoreUpdatePill(props: { readonly update: string }) {
       </Text>
       <Pressable
         onPress={openStorePage}
+        disabled={installing}
         layout={{ height: 44, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
       >
-        <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
-          {m(msg("Update"))}
+        <Text
+          fontSize={13}
+          fontWeight="medium"
+          color={installing ? theme.muted : theme.primaryText}
+        >
+          {installing ? m(msg("Downloading…")) : m(msg("Update"))}
         </Text>
       </Pressable>
       <Pressable

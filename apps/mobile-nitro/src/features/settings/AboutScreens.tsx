@@ -10,6 +10,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
@@ -27,9 +28,16 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, hitchRecorder, shareFile } from "../../ui/uikit.ts";
+import { copyText, hitchRecorder, shareFile, showAlert } from "../../ui/uikit.ts";
 import { WebView } from "../../ui/WebView.tsx";
-import { openStorePage, storePlatform, storeUpdateAtom } from "../appStore/storeUpdate.ts";
+import {
+  checkForStoreUpdateNow,
+  openStorePage,
+  selfHostedReleaseAtom,
+  storePlatform,
+  storeUpdateAtom,
+  storeUpdateInstallingAtom,
+} from "../appStore/storeUpdate.ts";
 import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
@@ -40,7 +48,27 @@ export function AboutScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
   const storeUpdate = useAtomValue(storeUpdateAtom);
+  const installingUpdate = useAtomValue(storeUpdateInstallingAtom);
+  const selfHostedRelease = useAtomValue(selfHostedReleaseAtom);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const isAndroid = Platform.OS === "android";
+
+  const handleManualUpdateCheck = async () => {
+    if (checkingUpdate || installingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const found = await checkForStoreUpdateNow();
+      if (found === null) {
+        await showAlert(
+          mNow(msg("Check for updates")),
+          mNow(msg("You are on the latest version.")),
+          [{ title: mNow(msg("OK")), style: "cancel" }],
+        );
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
   return (
     <SettingsPage>
       <GroupedSection
@@ -60,14 +88,23 @@ export function AboutScreen() {
           title={m(msg("Version"))}
           detail={t3Platform().appVersion()}
         />
-        {storeUpdate === null ? null : (
+        {storeUpdate !== null ? (
           <GroupedRow
             icon="arrow.down.circle"
-            title={m(msg("Update available"))}
+            title={installingUpdate ? m(msg("Downloading…")) : m(msg("Update available"))}
+            {...(selfHostedRelease === null ? {} : { detail: selfHostedRelease.versionName })}
             chevron
             onPress={openStorePage}
           />
-        )}
+        ) : IS_SELF_HOSTED_AUTH && isAndroid ? (
+          <GroupedRow
+            icon="arrow.clockwise"
+            title={m(msg("Check for updates"))}
+            {...(checkingUpdate ? { detail: m(msg("Checking")) } : {})}
+            chevron
+            onPress={() => void handleManualUpdateCheck()}
+          />
+        ) : null}
         <GroupedRow
           icon="star.fill"
           title={m(msg("Rate T3 Code"))}

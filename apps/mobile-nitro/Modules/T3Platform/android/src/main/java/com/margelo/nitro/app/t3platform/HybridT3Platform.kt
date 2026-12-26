@@ -33,8 +33,10 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.google.android.gms.tasks.Task
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.install.model.UpdateAvailability
@@ -296,6 +298,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun openURL(url: String): Promise<Boolean> =
     Promise.async {
+      if (url.startsWith("t3-install-apk://")) {
+        return@async downloadAndInstallApk(url.removePrefix("t3-install-apk://"))
+      }
       try {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -306,6 +311,131 @@ class HybridT3Platform : HybridT3PlatformSpec() {
         false
       }
     }
+
+  private fun downloadAndInstallApk(apkUrl: String): Boolean {
+    val context = AndroidHost.context
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+      Handler(Looper.getMainLooper()).post {
+        Toast.makeText(context, "请允许 T3 Code 安装应用后再次点击更新", Toast.LENGTH_LONG).show()
+      }
+      val settingsIntent = Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:${context.packageName}"),
+      ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(settingsIntent)
+      return false
+    }
+
+    val channelId = "t3_self_update"
+    val notificationId = 20261226
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+    val canNotify =
+      nm != null &&
+        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+          ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED)
+    if (canNotify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel = android.app.NotificationChannel(
+        channelId,
+        "App Updates",
+        android.app.NotificationManager.IMPORTANCE_LOW,
+      )
+      nm?.createNotificationChannel(channel)
+    }
+
+    fun postProgress(percent: Int, indeterminate: Boolean) {
+      if (!canNotify) return
+      val builder = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(android.R.drawable.stat_sys_download)
+        .setContentTitle("正在下载 T3 Code 更新")
+        .setContentText(if (indeterminate) "连接服务器…" else "$percent%")
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setProgress(100, percent.coerceIn(0, 100), indeterminate)
+      nm?.notify(notificationId, builder.build())
+    }
+
+    val updatesDir = File(context.cacheDir, "t3code").apply { mkdirs() }
+    val partFile = File(updatesDir, "update.apk.part")
+    val apkFile = File(updatesDir, "update.apk")
+    try {
+      postProgress(0, true)
+      var currentUrl = apkUrl
+      var conn: java.net.HttpURLConnection? = null
+      for (redirect in 0 until 5) {
+        val candidate = java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection
+        candidate.instanceFollowRedirects = false
+        candidate.connectTimeout = 20_000
+        candidate.readTimeout = 120_000
+        candidate.connect()
+        val code = candidate.responseCode
+        if (code in 300..399) {
+          val loc = candidate.getHeaderField("Location")
+          candidate.disconnect()
+          if (loc.isNullOrBlank()) throw IOException("Redirect without Location")
+          currentUrl = java.net.URL(java.net.URL(currentUrl), loc).toString()
+          continue
+        }
+        conn = candidate
+        break
+      }
+      val connection = conn ?: throw IOException("Too many redirects")
+      try {
+        if (connection.responseCode !in 200..299) {
+          throw IOException("HTTP ${connection.responseCode}")
+        }
+        val total = connection.contentLengthLong
+        var downloaded = 0L
+        var lastReported = -1
+        connection.inputStream.use { input ->
+          partFile.outputStream().use { output ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+              val read = input.read(buf)
+              if (read <= 0) break
+              output.write(buf, 0, read)
+              downloaded += read
+              if (total > 0L) {
+                val pct = ((downloaded * 100L) / total).toInt()
+                if (pct != lastReported && (pct % 2 == 0 || pct == 100)) {
+                  lastReported = pct
+                  postProgress(pct, false)
+                }
+              }
+            }
+          }
+        }
+      } finally {
+        connection.disconnect()
+      }
+
+      if (apkFile.exists()) apkFile.delete()
+      if (!partFile.renameTo(apkFile)) {
+        partFile.copyTo(apkFile, overwrite = true)
+        partFile.delete()
+      }
+      nm?.cancel(notificationId)
+
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+      val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      context.startActivity(installIntent)
+      return true
+    } catch (err: Throwable) {
+      Log.e("T3Platform", "In-app APK update failed", err)
+      nm?.cancel(notificationId)
+      partFile.delete()
+      Handler(Looper.getMainLooper()).post {
+        Toast.makeText(context, "更新下载失败: ${err.message ?: "网络错误"}", Toast.LENGTH_LONG).show()
+      }
+      return false
+    }
+  }
 
   override fun openAppSettings() {
     mainHandler.post {
