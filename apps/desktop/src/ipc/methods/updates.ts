@@ -1,5 +1,6 @@
 import {
   DesktopUpdateActionResultSchema,
+  DesktopUpdateAuthSchema,
   DesktopUpdateChannelSchema,
   DesktopUpdateCheckResultSchema,
   DesktopUpdateStateSchema,
@@ -64,5 +65,15 @@ export const checkForUpdate = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.updates.check")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     return yield* updates.check("web-ui");
+  }),
+});
+
+export const setUpdateAuth = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_SET_AUTH_CHANNEL,
+  payload: Schema.NullOr(DesktopUpdateAuthSchema),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.updates.setAuth")(function* (auth) {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    yield* updates.setAuth(auth);
   }),
 });

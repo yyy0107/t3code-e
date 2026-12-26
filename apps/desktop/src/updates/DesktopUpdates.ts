@@ -7,6 +7,7 @@ import {
   DesktopUpdateChannelSchema,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
+  type DesktopUpdateAuth,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
@@ -249,8 +250,19 @@ export class DesktopUpdates extends Context.Service<
     readonly installPrepared: (
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
+    readonly setAuth: (auth: DesktopUpdateAuth | null) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
+
+function parseHttpOrigin(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
 
 const {
   logInfo: logUpdaterInfo,
@@ -512,6 +524,31 @@ export const make = Effect.gen(function* () {
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
     (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
+  );
+  const configuredFeedOrigin =
+    policy.feedUrl !== undefined
+      ? parseHttpOrigin(policy.feedUrl)
+      : Option.match(appUpdateYmlConfig, {
+          onNone: () => null,
+          onSome: (feed) => (feed.provider === "generic" ? parseHttpOrigin(feed.url) : null),
+        });
+  const updateAuthRef = yield* Ref.make<DesktopUpdateAuth | null>(null);
+  const applyUpdateRequestHeaders = Effect.fn("desktop.updates.applyUpdateRequestHeaders")(
+    function* (auth: DesktopUpdateAuth | null) {
+      const token = auth?.accessToken.trim() ?? "";
+      if (
+        auth !== null &&
+        configuredFeedOrigin !== null &&
+        parseHttpOrigin(auth.relayUrl) === configuredFeedOrigin &&
+        token.length > 0
+      ) {
+        yield* electronUpdater.setRequestHeaders({
+          Authorization: `Bearer ${token}`,
+        });
+        return;
+      }
+      yield* electronUpdater.setRequestHeaders(null);
+    },
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
@@ -1665,6 +1702,7 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
+      yield* applyUpdateRequestHeaders(yield* Ref.get(updateAuthRef));
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
         yield* logUpdaterInfo(
@@ -1797,6 +1835,10 @@ export const make = Effect.gen(function* () {
     ),
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
+    }),
+    setAuth: Effect.fn("DesktopUpdates.setAuth")(function* (auth: DesktopUpdateAuth | null) {
+      yield* Ref.set(updateAuthRef, auth);
+      yield* applyUpdateRequestHeaders(auth);
     }),
   });
 });

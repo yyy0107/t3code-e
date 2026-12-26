@@ -1040,6 +1040,44 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "applies Bearer auth headers only when relay origin matches the configured feed",
+    () => {
+      const harness = makeHarness({
+        policy: {
+          mode: "auto",
+          feedUrl: "http://47.100.0.130/releases",
+          allowNightly: true,
+          message: null,
+        },
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          yield* updates.setAuth({
+            relayUrl: "http://47.100.0.130",
+            accessToken: "jwt-token-123",
+          });
+          assert.deepEqual(harness.requestHeadersHistory().at(-1), {
+            Authorization: "Bearer jwt-token-123",
+          });
+
+          yield* updates.setAuth({
+            relayUrl: "https://other.example.com",
+            accessToken: "jwt-token-other",
+          });
+          assert.isNull(harness.requestHeadersHistory().at(-1));
+
+          yield* updates.setAuth(null);
+          assert.isNull(harness.requestHeadersHistory().at(-1));
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 });
 
 describe("describeUpdateErrorCause", () => {

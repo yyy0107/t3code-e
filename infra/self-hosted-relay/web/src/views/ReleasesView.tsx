@@ -125,8 +125,16 @@ export function ReleasesView() {
 
   const canDelete = !!data?.canDelete;
 
-  const handleCopy = async (key: string, downloadUrl: string) => {
-    const ok = await copyToClipboard(resolveFullUrl(downloadUrl));
+  const handleCopy = async (key: string, fileName: string, downloadUrl: string) => {
+    let targetUrl = resolveFullUrl(downloadUrl);
+    try {
+      const issued = await api.createReleaseDownloadToken(fileName, 3600);
+      const separator = targetUrl.includes("?") ? "&" : "?";
+      targetUrl = `${targetUrl}${separator}token=${encodeURIComponent(issued.token)}`;
+    } catch {
+      // Fall back to direct URL if token minting fails
+    }
+    const ok = await copyToClipboard(targetUrl);
     if (ok) {
       setCopiedKey(key);
       toast(t("releases.urlCopied"), "success");
@@ -341,7 +349,7 @@ export function ReleasesView() {
                                       variant="secondary"
                                       size="xs"
                                       onClick={() =>
-                                        void handleCopy(copyKey, item.downloadUrl)
+                                        void handleCopy(copyKey, item.fileName, item.downloadUrl)
                                       }
                                     >
                                       {copiedKey === copyKey ? (
@@ -450,7 +458,7 @@ export function ReleasesView() {
                                 variant="secondary"
                                 size="xs"
                                 onClick={() =>
-                                  void handleCopy(copyKey, feed.downloadUrl)
+                                  void handleCopy(copyKey, feed.fileName, feed.downloadUrl)
                                 }
                               >
                                 {copiedKey === copyKey ? (

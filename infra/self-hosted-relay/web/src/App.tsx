@@ -41,6 +41,15 @@ const NAV_ITEMS: NavItem[] = [
   { id: "releases", labelKey: "nav.releases", icon: Package },
 ];
 
+function readInitialTab(): NavTab {
+  if (typeof window === "undefined") return "overview";
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  if (tab === "overview" || tab === "devices" || tab === "logs" || tab === "releases") {
+    return tab;
+  }
+  return "overview";
+}
+
 export function App() {
   const { lang, toggleLang, t } = useI18n();
   const { theme, toggleTheme } = useTheme();
@@ -48,7 +57,7 @@ export function App() {
 
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
-  const [activeTab, setActiveTab] = useState<NavTab>("overview");
+  const [activeTab, setActiveTab] = useState<NavTab>(() => readInitialTab());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -127,7 +136,7 @@ export function App() {
       <LoginView
         onAuthenticated={(loggedInUser) => {
           setSessionUser(loggedInUser);
-          setActiveTab("overview");
+          setActiveTab(readInitialTab());
         }}
       />
     );

@@ -67,6 +67,44 @@ const relayUrlStorage: SelfHostedAuthStorage = {
 
 let activeAccountId: string | null = null;
 let activeRelayUrl: string | null = null;
+let desktopUpdateAuthRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearDesktopUpdateAuthRefreshTimer(): void {
+  if (desktopUpdateAuthRefreshTimer !== null) {
+    clearTimeout(desktopUpdateAuthRefreshTimer);
+    desktopUpdateAuthRefreshTimer = null;
+  }
+}
+
+function syncDesktopUpdateAuth(
+  session: {
+    readonly relayUrl: string;
+    readonly accessToken: string;
+    readonly expiresAt: string;
+  } | null,
+): void {
+  clearDesktopUpdateAuthRefreshTimer();
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  if (typeof bridge?.setUpdateAuth !== "function") return;
+  if (!session) {
+    void bridge.setUpdateAuth(null).catch(() => undefined);
+    return;
+  }
+  void bridge
+    .setUpdateAuth({
+      relayUrl: session.relayUrl,
+      accessToken: session.accessToken,
+    })
+    .catch(() => undefined);
+  const expiresAtMs = Date.parse(session.expiresAt);
+  const delayMs = Number.isFinite(expiresAtMs)
+    ? Math.max(60_000, expiresAtMs - Date.now() - 5 * 60_000)
+    : 45 * 60_000;
+  desktopUpdateAuthRefreshTimer = setTimeout(() => {
+    desktopUpdateAuthRefreshTimer = null;
+    void selfHostedAuthController.readAccessToken().catch(() => undefined);
+  }, delayMs);
+}
 
 async function cleanUpSignedOutEnvironments(): Promise<void> {
   const [removal, tokenReset] = await Promise.all([
@@ -92,6 +130,7 @@ export const selfHostedAuthController = createSelfHostedAuthController({
   onSessionChange: (session) => {
     const previousAccountId = activeAccountId;
     const previousRelayUrl = activeRelayUrl;
+    syncDesktopUpdateAuth(session);
     if (!session) {
       activeAccountId = null;
       activeRelayUrl = null;

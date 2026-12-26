@@ -17,10 +17,11 @@ function escapeLikePattern(value) {
 }
 
 export class RelayStore {
-  constructor(dbPath) {
+  constructor(dbPath, options = {}) {
     if (dbPath !== ":memory:") {
       NodeFS.mkdirSync(NodePath.dirname(dbPath), { recursive: true });
     }
+    this.now = typeof options.now === "function" ? options.now : () => Date.now();
     this.db = new NodeSqlite.DatabaseSync(dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
@@ -99,6 +100,13 @@ export class RelayStore {
 
       CREATE INDEX IF NOT EXISTS idx_audit_logs_category_id
         ON audit_logs (category, id DESC);
+
+      CREATE TABLE IF NOT EXISTS auth_lockouts (
+        ip TEXT PRIMARY KEY,
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until INTEGER,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     const envCols = this.db.prepare("PRAGMA table_info(environment_links)").all();
@@ -129,7 +137,14 @@ export class RelayStore {
         `INSERT OR IGNORE INTO users (id, username, display_name, password_hash, disabled, created_at, updated_at)
          VALUES (?, ?, ?, ?, 0, ?, ?)`,
       )
-      .run(workspaceId, internalUsername, "Self-Hosted Relay", hashPassword(randomToken(24)), now, now);
+      .run(
+        workspaceId,
+        internalUsername,
+        "Self-Hosted Relay",
+        hashPassword(randomToken(24)),
+        now,
+        now,
+      );
   }
 
   getOrCreateWorkspaceId() {
@@ -160,9 +175,7 @@ export class RelayStore {
   }
 
   ensureRelayToken(configuredToken) {
-    const existing = this.db
-      .prepare("SELECT value FROM meta WHERE key = 'relay_token_hash'")
-      .get();
+    const existing = this.db.prepare("SELECT value FROM meta WHERE key = 'relay_token_hash'").get();
     if (existing && existing.value) {
       return { configured: true, generatedToken: null };
     }
@@ -638,20 +651,11 @@ export class RelayStore {
   }
 
   deleteMobileDeviceById(deviceId) {
-    const result = this.db
-      .prepare("DELETE FROM mobile_devices WHERE device_id = ?")
-      .run(deviceId);
+    const result = this.db.prepare("DELETE FROM mobile_devices WHERE device_id = ?").run(deviceId);
     return result.changes > 0;
   }
 
-  appendAuditLog({
-    category,
-    event,
-    outcome = "ok",
-    ip = null,
-    target = null,
-    detail = null,
-  }) {
+  appendAuditLog({ category, event, outcome = "ok", ip = null, target = null, detail = null }) {
     const createdAt = new Date().toISOString();
     const res = this.db
       .prepare(
@@ -683,13 +687,7 @@ export class RelayStore {
     };
   }
 
-  queryAuditLogs({
-    category = null,
-    outcome = null,
-    q = null,
-    limit = 50,
-    offset = 0,
-  } = {}) {
+  queryAuditLogs({ category = null, outcome = null, q = null, limit = 50, offset = 0 } = {}) {
     const safeLimit = Math.max(1, Math.min(5000, Number(limit) || 50));
     const safeOffset = Math.max(0, Number(offset) || 0);
     const conditions = [];
@@ -738,13 +736,7 @@ export class RelayStore {
     };
   }
 
-  listAuditLogs({
-    category = null,
-    outcome = null,
-    q = null,
-    limit = 50,
-    offset = 0,
-  } = {}) {
+  listAuditLogs({ category = null, outcome = null, q = null, limit = 50, offset = 0 } = {}) {
     return this.queryAuditLogs({ category, outcome, q, limit, offset }).logs;
   }
 
@@ -822,5 +814,88 @@ export class RelayStore {
       stats[key].lastDownloadedAt = row.created_at;
     }
     return stats;
+  }
+
+  getAuthLockout(ip, { nowMs } = {}) {
+    const key = String(ip || "unknown").trim() || "unknown";
+    const now = nowMs ?? this.now();
+    const row = this.db
+      .prepare("SELECT failed_attempts, locked_until FROM auth_lockouts WHERE ip = ?")
+      .get(key);
+    if (!row) {
+      return { locked: false, failedAttempts: 0, lockedUntil: null, retryAfterSeconds: 0 };
+    }
+    if (row.locked_until !== null) {
+      if (row.locked_until > now) {
+        return {
+          locked: true,
+          failedAttempts: Number(row.failed_attempts) || 0,
+          lockedUntil: new Date(row.locked_until).toISOString(),
+          retryAfterSeconds: Math.max(1, Math.ceil((row.locked_until - now) / 1000)),
+        };
+      }
+      this.db.prepare("DELETE FROM auth_lockouts WHERE ip = ?").run(key);
+      return { locked: false, failedAttempts: 0, lockedUntil: null, retryAfterSeconds: 0 };
+    }
+    return {
+      locked: false,
+      failedAttempts: Number(row.failed_attempts) || 0,
+      lockedUntil: null,
+      retryAfterSeconds: 0,
+    };
+  }
+
+  recordAuthFailure(ip, { maxFailures = 5, lockoutSeconds = 1800, nowMs } = {}) {
+    const key = String(ip || "unknown").trim() || "unknown";
+    const now = nowMs ?? this.now();
+    const row = this.db
+      .prepare("SELECT failed_attempts, locked_until FROM auth_lockouts WHERE ip = ?")
+      .get(key);
+    if (row && row.locked_until !== null && row.locked_until > now) {
+      return {
+        locked: true,
+        failedAttempts: Number(row.failed_attempts) || 0,
+        remainingAttempts: 0,
+        lockedUntil: new Date(row.locked_until).toISOString(),
+        retryAfterSeconds: Math.max(1, Math.ceil((row.locked_until - now) / 1000)),
+      };
+    }
+    const prevFailures = row && row.locked_until === null ? Number(row.failed_attempts) || 0 : 0;
+    const nextFailures = prevFailures + 1;
+    const updatedAt = new Date(now).toISOString();
+    if (nextFailures >= maxFailures) {
+      const lockedUntilMs = now + lockoutSeconds * 1000;
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO auth_lockouts (ip, failed_attempts, locked_until, updated_at)
+           VALUES (?, ?, ?, ?)`,
+        )
+        .run(key, nextFailures, lockedUntilMs, updatedAt);
+      return {
+        locked: true,
+        failedAttempts: nextFailures,
+        remainingAttempts: 0,
+        lockedUntil: new Date(lockedUntilMs).toISOString(),
+        retryAfterSeconds: lockoutSeconds,
+      };
+    }
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO auth_lockouts (ip, failed_attempts, locked_until, updated_at)
+         VALUES (?, ?, NULL, ?)`,
+      )
+      .run(key, nextFailures, updatedAt);
+    return {
+      locked: false,
+      failedAttempts: nextFailures,
+      remainingAttempts: maxFailures - nextFailures,
+      lockedUntil: null,
+      retryAfterSeconds: 0,
+    };
+  }
+
+  clearAuthLockout(ip) {
+    const key = String(ip || "unknown").trim() || "unknown";
+    this.db.prepare("DELETE FROM auth_lockouts WHERE ip = ?").run(key);
   }
 }

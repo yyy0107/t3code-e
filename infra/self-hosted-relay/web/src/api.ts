@@ -343,6 +343,16 @@ export const api = {
     return requestJson("/admin/api/releases");
   },
 
+  createReleaseDownloadToken(
+    fileName: string,
+    ttlSeconds = 3600,
+  ): Promise<{ token: string; file: string; expiresAt: string; expiresIn: number }> {
+    return requestJson("/admin/api/releases/download-token", {
+      method: "POST",
+      body: JSON.stringify({ fileName, ttlSeconds }),
+    });
+  },
+
   deleteRelease(fileName: string): Promise<{ ok: true; deleted: string[] }> {
     return requestJson(`/admin/api/releases/${encodeURIComponent(fileName)}`, {
       method: "DELETE",

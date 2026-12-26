@@ -62,6 +62,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const checkAllowedDowngrade: boolean[] = [];
   let fullChangelog = false;
   const feedUrls: ElectronUpdater.ElectronUpdaterFeedUrl[] = [];
+  const requestHeadersHistory: Array<Record<string, string> | null> = [];
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
   const installSteps: string[] = [];
@@ -87,6 +88,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     setFeedURL: (options) =>
       Effect.sync(() => {
         feedUrls.push(options);
+      }),
+    setRequestHeaders: (headers) =>
+      Effect.sync(() => {
+        requestHeadersHistory.push(headers);
       }),
     setAutoDownload: () => Effect.void,
     setAutoInstallOnAppQuit: () => Effect.void,
@@ -380,6 +385,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     previousInstallRecord: () => previousInstallRecord,
     downloadCount: () => downloadCount,
     feedUrls: (): ElectronUpdater.ElectronUpdaterFeedUrl[] => feedUrls,
+    requestHeadersHistory: (): ReadonlyArray<Record<string, string> | null> =>
+      requestHeadersHistory,
     fullChangelog: () => fullChangelog,
     /** Whether each feed check could offer an older release, and the flag now. */
     checkAllowedDowngrade,

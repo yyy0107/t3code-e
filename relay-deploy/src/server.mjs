@@ -12,10 +12,13 @@ import {
   verifyDpopProof,
   verifyEd25519Jwt,
 } from "./crypto.mjs";
+import { createAuthLockoutGuard, resolveAuthLockoutConfig } from "./auth-lockout.mjs";
 import { RelayStore } from "./store.mjs";
 import { TunnelRegistry, rejectUpgrade } from "./tunnel.mjs";
 
 const USER_ACCESS_TOKEN_TYP = "t3-self-auth+jwt";
+const RELEASE_DOWNLOAD_TOKEN_TYP = "t3-release-download+jwt";
+const RELEASE_DOWNLOAD_TOKEN_AUD = "t3-code-releases";
 const DPOP_ACCESS_TOKEN_TYP = "t3-relay-dpop+jwt";
 const RELAY_LINK_PROOF_TYP = "t3-env-link+jwt";
 const RELAY_HEALTH_REQUEST_TYP = "t3-cloud-health+jwt";
@@ -24,6 +27,9 @@ const RELAY_MINT_REQUEST_TYP = "t3-cloud-mint+jwt";
 const RELAY_MINT_RESPONSE_TYP = "t3-env-mint+jwt";
 
 const ACCESS_TOKEN_TTL_SECONDS = 3600;
+const RELEASE_DOWNLOAD_TOKEN_DEFAULT_TTL_SECONDS = 900;
+const RELEASE_DOWNLOAD_TOKEN_MAX_TTL_SECONDS = 24 * 3600;
+const AUTH_COOKIE_NAME = "t3_relay_auth";
 const DPOP_ACCESS_TOKEN_TTL_SECONDS = 3600;
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600;
 const ENDPOINT_TIMEOUT_MS = 10_000;
@@ -38,7 +44,7 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers":
     "Authorization, DPoP, Content-Type, X-T3-Trace-Id, b3, traceparent, tracestate",
-  "Access-Control-Expose-Headers": "traceparent, www-authenticate",
+  "Access-Control-Expose-Headers": "traceparent, www-authenticate, retry-after",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -46,13 +52,14 @@ function traceId() {
   return NodeCrypto.randomUUID();
 }
 
-function sendJson(res, status, body) {
+function sendJson(res, status, body, extraHeaders = {}) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(payload),
     ...CORS_HEADERS,
     "Cache-Control": "no-store",
+    ...extraHeaders,
   });
   res.end(payload);
 }
@@ -434,6 +441,55 @@ function parseBearer(req) {
   return match ? match[1].trim() : null;
 }
 
+function parseCookie(req, name) {
+  const raw = String(req.headers.cookie || "");
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key !== name) continue;
+    const val = part.slice(idx + 1).trim();
+    if (!val) return null;
+    try {
+      return decodeURIComponent(val);
+    } catch {
+      return val;
+    }
+  }
+  return null;
+}
+
+function buildAuthCookieHeader(token, origin, maxAgeSeconds) {
+  const attrs = [
+    `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+  ];
+  if (String(origin || "").startsWith("https://")) {
+    attrs.push("Secure");
+  }
+  return attrs.join("; ");
+}
+
+function clearAuthCookieHeader(origin) {
+  return buildAuthCookieHeader("", origin, 0);
+}
+
+function parseBooleanEnv(raw, defaultValue) {
+  if (raw === undefined || raw === null || raw === "") return defaultValue;
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off") {
+    return false;
+  }
+  if (normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on") {
+    return true;
+  }
+  return defaultValue;
+}
+
 function parseDpopAuth(req) {
   const header = String(req.headers.authorization || "").trim();
   const match = /^DPoP\s+(.+)$/iu.exec(header);
@@ -453,6 +509,8 @@ function classifyEndpointError(err) {
 export function createSelfHostedRelayServer(options = {}) {
   const dbPath = options.dbPath ?? NodePath.resolve(process.cwd(), "data/relay.sqlite");
   const releasesDir = options.releasesDir ? NodePath.resolve(options.releasesDir) : null;
+  const releasesRequireAuth =
+    options.releasesRequireAuth ?? parseBooleanEnv(process.env.RELEASES_REQUIRE_AUTH, true);
   const publicDir =
     options.publicDir !== undefined
       ? options.publicDir
@@ -463,7 +521,8 @@ export function createSelfHostedRelayServer(options = {}) {
         : DEFAULT_PUBLIC_DIR;
   const configuredIssuer = options.issuer ? options.issuer.replace(/\/+$/u, "") : null;
   const fetchImpl = options.fetch ?? globalThis.fetch;
-  const store = new RelayStore(dbPath);
+  const store = new RelayStore(dbPath, { now: options.now });
+  const lockoutConfig = resolveAuthLockoutConfig(options);
   const tunnels = new TunnelRegistry();
   const mintKeys = store.getOrCreateMintKeyPair();
   const workspaceId = store.getOrCreateWorkspaceId();
@@ -486,6 +545,14 @@ export function createSelfHostedRelayServer(options = {}) {
     console.log(`[self-hosted-relay] ${parts.join(" ")}`);
     return saved;
   }
+
+  const authLockout = createAuthLockoutGuard({
+    store,
+    maxFailures: lockoutConfig.maxFailures,
+    lockoutSeconds: lockoutConfig.lockoutSeconds,
+    recordAudit,
+    sendJson,
+  });
 
   function relayUserPayload(origin) {
     let displayName = origin;
@@ -541,7 +608,96 @@ export function createSelfHostedRelayServer(options = {}) {
       workspaceId,
       sub: payload.sub,
       token,
+      exp: typeof payload.exp === "number" ? payload.exp : null,
     };
+  }
+
+  function issueReleaseDownloadToken(issuer, opts = {}) {
+    const now = Math.floor(Date.now() / 1000);
+    const requestedTtl = Number(opts.ttlSeconds);
+    const ttlSeconds = Number.isFinite(requestedTtl)
+      ? Math.max(60, Math.min(RELEASE_DOWNLOAD_TOKEN_MAX_TTL_SECONDS, Math.floor(requestedTtl)))
+      : RELEASE_DOWNLOAD_TOKEN_DEFAULT_TTL_SECONDS;
+    const rawFile = typeof opts.fileName === "string" ? opts.fileName.trim() : "";
+    const file = rawFile ? NodePath.basename(rawFile) : "*";
+    const exp = now + ttlSeconds;
+    const token = signEd25519Jwt({
+      privateKeyPem: mintKeys.privateKeyPem,
+      typ: RELEASE_DOWNLOAD_TOKEN_TYP,
+      kid: mintKeys.kid,
+      payload: {
+        iss: issuer,
+        aud: RELEASE_DOWNLOAD_TOKEN_AUD,
+        sub: workspaceId,
+        file,
+        jti: NodeCrypto.randomUUID(),
+        iat: now,
+        exp,
+      },
+    });
+    return {
+      token,
+      file,
+      expiresAt: new Date(exp * 1000).toISOString(),
+      expiresIn: ttlSeconds,
+    };
+  }
+
+  function verifyReleaseDownloadToken(token) {
+    const { payload } = verifyEd25519Jwt({
+      token,
+      publicKeyPem: mintKeys.publicKeyPem,
+      expectedTyp: RELEASE_DOWNLOAD_TOKEN_TYP,
+      expectedAudience: RELEASE_DOWNLOAD_TOKEN_AUD,
+    });
+    if (typeof payload.sub !== "string" || !payload.sub) {
+      throw new Error("Missing sub");
+    }
+    const file =
+      typeof payload.file === "string" && payload.file.trim() ? payload.file.trim() : "*";
+    return {
+      workspaceId,
+      sub: payload.sub,
+      file,
+    };
+  }
+
+  function verifyReleaseCredential(token, allowDownloadToken) {
+    if (!token) return null;
+    try {
+      const user = verifyBearerToken(token);
+      return { sub: user.sub, file: "*" };
+    } catch {
+      // fall through
+    }
+    if (allowDownloadToken) {
+      try {
+        const dl = verifyReleaseDownloadToken(token);
+        return { sub: dl.sub, file: dl.file };
+      } catch {
+        // invalid
+      }
+    }
+    return null;
+  }
+
+  function authenticateReleaseRequest(req, parsedUrl) {
+    const bearer = parseBearer(req);
+    if (bearer) {
+      const verified = verifyReleaseCredential(bearer, true);
+      if (verified) return { method: "bearer", ...verified };
+    }
+    const cookie = parseCookie(req, AUTH_COOKIE_NAME);
+    if (cookie) {
+      const verified = verifyReleaseCredential(cookie, false);
+      if (verified) return { method: "cookie", ...verified };
+    }
+    const queryToken = parsedUrl.searchParams.get("token");
+    if (queryToken) {
+      const verified = verifyReleaseCredential(queryToken.trim(), true);
+      if (verified) return { method: "query", ...verified };
+    }
+    return null;
   }
 
   function requireBearer(req, res) {
@@ -665,23 +821,20 @@ export function createSelfHostedRelayServer(options = {}) {
   async function handleTokenChange(req, res, ip, isAdminApi) {
     const principal = isAdminApi ? requireAdminApiPrincipal(req, res) : requireBearer(req, res);
     if (!principal) return;
+    if (authLockout.rejectIfLocked(res, { ip })) return;
     const body = await readParsedBody(req);
     const currentToken = String(body.currentToken ?? body.currentPassword ?? "");
     const newToken = String(body.newToken ?? body.newPassword ?? "");
     if (!store.verifyRelayToken(currentToken)) {
-      recordAudit({
-        category: "auth",
-        event: "token_change",
-        outcome: "fail",
+      authLockout.handleFailure(res, {
         ip,
+        event: "token_change",
         detail: "invalid_current_token",
-      });
-      sendJson(res, 401, {
-        code: "invalid_token",
         message: "Current access token is incorrect.",
       });
       return;
     }
+    authLockout.clear(ip);
     try {
       store.updateRelayToken(newToken);
     } catch (err) {
@@ -1257,10 +1410,28 @@ export function createSelfHostedRelayServer(options = {}) {
         sendJson(res, 200, {
           enabled: info.enabled,
           canDelete: true,
+          requireAuth: releasesRequireAuth,
           totalSizeBytes: info.totalSizeBytes,
           releases: info.releases,
           feeds: info.feeds,
         });
+        return;
+      }
+
+      if (
+        req.method === "POST" &&
+        (pathname === "/admin/api/releases/download-token" ||
+          pathname === "/v1/releases/download-token")
+      ) {
+        const principal = pathname.startsWith("/admin/api/")
+          ? requireAdminApiPrincipal(req, res)
+          : requireBearer(req, res);
+        if (!principal) return;
+        const body = await readParsedBody(req);
+        const fileName = typeof body.fileName === "string" ? body.fileName.trim() : "";
+        const ttlSeconds = body.ttlSeconds !== undefined ? Number(body.ttlSeconds) : undefined;
+        const issued = issueReleaseDownloadToken(origin, { fileName, ttlSeconds });
+        sendJson(res, 200, issued);
         return;
       }
 
@@ -1399,19 +1570,59 @@ export function createSelfHostedRelayServer(options = {}) {
         (req.method === "GET" || req.method === "HEAD") &&
         (pathname === "/releases" || pathname.startsWith("/releases/"))
       ) {
+        let relName = "";
+        if (pathname.startsWith("/releases/")) {
+          try {
+            relName = decodeURIComponent(pathname.slice("/releases/".length));
+          } catch {
+            sendJson(res, 400, { code: "bad_request", message: "Invalid path encoding." });
+            return;
+          }
+        }
+        if (!relName || relName.endsWith("/")) relName = `${relName}index.html`;
+        const requestedName = NodePath.basename(relName);
+        const { category, event } = classifyReleasePath(requestedName);
+        const ua = String(req.headers["user-agent"] || "").slice(0, 120);
+
+        const releaseAuth = releasesRequireAuth
+          ? authenticateReleaseRequest(req, parsedUrl)
+          : { method: "public", sub: workspaceId, file: "*" };
+
+        if (releasesRequireAuth && !releaseAuth) {
+          recordAudit({
+            category,
+            event,
+            outcome: "denied",
+            ip,
+            target: requestedName,
+            detail: ["unauthorized", ua ? `ua=${ua}` : null].filter(Boolean).join(" "),
+          });
+          const acceptsHtml = String(req.headers.accept || "").includes("text/html");
+          if (
+            acceptsHtml &&
+            (pathname === "/releases" ||
+              pathname === "/releases/" ||
+              requestedName.toLowerCase() === "index.html")
+          ) {
+            res.writeHead(302, {
+              Location: "/admin/?tab=releases",
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return;
+          }
+          sendJson(res, 401, {
+            code: "unauthorized",
+            message: "Authentication required to access releases.",
+          });
+          return;
+        }
+
         if (pathname === "/releases") {
           res.writeHead(308, { Location: "/releases/" });
           res.end();
           return;
         }
-        let relName;
-        try {
-          relName = decodeURIComponent(pathname.slice("/releases/".length));
-        } catch {
-          sendJson(res, 400, { code: "bad_request", message: "Invalid path encoding." });
-          return;
-        }
-        if (!relName || relName.endsWith("/")) relName = `${relName}index.html`;
         if (relName.includes("\0") || relName.includes("..")) {
           sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
           return;
@@ -1441,9 +1652,27 @@ export function createSelfHostedRelayServer(options = {}) {
         }
         const totalSize = stat.size;
         const resolvedName = NodePath.basename(fileReal);
-        const requestedName = NodePath.basename(relName);
-        const ua = String(req.headers["user-agent"] || "").slice(0, 120);
-        const { category, event } = classifyReleasePath(requestedName);
+        if (
+          releasesRequireAuth &&
+          releaseAuth &&
+          releaseAuth.file !== "*" &&
+          releaseAuth.file !== requestedName &&
+          releaseAuth.file !== resolvedName
+        ) {
+          recordAudit({
+            category,
+            event,
+            outcome: "denied",
+            ip,
+            target: requestedName,
+            detail: ["file_mismatch", ua ? `ua=${ua}` : null].filter(Boolean).join(" "),
+          });
+          sendJson(res, 401, {
+            code: "unauthorized",
+            message: "Download token is not authorized for this file.",
+          });
+          return;
+        }
         const rangeHeader = String(req.headers.range || "").trim();
         let start = 0;
         let end = totalSize - 1;
@@ -1477,12 +1706,17 @@ export function createSelfHostedRelayServer(options = {}) {
           "Content-Length": String(chunkLength),
           "Accept-Ranges": "bytes",
           "Last-Modified": stat.mtime.toUTCString(),
-          "Cache-Control": category === "update" ? "no-cache" : "public, max-age=300",
+          "Cache-Control": releasesRequireAuth
+            ? "private, no-store"
+            : category === "update"
+              ? "no-cache"
+              : "public, max-age=300",
           ...(statusCode === 206 ? { "Content-Range": `bytes ${start}-${end}/${totalSize}` } : {}),
         };
         if (req.method === "GET") {
           const detailParts = [
             resolvedName !== requestedName ? `file=${resolvedName}` : null,
+            releasesRequireAuth && releaseAuth ? `auth=${releaseAuth.method}` : null,
             statusCode === 206 ? `range=${start}-${end}/${totalSize}` : `size=${totalSize}`,
             ua ? `ua=${ua}` : null,
           ].filter(Boolean);
@@ -1547,24 +1781,21 @@ export function createSelfHostedRelayServer(options = {}) {
 
       // ─── Self-hosted Token Authentication ──────────────────────────────
       if (req.method === "POST" && pathname === "/v1/self-auth/login") {
+        if (authLockout.rejectIfLocked(res, { ip })) return;
         const body = await readParsedBody(req);
         const token = String(body.token ?? body.password ?? "");
         const deviceLabel = body.deviceLabel ? String(body.deviceLabel) : null;
         if (!store.verifyRelayToken(token)) {
-          recordAudit({
-            category: "auth",
-            event: "login",
-            outcome: "fail",
+          authLockout.handleFailure(res, {
             ip,
+            event: "login",
             target: deviceLabel,
             detail: "invalid_token",
-          });
-          sendJson(res, 401, {
-            code: "invalid_token",
             message: "Invalid access token.",
           });
           return;
         }
+        authLockout.clear(ip);
         const user = relayUserPayload(origin);
         const issued = issueAccessToken(origin);
         const refresh = store.createRefreshToken({
@@ -1579,11 +1810,18 @@ export function createSelfHostedRelayServer(options = {}) {
           ip,
           target: deviceLabel,
         });
-        sendJson(res, 200, {
-          ...issued,
-          refreshToken: refresh.rawToken,
-          user,
-        });
+        sendJson(
+          res,
+          200,
+          {
+            ...issued,
+            refreshToken: refresh.rawToken,
+            user,
+          },
+          {
+            "Set-Cookie": buildAuthCookieHeader(issued.accessToken, origin, issued.expiresIn),
+          },
+        );
         return;
       }
 
@@ -1616,11 +1854,18 @@ export function createSelfHostedRelayServer(options = {}) {
           ip,
           target: rotated.deviceLabel || null,
         });
-        sendJson(res, 200, {
-          ...issued,
-          refreshToken: rotated.refreshToken,
-          user,
-        });
+        sendJson(
+          res,
+          200,
+          {
+            ...issued,
+            refreshToken: rotated.refreshToken,
+            user,
+          },
+          {
+            "Set-Cookie": buildAuthCookieHeader(issued.accessToken, origin, issued.expiresIn),
+          },
+        );
         return;
       }
 
@@ -1635,7 +1880,14 @@ export function createSelfHostedRelayServer(options = {}) {
           outcome: "ok",
           ip,
         });
-        sendJson(res, 200, { ok: true });
+        sendJson(
+          res,
+          200,
+          { ok: true },
+          {
+            "Set-Cookie": clearAuthCookieHeader(origin),
+          },
+        );
         return;
       }
 
@@ -1653,9 +1905,20 @@ export function createSelfHostedRelayServer(options = {}) {
       if (req.method === "GET" && pathname === "/v1/self-auth/me") {
         const principal = requireBearer(req, res);
         if (!principal) return;
-        sendJson(res, 200, {
-          user: relayUserPayload(origin),
-        });
+        const remainingSeconds =
+          principal.exp !== null
+            ? Math.max(60, principal.exp - Math.floor(Date.now() / 1000))
+            : ACCESS_TOKEN_TTL_SECONDS;
+        sendJson(
+          res,
+          200,
+          {
+            user: relayUserPayload(origin),
+          },
+          {
+            "Set-Cookie": buildAuthCookieHeader(principal.token, origin, remainingSeconds),
+          },
+        );
         return;
       }
 
@@ -2490,20 +2753,30 @@ if (isMain) {
   const port = Number(process.env.PORT || "8787");
   const dbPath = process.env.DB_PATH || NodePath.resolve(process.cwd(), "data/relay.sqlite");
   const releasesDir = process.env.RELEASES_DIR || undefined;
+  const releasesRequireAuth = parseBooleanEnv(process.env.RELEASES_REQUIRE_AUTH, true);
   const publicDir = process.env.PUBLIC_DIR || undefined;
   const issuer = process.env.RELAY_PUBLIC_URL || process.env.PUBLIC_URL || undefined;
   const relayToken = process.env.RELAY_TOKEN || process.env.INIT_PASSWORD || undefined;
+  const authMaxFailures = process.env.AUTH_MAX_FAILURES || undefined;
+  const authLockoutSeconds = process.env.AUTH_LOCKOUT_SECONDS || undefined;
   const instance = createSelfHostedRelayServer({
     dbPath,
     releasesDir,
+    releasesRequireAuth,
     publicDir,
     issuer,
     relayToken,
+    authMaxFailures,
+    authLockoutSeconds,
   });
   instance.server.listen(port, host, () => {
     console.log(`[self-hosted-relay] listening on http://${host}:${port}`);
     console.log(`[self-hosted-relay] db: ${dbPath}`);
-    if (releasesDir) console.log(`[self-hosted-relay] releases: ${releasesDir}`);
+    if (releasesDir) {
+      console.log(
+        `[self-hosted-relay] releases: ${releasesDir} (auth=${releasesRequireAuth ? "required" : "public"})`,
+      );
+    }
     console.log(`[self-hosted-relay] workspace: ${instance.workspaceId}`);
     console.log(`[self-hosted-relay] mint kid: ${instance.mintKeys.kid}`);
     if (issuer) console.log(`[self-hosted-relay] public issuer: ${issuer}`);

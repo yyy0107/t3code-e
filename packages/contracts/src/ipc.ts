@@ -385,6 +385,16 @@ export const DesktopUpdateCheckResultSchema = Schema.Struct({
   state: DesktopUpdateStateSchema,
 });
 
+export interface DesktopUpdateAuth {
+  readonly relayUrl: string;
+  readonly accessToken: string;
+}
+
+export const DesktopUpdateAuthSchema = Schema.Struct({
+  relayUrl: Schema.String,
+  accessToken: Schema.String,
+});
+
 export const PRIMARY_LOCAL_ENVIRONMENT_ID = "primary";
 
 export interface DesktopEnvironmentBootstrap {
@@ -1305,6 +1315,8 @@ export interface DesktopBridge {
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
+  /** Supplies or clears the self-hosted relay Bearer token used for authenticated update feeds. */
+  setUpdateAuth?: (auth: DesktopUpdateAuth | null) => Promise<void>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

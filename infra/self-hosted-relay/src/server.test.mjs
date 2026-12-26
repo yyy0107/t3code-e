@@ -20,6 +20,7 @@ import {
   verifyEd25519Jwt,
 } from "./crypto.mjs";
 import { createSelfHostedRelayServer } from "./server.mjs";
+import { RelayStore } from "./store.mjs";
 import {
   RawWebSocket,
   acceptWebSocketUpgrade,
@@ -59,7 +60,7 @@ async function loginWithToken(origin, token, deviceLabel = "Test Client") {
     body: JSON.stringify({ token, deviceLabel }),
   });
   const json = await res.json();
-  return { status: res.status, json };
+  return { status: res.status, headers: res.headers, json };
 }
 
 NodeTest.test("token-only auth, rotation, logout, and shared pool across two clients", async () => {
@@ -1019,17 +1020,75 @@ NodeTest.test(
     const origin = `http://127.0.0.1:${relay.server.address().port}`;
 
     try {
-      const token = (await loginWithToken(origin, "releases-token-123")).json.accessToken;
+      const loginRes = await loginWithToken(origin, "releases-token-123");
+      const token = loginRes.json.accessToken;
+      const setCookie = loginRes.headers.get("set-cookie") || "";
+      NodeAssert.ok(setCookie.includes("t3_relay_auth="));
+      const authCookie = setCookie.split(";")[0];
 
-      const symDl = await fetch(`${origin}/releases/t3code-nitro-nightly-latest-arm64-release.apk`);
+      // Unauthenticated binary/feed requests are blocked with 401
+      const unauthApk = await fetch(
+        `${origin}/releases/t3code-nitro-nightly-latest-arm64-release.apk`,
+      );
+      NodeAssert.equal(unauthApk.status, 401);
+      const unauthFeed = await fetch(`${origin}/releases/android-nightly.json`);
+      NodeAssert.equal(unauthFeed.status, 401);
+
+      // Unauthenticated browser visit to /releases/ redirects to /admin/?tab=releases
+      const unauthPage = await fetch(`${origin}/releases/`, {
+        headers: { Accept: "text/html,application/xhtml+xml" },
+        redirect: "manual",
+      });
+      NodeAssert.equal(unauthPage.status, 302);
+      NodeAssert.equal(unauthPage.headers.get("location"), "/admin/?tab=releases");
+
+      // Authenticated via Bearer token succeeds (symlink + direct file)
+      const symDl = await fetch(
+        `${origin}/releases/t3code-nitro-nightly-latest-arm64-release.apk`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
       NodeAssert.equal(symDl.status, 200);
+      NodeAssert.equal(symDl.headers.get("cache-control"), "private, no-store");
       await symDl.text();
 
+      // Authenticated via login cookie succeeds
       const directDl = await fetch(
         `${origin}/releases/t3code-nitro-nightly-0.2.0-arm64-release.apk`,
+        {
+          headers: { Cookie: authCookie },
+        },
       );
       NodeAssert.equal(directDl.status, 200);
       await directDl.text();
+
+      // Short-lived file-scoped download token via query param works for matching file/symlink only
+      const dlTokenRes = await fetch(`${origin}/v1/releases/download-token`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          fileName: "t3code-nitro-nightly-latest-arm64-release.apk",
+          ttlSeconds: 300,
+        }),
+      });
+      NodeAssert.equal(dlTokenRes.status, 200);
+      const dlTokenJson = await dlTokenRes.json();
+      NodeAssert.ok(dlTokenJson.token);
+
+      const queryDl = await fetch(
+        `${origin}/releases/t3code-nitro-nightly-latest-arm64-release.apk?token=${encodeURIComponent(dlTokenJson.token)}`,
+      );
+      NodeAssert.equal(queryDl.status, 200);
+      await queryDl.text();
+
+      const wrongFileDl = await fetch(
+        `${origin}/releases/T3-Code-0.2.0-arm64.dmg?token=${encodeURIComponent(dlTokenJson.token)}`,
+      );
+      NodeAssert.equal(wrongFileDl.status, 401);
 
       const relRes = await fetch(`${origin}/admin/api/releases`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -1048,7 +1107,7 @@ NodeTest.test(
       NodeAssert.equal(activeApk.platform, "android");
       NodeAssert.equal(activeApk.isLatest, true);
       NodeAssert.equal(activeApk.protected, true);
-      NodeAssert.equal(activeApk.downloads, 2);
+      NodeAssert.equal(activeApk.downloads, 3);
       NodeAssert.ok(activeApk.lastDownloadedAt);
 
       const activeDmg = relJson.releases.find((r) => r.fileName === "T3-Code-0.2.0-arm64.dmg");
@@ -1652,6 +1711,249 @@ NodeTest.test(
       if (tunnelSocket) tunnelSocket.close();
       await new Promise((resolve) => localHostServer.close(resolve));
       await relay.close();
+    }
+  },
+);
+
+NodeTest.test(
+  "auth lockout: 5 consecutive failures lock IP for 30 minutes, isolate by IP, reset on success, and unlock after expiry",
+  async () => {
+    let nowMs = Date.parse("2026-12-26T12:00:00.000Z");
+    const relay = createSelfHostedRelayServer({
+      dbPath: ":memory:",
+      relayToken: "lockout-secret-token",
+      now: () => nowMs,
+    });
+    await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${relay.server.address().port}`;
+
+    async function attemptLogin(token, ipHeader) {
+      const headers = { "Content-Type": "application/json" };
+      if (ipHeader) headers["X-Forwarded-For"] = ipHeader;
+      const res = await fetch(`${origin}/v1/self-auth/login`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ token, deviceLabel: "Lockout Test" }),
+      });
+      const json = await res.json();
+      return { status: res.status, headers: res.headers, json };
+    }
+
+    try {
+      // 1. 4 failed logins return 401 with remainingAttempts decrementing 4 -> 3 -> 2 -> 1
+      for (let i = 1; i <= 4; i++) {
+        const res = await attemptLogin("wrong-token", "203.0.113.10");
+        NodeAssert.equal(res.status, 401);
+        NodeAssert.equal(res.json.code, "invalid_token");
+        NodeAssert.equal(res.json.remainingAttempts, 5 - i);
+      }
+
+      // 2. 5th consecutive failure triggers 30-minute lockout (429 + Retry-After + lockedUntil)
+      const fifth = await attemptLogin("wrong-token", "203.0.113.10");
+      NodeAssert.equal(fifth.status, 429);
+      NodeAssert.equal(fifth.headers.get("retry-after"), "1800");
+      NodeAssert.equal(fifth.json.code, "too_many_attempts");
+      NodeAssert.equal(fifth.json.retryAfterSeconds, 1800);
+      NodeAssert.equal(fifth.json.lockedUntil, new Date(nowMs + 1800 * 1000).toISOString());
+      NodeAssert.match(fifth.json.message, /30 minutes/);
+
+      // 3. Subsequent valid token attempt during lockout is STILL rejected with 429
+      nowMs += 600 * 1000; // 10 minutes elapsed -> 1200s remaining
+      const blockedValid = await attemptLogin("lockout-secret-token", "203.0.113.10");
+      NodeAssert.equal(blockedValid.status, 429);
+      NodeAssert.equal(blockedValid.headers.get("retry-after"), "1200");
+      NodeAssert.equal(blockedValid.json.code, "too_many_attempts");
+      NodeAssert.equal(blockedValid.json.retryAfterSeconds, 1200);
+      NodeAssert.match(blockedValid.json.message, /20 minutes/);
+
+      // Audit logs recorded lockout events with remaining seconds
+      const lockoutLogs = relay.store.listAuditLogs({ category: "auth", limit: 20 });
+      const deniedLogs = lockoutLogs.filter(
+        (row) => row.event === "lockout" && row.ip === "203.0.113.10",
+      );
+      NodeAssert.equal(deniedLogs.length, 2);
+      NodeAssert.ok(deniedLogs.some((row) => row.detail?.includes("1200s")));
+      NodeAssert.ok(deniedLogs.some((row) => row.detail?.includes("1800s")));
+
+      // 4. Another IP is unaffected by the first IP's lockout
+      const otherIpLogin = await attemptLogin("lockout-secret-token", "203.0.113.20");
+      NodeAssert.equal(otherIpLogin.status, 200);
+      NodeAssert.ok(otherIpLogin.json.accessToken);
+
+      // 5. After lockout expires (1800s total), valid login succeeds and resets counter
+      nowMs += 1200 * 1000; // Now exactly at lockedUntil
+      const afterExpiryLogin = await attemptLogin("lockout-secret-token", "203.0.113.10");
+      NodeAssert.equal(afterExpiryLogin.status, 200);
+      NodeAssert.ok(afterExpiryLogin.json.accessToken);
+
+      // 6. Successful login after 3 failures resets counter so next failure starts from 1 again
+      for (let i = 1; i <= 3; i++) {
+        const fail = await attemptLogin("wrong-token", "203.0.113.30");
+        NodeAssert.equal(fail.status, 401);
+        NodeAssert.equal(fail.json.remainingAttempts, 5 - i);
+      }
+      const okLogin = await attemptLogin("lockout-secret-token", "203.0.113.30");
+      NodeAssert.equal(okLogin.status, 200);
+
+      const failAfterReset = await attemptLogin("wrong-token", "203.0.113.30");
+      NodeAssert.equal(failAfterReset.status, 401);
+      NodeAssert.equal(failAfterReset.json.remainingAttempts, 4);
+    } finally {
+      await relay.close();
+    }
+  },
+);
+
+NodeTest.test(
+  "auth lockout applies to token change endpoints and persists across SQLite reopen",
+  async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-relay-lockout-"));
+    const dbPath = NodePath.join(tmpDir, "relay.sqlite");
+    let nowMs = Date.parse("2026-12-26T14:00:00.000Z");
+
+    const relay = createSelfHostedRelayServer({
+      dbPath,
+      relayToken: "initial-relay-token",
+      authMaxFailures: 3,
+      authLockoutSeconds: 600,
+      now: () => nowMs,
+    });
+    await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${relay.server.address().port}`;
+
+    try {
+      // Login from IP A to obtain a valid Bearer token
+      const loginRes = await fetch(`${origin}/v1/self-auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "198.51.100.5",
+        },
+        body: JSON.stringify({ token: "initial-relay-token", deviceLabel: "Admin" }),
+      });
+      NodeAssert.equal(loginRes.status, 200);
+      const { accessToken } = await loginRes.json();
+
+      // Wrong currentToken across /v1/self-auth/token, /v1/self-auth/password, and /admin/api/token
+      const fail1 = await fetch(`${origin}/v1/self-auth/token`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "198.51.100.5",
+        },
+        body: JSON.stringify({ currentToken: "bad-1", newToken: "next-token-123" }),
+      });
+      NodeAssert.equal(fail1.status, 401);
+      NodeAssert.equal((await fail1.json()).remainingAttempts, 2);
+
+      const fail2 = await fetch(`${origin}/v1/self-auth/password`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "198.51.100.5",
+        },
+        body: JSON.stringify({ currentPassword: "bad-2", newPassword: "next-token-123" }),
+      });
+      NodeAssert.equal(fail2.status, 401);
+      NodeAssert.equal((await fail2.json()).remainingAttempts, 1);
+
+      // 3rd consecutive failure on /admin/api/token triggers lockout
+      const fail3 = await fetch(`${origin}/admin/api/token`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "198.51.100.5",
+        },
+        body: JSON.stringify({ currentToken: "bad-3", newToken: "next-token-123" }),
+      });
+      NodeAssert.equal(fail3.status, 429);
+      NodeAssert.equal(fail3.headers.get("retry-after"), "600");
+      const fail3Json = await fail3.json();
+      NodeAssert.equal(fail3Json.code, "too_many_attempts");
+      NodeAssert.equal(fail3Json.retryAfterSeconds, 600);
+      NodeAssert.equal(fail3Json.lockedUntil, new Date(nowMs + 600 * 1000).toISOString());
+
+      // Even with correct currentToken, /admin/api/token is still rejected during lockout
+      const blockedChange = await fetch(`${origin}/admin/api/token`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "198.51.100.5",
+        },
+        body: JSON.stringify({ currentToken: "initial-relay-token", newToken: "next-token-123" }),
+      });
+      NodeAssert.equal(blockedChange.status, 429);
+    } finally {
+      await relay.close();
+    }
+
+    try {
+      // Reopen RelayStore directly to verify SQLite persistence across restarts
+      nowMs += 120 * 1000; // 480s remaining
+      const reopenedStore = new RelayStore(dbPath, { now: () => nowMs });
+      try {
+        const persisted = reopenedStore.getAuthLockout("198.51.100.5");
+        NodeAssert.equal(persisted.locked, true);
+        NodeAssert.equal(persisted.failedAttempts, 3);
+        NodeAssert.equal(persisted.retryAfterSeconds, 480);
+      } finally {
+        reopenedStore.close();
+      }
+
+      // Reopen full server and verify IP is still locked, then unlocks after expiry
+      const restarted = createSelfHostedRelayServer({
+        dbPath,
+        authMaxFailures: 3,
+        authLockoutSeconds: 600,
+        now: () => nowMs,
+      });
+      await new Promise((resolve) => restarted.server.listen(0, "127.0.0.1", resolve));
+      const restartedOrigin = `http://127.0.0.1:${restarted.server.address().port}`;
+      try {
+        const stillLocked = await fetch(`${restartedOrigin}/v1/self-auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Forwarded-For": "198.51.100.5",
+          },
+          body: JSON.stringify({ token: "initial-relay-token" }),
+        });
+        NodeAssert.equal(stillLocked.status, 429);
+        NodeAssert.equal(stillLocked.headers.get("retry-after"), "480");
+
+        // Advance past lockout expiry -> failure count starts fresh from 0
+        nowMs += 480 * 1000;
+        const freshFailure = await fetch(`${restartedOrigin}/v1/self-auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Forwarded-For": "198.51.100.5",
+          },
+          body: JSON.stringify({ token: "wrong-again" }),
+        });
+        NodeAssert.equal(freshFailure.status, 401);
+        NodeAssert.equal((await freshFailure.json()).remainingAttempts, 2);
+
+        // Valid login succeeds and clears the failure counter
+        const recoveredLogin = await fetch(`${restartedOrigin}/v1/self-auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Forwarded-For": "198.51.100.5",
+          },
+          body: JSON.stringify({ token: "initial-relay-token" }),
+        });
+        NodeAssert.equal(recoveredLogin.status, 200);
+        NodeAssert.equal(restarted.store.getAuthLockout("198.51.100.5").failedAttempts, 0);
+      } finally {
+        await restarted.close();
+      }
+    } finally {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
   },
 );

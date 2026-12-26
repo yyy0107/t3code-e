@@ -6,10 +6,11 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
-import { IS_SELF_HOSTED_AUTH, RELAY_URL } from "../../cloud/config.ts";
+import { getActiveRelayUrl, IS_SELF_HOSTED_AUTH, RELAY_URL } from "../../cloud/config.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { openUrl, t3Platform } from "../../platform/native.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
+import { cloudAccountAtom, readSelfHostedAccessToken } from "../../state/cloud.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 
 export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
@@ -43,8 +44,19 @@ function parseLocalVersionCode(): number {
 }
 
 async function readSelfHostedAndroidUpdate(): Promise<string | null> {
-  const feedUrl = `${RELAY_URL.replace(/\/+$/u, "")}/releases/android-nightly.json?t=${Date.now()}`;
-  const response = await fetch(feedUrl, { cache: "no-store" });
+  const relayUrl = getActiveRelayUrl().replace(/\/+$/u, "");
+  const accessToken = await readSelfHostedAccessToken();
+  if (!accessToken) {
+    appAtomRegistry.set(selfHostedReleaseAtom, null);
+    return null;
+  }
+  const feedUrl = `${relayUrl}/releases/android-nightly.json?t=${Date.now()}`;
+  const response = await fetch(feedUrl, {
+    cache: "no-store",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
   if (!response.ok) return null;
   const data = (await response.json()) as Partial<SelfHostedAndroidRelease>;
   if (
@@ -67,6 +79,45 @@ async function readSelfHostedAndroidUpdate(): Promise<string | null> {
   };
   appAtomRegistry.set(selfHostedReleaseAtom, release);
   return String(release.versionCode);
+}
+
+async function resolveAuthenticatedApkUrl(baseApkUrl: string, relayUrl: string): Promise<string> {
+  let targetUrl: URL;
+  let relayOrigin: string;
+  try {
+    targetUrl = new URL(baseApkUrl);
+    relayOrigin = new URL(relayUrl).origin;
+  } catch {
+    return baseApkUrl;
+  }
+  if (targetUrl.origin !== relayOrigin) {
+    return baseApkUrl;
+  }
+  const accessToken = await readSelfHostedAccessToken();
+  if (!accessToken) {
+    return baseApkUrl;
+  }
+  const fileName = decodeURIComponent(targetUrl.pathname.split("/").pop() ?? "");
+  try {
+    const tokenResponse = await fetch(`${relayUrl}/v1/releases/download-token`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ fileName, ttlSeconds: 900 }),
+    });
+    if (tokenResponse.ok) {
+      const payload = (await tokenResponse.json()) as { readonly token?: unknown };
+      if (typeof payload.token === "string" && payload.token.length > 0) {
+        targetUrl.searchParams.set("token", payload.token);
+        return targetUrl.toString();
+      }
+    }
+  } catch {
+    // Fall back to direct URL if download-token minting is unavailable.
+  }
+  return baseApkUrl;
 }
 
 async function readStoreUpdate(): Promise<string | null> {
@@ -99,21 +150,36 @@ export function installStoreUpdateChecks(): () => void {
   // before launch has settled.
   const checkAfterLaunch = () => void whenLaunchSettled().then(check);
   checkAfterLaunch();
-  return onAppStateChange((state) => {
+  const unsubscribeAccount =
+    Platform.OS === "android" && IS_SELF_HOSTED_AUTH
+      ? appAtomRegistry.subscribe(cloudAccountAtom, (account) => {
+          if (account !== null) {
+            void checkForStoreUpdateNow();
+          }
+        })
+      : null;
+  const unsubscribeAppState = onAppStateChange((state) => {
     if (state === "active") checkAfterLaunch();
   });
+  return () => {
+    unsubscribeAccount?.();
+    unsubscribeAppState();
+  };
 }
 
 export function openStorePage(): void {
   if (Platform.OS === "android" && IS_SELF_HOSTED_AUTH) {
     if (appAtomRegistry.get(storeUpdateInstallingAtom)) return;
+    const relayUrl = getActiveRelayUrl().replace(/\/+$/u, "");
     const release = appAtomRegistry.get(selfHostedReleaseAtom);
     const apkUrl =
       release?.apkUrl ??
-      `${RELAY_URL.replace(/\/+$/u, "")}/releases/t3code-nitro-nightly-latest-arm64-release.apk`;
+      `${relayUrl || RELAY_URL.replace(/\/+$/u, "")}/releases/t3code-nitro-nightly-latest-arm64-release.apk`;
     appAtomRegistry.set(storeUpdateInstallingAtom, true);
-    void t3Platform()
-      .openURL(`t3-install-apk://${apkUrl}`)
+    void resolveAuthenticatedApkUrl(apkUrl, relayUrl)
+      .then((authenticatedApkUrl) =>
+        t3Platform().openURL(`t3-install-apk://${authenticatedApkUrl}`),
+      )
       .catch(() => false)
       .finally(() => {
         appAtomRegistry.set(storeUpdateInstallingAtom, false);

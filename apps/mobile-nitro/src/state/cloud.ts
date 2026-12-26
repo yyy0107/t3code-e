@@ -283,6 +283,12 @@ export function startCloudAccount(): Promise<void> {
   return started;
 }
 
+export async function readSelfHostedAccessToken(): Promise<string | null> {
+  if (!IS_SELF_HOSTED_AUTH) return null;
+  await getSelfHostedAuth().hydrate();
+  return getSelfHostedAuth().readAccessToken();
+}
+
 export async function signInSelfHostedAccount(input: {
   readonly relayUrl?: string;
   readonly token: string;

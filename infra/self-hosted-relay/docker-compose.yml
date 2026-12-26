@@ -15,11 +15,15 @@ services:
       PORT: "8787"
       DB_PATH: "/data/relay.sqlite"
       RELEASES_DIR: "/releases"
+      RELEASES_REQUIRE_AUTH: "${RELEASES_REQUIRE_AUTH:-1}"
       TZ: "${TZ:-Asia/Shanghai}"
       # 对外访问地址（不带末尾斜杠），留空则自动根据请求 Host 推导
       RELAY_PUBLIC_URL: "${RELAY_PUBLIC_URL:-}"
       # 服务器访问令牌（至少 6 位；留空时首次启动自动生成并打印在日志中，已设置后不会在重启时覆盖）
       RELAY_TOKEN: "${RELAY_TOKEN:-}"
+      # 认证失败锁定保护（默认连续失败 5 次锁定 1800 秒 / 30 分钟）
+      AUTH_MAX_FAILURES: "${AUTH_MAX_FAILURES:-5}"
+      AUTH_LOCKOUT_SECONDS: "${AUTH_LOCKOUT_SECONDS:-1800}"
     volumes:
       - "${RELAY_DATA_DIR:-./data}:/data"
       - "${RELEASES_DIR:-./releases}:/releases:rw"
