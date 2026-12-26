@@ -9,7 +9,9 @@ import {
   useSelfHostedAuthDialogMode,
   useSelfHostedAuthSnapshot,
 } from "../../cloud/selfHostedAuth";
+import { MobileClientsUserProfilePage } from "../clerk/MobileClientsUserProfilePage";
 import { T3ConnectUserProfilePage } from "../clerk/T3ConnectUserProfilePage";
+import { SelfHostedBoundDevicesSummary } from "./SelfHostedBoundDevicesSummary";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -260,7 +262,11 @@ function SignedInAccountPopup() {
             </div>
           </form>
         ) : null}
+        <SelfHostedBoundDevicesSummary showManageAction={false} showDeviceTags={false} />
         <T3ConnectUserProfilePage />
+        <div className="mt-6 border-t pt-6">
+          <MobileClientsUserProfilePage />
+        </div>
       </DialogPanel>
       <DialogFooter>
         <Button

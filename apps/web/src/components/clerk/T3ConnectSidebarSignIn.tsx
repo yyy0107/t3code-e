@@ -5,6 +5,8 @@ import { LogInIcon, RotateCwIcon, UserIcon } from "lucide-react";
 import { hasCloudPublicConfig, hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
 import { openSelfHostedAccount, useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
 import { useCloudAuth } from "../../cloud/useCloudAuth";
+import { useSelfHostedBoundCounts } from "../cloud/SelfHostedBoundDevicesSummary";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
@@ -29,6 +31,7 @@ export function T3ConnectSidebarAvatar() {
 
 function SelfHostedSidebarAvatar() {
   const snapshot = useSelfHostedAuthSnapshot();
+  const { totalCount } = useSelfHostedBoundCounts();
 
   if (!snapshot.isLoaded || !snapshot.isSignedIn || !snapshot.user) return null;
 
@@ -44,6 +47,11 @@ function SelfHostedSidebarAvatar() {
       <span className="max-w-28 truncate">
         {snapshot.user.displayName || snapshot.user.username}
       </span>
+      {totalCount !== null ? (
+        <Badge variant="secondary" size="sm">
+          {totalCount}
+        </Badge>
+      ) : null}
     </Button>
   );
 }

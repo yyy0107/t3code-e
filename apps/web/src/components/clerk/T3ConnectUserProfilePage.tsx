@@ -9,6 +9,7 @@ import { ServerIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
 
+import { hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
@@ -140,6 +141,11 @@ function T3ConnectEnvironmentRow(props: {
 }
 
 function T3ConnectTunnelUsage() {
+  if (hasSelfHostedCloudConfig()) return null;
+  return <ManagedT3ConnectTunnelUsage />;
+}
+
+function ManagedT3ConnectTunnelUsage() {
   const usage = useManagedTunnelUsage();
   const t3Chat = useT3ChatLink();
   const gt = useGT();

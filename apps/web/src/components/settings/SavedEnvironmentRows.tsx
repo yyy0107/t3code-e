@@ -58,7 +58,7 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { hasCloudPublicConfig, hasSelfHostedCloudConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -69,6 +69,7 @@ import { t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
+import { SelfHostedBoundDevicesSummary } from "../cloud/SelfHostedBoundDevicesSummary";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
@@ -899,7 +900,9 @@ function ConfiguredCloudLinkRow({
             )
           }
         >
-          {signedOut || connectDenial !== undefined ? null : (
+          {signedOut || connectDenial !== undefined ? null : hasSelfHostedCloudConfig() ? (
+            <SelfHostedBoundDevicesSummary />
+          ) : (
             <T3ConnectTunnelUsage tunnelLimit={tunnelLimit} />
           )}
         </SettingsRow>
@@ -907,12 +910,16 @@ function ConfiguredCloudLinkRow({
         <SettingsRow
           title={setting("t3-connect").title}
           description={gt`This environment was removed from T3 Connect. Run \`t3 connect link\` on the host to link it again.`}
-        />
+        >
+          {signedOut || !hasSelfHostedCloudConfig() ? null : <SelfHostedBoundDevicesSummary />}
+        </SettingsRow>
       ) : (
         <SettingsRow
           title={setting("t3-connect").title}
           description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
-        />
+        >
+          {signedOut || !hasSelfHostedCloudConfig() ? null : <SelfHostedBoundDevicesSummary />}
+        </SettingsRow>
       )}
       {signedOut && showSwitch ? null : (
         <SettingsRow

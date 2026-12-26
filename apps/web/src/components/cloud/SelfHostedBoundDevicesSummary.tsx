@@ -1,0 +1,179 @@
+import { T, useGT } from "gt-react";
+import { RefreshCwIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
+
+import { useManagedRelayDevices, useManagedRelayEnvironments } from "../../cloud/managedRelayState";
+import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
+import {
+  openSelfHostedAccount,
+  openSelfHostedSignIn,
+  useSelfHostedAuthSnapshot,
+} from "../../cloud/selfHostedAuth";
+import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
+import { Badge } from "../ui/badge";
+import { Button, InlineButton } from "../ui/button";
+
+export function useSelfHostedBoundCounts() {
+  const environments = useManagedRelayEnvironments();
+  const devices = useManagedRelayDevices();
+  const hostList = environments.data ?? [];
+  const mobileList = devices.data ?? [];
+  const hostCount = environments.data?.length ?? null;
+  const mobileCount = devices.data?.length ?? null;
+  const totalCount = hostCount !== null && mobileCount !== null ? hostCount + mobileCount : null;
+  const isInitialLoad =
+    (environments.accountId === null && devices.accountId === null) ||
+    (environments.data === null && !environments.error) ||
+    (devices.data === null && !devices.error);
+  const isPending = environments.isPending || devices.isPending;
+  const error = environments.error ?? devices.error;
+
+  const refresh = () => {
+    environments.refresh();
+    devices.refresh();
+  };
+
+  return {
+    environments,
+    devices,
+    hostList,
+    mobileList,
+    hostCount,
+    mobileCount,
+    totalCount,
+    isInitialLoad,
+    isPending,
+    error,
+    refresh,
+  };
+}
+
+export function SelfHostedBoundDevicesSummary({
+  showManageAction = true,
+  showDeviceTags = true,
+}: {
+  readonly showManageAction?: boolean;
+  readonly showDeviceTags?: boolean;
+}) {
+  const gt = useGT();
+  const {
+    hostList,
+    mobileList,
+    hostCount,
+    mobileCount,
+    totalCount,
+    isInitialLoad,
+    isPending,
+    error,
+    refresh,
+  } = useSelfHostedBoundCounts();
+
+  return (
+    <div className="flex flex-col gap-2 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-foreground tabular-nums">
+          {isInitialLoad ? (
+            <span className="text-muted-foreground">
+              <T>Loading bound devices…</T>
+            </span>
+          ) : error && totalCount === null ? (
+            <span className="text-destructive-foreground">
+              <T>Could not load bound devices</T>
+            </span>
+          ) : (
+            <>
+              <span className="font-medium">{gt`${{ total: totalCount ?? 0 }} bound devices`}</span>
+              <span className="text-muted-foreground">
+                ({gt`${{ hosts: hostCount ?? 0 }} hosts`} ·{" "}
+                {gt`${{ mobile: mobileCount ?? 0 }} mobile`})
+              </span>
+            </>
+          )}
+        </div>
+        <div className="flex items-center gap-3">
+          <InlineButton disabled={isPending} onClick={refresh}>
+            {isPending ? gt`Refreshing…` : gt`Refresh`}
+          </InlineButton>
+          {showManageAction ? (
+            <InlineButton onClick={openSelfHostedAccount}>
+              <T>Manage devices</T>
+            </InlineButton>
+          ) : null}
+        </div>
+      </div>
+
+      {showDeviceTags && (hostList.length > 0 || mobileList.length > 0) ? (
+        <div className="flex flex-wrap gap-1.5">
+          {hostList.map((environment) => (
+            <Badge key={environment.environmentId} variant="secondary" size="sm">
+              <ServerIcon />
+              <span dir="auto" className="max-w-44 truncate">
+                {environment.label}
+              </span>
+            </Badge>
+          ))}
+          {mobileList.map((device) => (
+            <Badge key={device.deviceId} variant="outline" size="sm">
+              <SmartphoneIcon />
+              <span dir="auto" className="max-w-44 truncate">
+                {device.label}
+                {device.appVersion ? ` (${device.appVersion})` : ""}
+              </span>
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function SelfHostedConnectSettingsSection() {
+  if (!hasSelfHostedCloudConfig()) return null;
+  return <ConfiguredSelfHostedConnectSettingsSection />;
+}
+
+function ConfiguredSelfHostedConnectSettingsSection() {
+  const gt = useGT();
+  const snapshot = useSelfHostedAuthSnapshot();
+  const relayUrl = resolveCloudPublicConfig().relayUrl;
+  const { isPending, refresh } = useSelfHostedBoundCounts();
+
+  return (
+    <SettingsSection id="self-hosted-t3-connect" title={gt`T3 Connect`}>
+      <SettingsRow
+        title={gt`Bound devices`}
+        description={
+          snapshot.isSignedIn
+            ? `@${snapshot.user?.username ?? ""}${relayUrl ? ` · ${relayUrl}` : ""}`
+            : relayUrl
+              ? gt`Sign in to view devices bound to ${{ relayUrl }}.`
+              : gt`Sign in to view bound devices.`
+        }
+        control={
+          snapshot.isSignedIn ? (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={isPending}
+                onClick={refresh}
+              >
+                <RefreshCwIcon />
+                {isPending ? gt`Refreshing…` : gt`Refresh`}
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={openSelfHostedAccount}>
+                <T>Manage devices</T>
+              </Button>
+            </div>
+          ) : (
+            <Button type="button" size="sm" variant="outline" onClick={openSelfHostedSignIn}>
+              <T>Sign in</T>
+            </Button>
+          )
+        }
+      >
+        {snapshot.isSignedIn ? <SelfHostedBoundDevicesSummary showManageAction={false} /> : null}
+      </SettingsRow>
+    </SettingsSection>
+  );
+}
