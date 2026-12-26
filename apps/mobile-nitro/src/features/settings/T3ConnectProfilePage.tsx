@@ -20,6 +20,7 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
+import { IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
@@ -54,9 +55,13 @@ function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
 ): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
+  if (environment.endpoint.providerKind === "cloudflare_tunnel") {
+    return resolve(msg("Managed tunnel"));
+  }
+  if (IS_SELF_HOSTED_AUTH && environment.endpoint.httpBaseUrl) {
+    return environment.endpoint.httpBaseUrl;
+  }
+  return resolve(msg("Activity publishing only"));
 }
 
 const EMPTY_ENVIRONMENTS_ATOM = Atom.make(
@@ -470,6 +475,15 @@ let connectPage: ViewController | undefined;
 
 /** Opens apps/mobile's T3 Account sheet. The T3 Connect page's React root is made once and reused. */
 export function openAccount(): void {
+  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null;
+  if (accountId !== null) {
+    managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
+    managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+  }
+  if (IS_SELF_HOSTED_AUTH) {
+    appAtomRegistry.set(accountSheetOpenAtom, true);
+    return;
+  }
   if (connectPage === undefined) {
     connectPage = new ViewController();
     renderRoot(
@@ -478,11 +492,6 @@ export function openAccount(): void {
       </RegistryContext.Provider>,
       connectPage,
     );
-  }
-  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null;
-  if (accountId !== null) {
-    managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
-    managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
   }
   appAtomRegistry.set(accountSheetOpenAtom, true);
   void presentCloudAccount(

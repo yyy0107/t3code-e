@@ -5,11 +5,14 @@ import {
 } from "@t3tools/client-runtime/connection";
 import {
   createManagedRelayQueryManager,
+  createSelfHostedAuthController,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
   setManagedRelaySession,
+  type SelfHostedAuthController,
+  type SelfHostedAuthUser,
 } from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
 import {
@@ -30,9 +33,15 @@ import {
   setPushRegistrationSession,
   unregisterPushDevice,
 } from "../features/notifications/pushRegistration.ts";
-import { CLERK_PUBLISHABLE_KEY, CLERK_RELAY_JWT_TEMPLATE } from "../cloud/config.ts";
+import {
+  CLERK_PUBLISHABLE_KEY,
+  CLERK_RELAY_JWT_TEMPLATE,
+  IS_SELF_HOSTED_AUTH,
+  RELAY_URL,
+} from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
+import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -41,6 +50,8 @@ import { forgetRelayAccount, rememberRelayAccount } from "./relaySessionRestore.
 export interface CloudAccount {
   readonly userId: string;
   readonly email: string | null;
+  readonly username?: string | null;
+  readonly displayName?: string | null;
 }
 
 /** The signed-in T3 Connect account, or `null`. Read with `useAtomValue`. */
@@ -116,6 +127,25 @@ export function useManagedRelayHostRequests() {
 let clerk: T3Clerk | undefined;
 const nativeClerk = () => (clerk ??= new T3Clerk());
 
+const SELF_HOSTED_SESSION_KEY = "t3code.self-hosted-auth.session.v1";
+
+let selfHostedAuth: SelfHostedAuthController | undefined;
+function getSelfHostedAuth(): SelfHostedAuthController {
+  selfHostedAuth ??= createSelfHostedAuthController({
+    defaultRelayUrl: RELAY_URL,
+    storage: {
+      read: () => t3Platform().getSecureItem(SELF_HOSTED_SESSION_KEY) ?? null,
+      write: (value) => {
+        t3Platform().setSecureItem(SELF_HOSTED_SESSION_KEY, value);
+      },
+      remove: () => {
+        t3Platform().removeSecureItem(SELF_HOSTED_SESSION_KEY);
+      },
+    },
+  });
+  return selfHostedAuth;
+}
+
 let started: Promise<void> | undefined;
 let retryOnActiveInstalled = false;
 
@@ -130,6 +160,9 @@ function ensureRetryOnActive(): void {
 }
 
 const readRelayClerkToken = async () => {
+  if (IS_SELF_HOSTED_AUTH) {
+    return getSelfHostedAuth().readAccessToken();
+  }
   markStartupPhase("Clerk relay token started");
   try {
     return (await nativeClerk().getToken(CLERK_RELAY_JWT_TEMPLATE)) ?? null;
@@ -138,7 +171,36 @@ const readRelayClerkToken = async () => {
   }
 };
 
+function activateSelfHostedUser(user: SelfHostedAuthUser | null): void {
+  if (user === null) {
+    deactivate();
+    return;
+  }
+  setManagedRelaySession(appAtomRegistry, {
+    accountId: user.id,
+    readClerkToken: readRelayClerkToken,
+  });
+  rememberRelayAccount(user.id, readRelayClerkToken);
+  const managedSession = appAtomRegistry.get(managedRelaySessionAtom);
+  setPushRegistrationSession(
+    managedSession && {
+      accountId: managedSession.accountId,
+      readClerkToken: () => Effect.runPromise(managedSession.readClerkToken()),
+    },
+  );
+  appAtomRegistry.set(cloudAccountAtom, {
+    userId: user.id,
+    email: user.displayName || user.username,
+    username: user.username,
+    displayName: user.displayName,
+  });
+}
+
 function activate(): void {
+  if (IS_SELF_HOSTED_AUTH) {
+    activateSelfHostedUser(getSelfHostedAuth().getSnapshot().user);
+    return;
+  }
   const user = nativeClerk().getUser();
   if (user === undefined) {
     deactivate();
@@ -168,13 +230,18 @@ function deactivate(): void {
 }
 
 function restoreClerkSession(): Promise<void> {
+  if (IS_SELF_HOSTED_AUTH) {
+    return getSelfHostedAuth()
+      .hydrate()
+      .then(() => undefined);
+  }
   markStartupPhase("Clerk restore started");
   return nativeClerk()
     .configure(CLERK_PUBLISHABLE_KEY)
     .finally(() => markStartupPhase("Clerk restore finished"));
 }
 
-/** Configures Clerk and restores a stored session. Call once at app start; later calls share it. */
+/** Configures Clerk or self-hosted auth and restores a stored session. Call once at app start. */
 export function startCloudAccount(): Promise<void> {
   ensureRetryOnActive();
   started ??= restoreClerkSession()
@@ -187,6 +254,27 @@ export function startCloudAccount(): Promise<void> {
       throw error;
     });
   return started;
+}
+
+export async function signInSelfHostedAccount(input: {
+  readonly username: string;
+  readonly password: string;
+}): Promise<SelfHostedAuthUser> {
+  const session = await getSelfHostedAuth().signIn({
+    ...input,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- device identifier sent to self-hosted relay
+    deviceLabel: "T3 Code Nitro",
+  });
+  activateSelfHostedUser(session.user);
+  appAtomRegistry.set(cloudAccountLoadedAtom, true);
+  return session.user;
+}
+
+export async function changeSelfHostedAccountPassword(input: {
+  readonly currentPassword: string;
+  readonly newPassword: string;
+}): Promise<void> {
+  await getSelfHostedAuth().changePassword(input);
 }
 
 /**
@@ -219,7 +307,7 @@ const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
     ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
 });
 
-/** Drops relay environments and relay tokens locally, then ends the Clerk session. */
+/** Drops relay environments and relay tokens locally, then ends the cloud session. */
 export async function signOutOfConnect(): Promise<void> {
   // Before the session ends, so the relay stops pushing to this device.
   await unregisterPushDevice(readRelayClerkToken).catch(() => undefined);
@@ -228,7 +316,11 @@ export async function signOutOfConnect(): Promise<void> {
     const result = await runAtomCommand(appAtomRegistry, command, undefined);
     if (result._tag !== "Success") throw squashAtomCommandFailure(result);
   }
-  await nativeClerk().signOut();
+  if (IS_SELF_HOSTED_AUTH) {
+    await getSelfHostedAuth().signOut();
+  } else {
+    await nativeClerk().signOut();
+  }
 }
 
 /** Adds a discovered relay environment to this device's catalog. */

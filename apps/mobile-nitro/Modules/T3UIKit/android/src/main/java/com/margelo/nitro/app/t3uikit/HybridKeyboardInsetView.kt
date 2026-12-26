@@ -64,6 +64,12 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   // How far the riding children currently lift for the keyboard.
   private var imeBottomPx = 0
   private var boundList: EndAnchoredList? = null
+  private val childLayoutListener =
+    View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+      if (top != oldTop || bottom != oldBottom) {
+        post { applyInsetsToChildren() }
+      }
+    }
 
   var anchorsToEnd: Boolean = false
     set(value) {
@@ -217,7 +223,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       if (child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
       if (childHeight > 0 && height > 0 && childHeight < height - (48 * density).roundToInt()) {
-        maxOverlay = max(maxOverlay, childHeight)
+        // Include any bottom gap/navigation-bar inset below the composer so the last chat message
+        // can scroll completely clear of the composer top edge.
+        val coveredFromTop = if (child.top > 0 && height > child.top) height - child.top else childHeight
+        maxOverlay = max(maxOverlay, max(childHeight, coveredFromTop))
       }
     }
     return maxOverlay
@@ -248,8 +257,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       }
     }
 
-    // Pad the scrolling list's bottom by composer overlay height + active IME height so messages stay visible.
-    val extraListBottom = overlayHeight + imeBottomPx
+    // Pad the scrolling list's bottom by full composer coverage (including bottom inset) + active IME height + breathing room.
+    val extraListBottom = max(overlayHeight + imeBottomPx, coveredPx) + (12 * density).roundToInt()
     boundList?.setExtraBottomPaddingPx(extraListBottom)
 
     positionScrollToEndButton(overlayHeight)
@@ -278,6 +287,15 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
 
   override fun onViewAdded(child: View?) {
     super.onViewAdded(child)
+    if (child != null && child !== scrollToEndButton) {
+      child.addOnLayoutChangeListener(childLayoutListener)
+      post { applyInsetsToChildren() }
+    }
+  }
+
+  override fun onViewRemoved(child: View?) {
+    super.onViewRemoved(child)
+    child?.removeOnLayoutChangeListener(childLayoutListener)
     if (child !== scrollToEndButton) {
       post { applyInsetsToChildren() }
     }
