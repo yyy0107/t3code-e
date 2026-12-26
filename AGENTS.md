@@ -158,3 +158,25 @@ Read the matching doc before changing code in that area; code review enforces th
 - No continuously repainting animations; they peg the GPU on high-refresh displays.
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
+
+## Self-Hosted Fork Build & Release Publishing
+
+This fork ships the self-hosted Nitro Android client (`apps/mobile-nitro`) and publishes public download artifacts to the Aliyun relay host (`ssh ali`, public origin `http://47.100.0.130`).
+
+- **Target Android client:** Android APK work defaults to `apps/mobile-nitro` unless explicitly asked to change `apps/mobile`.
+- **Self-hosted release APK build (`arm64-v8a`):**
+  1. Read the current `versionCode` and `versionName` from `ali:/var/www/t3-releases/android-nightly.json` and increment both (e.g. `2026122632` → `2026122633`, `0.1.18-nightly.20261226.23832` → `0.1.18-nightly.20261226.23833`).
+  2. Prepare native modules if needed (`cd apps/mobile-nitro && npx nitro-ui prepare`), then build:
+     ```bash
+     cd apps/mobile-nitro/android && \
+       T3CODE_SELF_HOSTED_AUTH=1 T3CODE_RELAY_URL=http://47.100.0.130 \
+       ./gradlew :runtime:bundleReleaseJavaScript --rerun :app:assembleRelease \
+       -PnitroUIAbis=arm64-v8a -PnitroVersionCode=<nextCode> -PnitroVersionName=<nextName>
+     ```
+     (`--rerun` on `:runtime:bundleReleaseJavaScript` ensures Gradle re-injects `T3CODE_RELAY_URL` / `T3CODE_SELF_HOSTED_AUTH` when env vars change.) Output: `apps/mobile-nitro/android/app/build/outputs/apk/release/app-release.apk`. Without `NITRO_ANDROID_KEYSTORE_PATH`, Gradle signs with `apps/mobile-nitro/android/app/debug.keystore`, matching existing published self-hosted APKs for in-place upgrades.
+- **Publish & public download link (`ali:/var/www/t3-releases/`):**
+  1. Upload as `t3code-nitro-nightly-<versionName>-<shortSha>-arm64-release.apk` to `ali:/var/www/t3-releases/`.
+  2. Point both symlinks `t3code-nitro-nightly-latest-arm64-release.apk` and `t3code-nightly-latest-arm64-release.apk` to the new file.
+  3. Update `android-nightly.json` (`versionCode`, `versionName`, `fileName`, `apkUrl`, `sizeBytes`, `updatedAt`) and `index.html`, keeping at most 3 APK versions in `/var/www/t3-releases/`.
+  4. Verify via `curl -sI http://47.100.0.130/releases/t3code-nitro-nightly-latest-arm64-release.apk` and return both the versioned direct link and the `latest` link (`http://47.100.0.130/releases/`).
+- **Local dev simulators:** Local iOS Simulator and Android Emulator dev/verification are allowed when available.
