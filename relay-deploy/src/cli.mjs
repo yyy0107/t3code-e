@@ -9,10 +9,11 @@ function usage() {
   console.log(`Usage:
   node src/cli.mjs user add <username> <password> [displayName]
   node src/cli.mjs user passwd <username> <newPassword>
+  node src/cli.mjs user role <username> <admin|user>
   node src/cli.mjs user rm <username>
   node src/cli.mjs user list
   node src/cli.mjs env list
-  node src/cli.mjs logs [all|auth|connect|update|download|env|device] [limit]`);
+  node src/cli.mjs logs [all|auth|connect|update|download|env|device|release] [limit]`);
 }
 
 if (!group) {
@@ -54,6 +55,14 @@ try {
     const [username, password] = args;
     store.updatePassword(username, password);
     console.log(`Updated password for ${username} and revoked old refresh tokens.`);
+  } else if (group === "user" && action === "role") {
+    const [username, role] = args;
+    if (!username || !role) {
+      usage();
+      process.exit(1);
+    }
+    const updated = store.updateUserRole(username, role);
+    console.log(`Updated role for ${updated.username} -> ${updated.role}`);
   } else if (group === "user" && action === "rm") {
     const [username] = args;
     const removed = store.deleteUser(username);
@@ -64,7 +73,9 @@ try {
       console.log("(no users)");
     } else {
       for (const u of users) {
-        console.log(`${u.username}\t${u.displayName}\t${u.id}\t${u.createdAt}`);
+        console.log(
+          `${u.username}\t${u.role}\t${u.disabled ? "disabled" : "active"}\t${u.displayName}\t${u.id}\t${u.createdAt}`,
+        );
       }
     }
   } else if (group === "env" && action === "list") {

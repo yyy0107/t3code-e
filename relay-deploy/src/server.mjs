@@ -27,6 +27,18 @@ const DPOP_ACCESS_TOKEN_TTL_SECONDS = 3600;
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600;
 const ENDPOINT_TIMEOUT_MS = 10_000;
 
+const DEFAULT_PUBLIC_DIR = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../public/admin",
+);
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, DPoP, Content-Type, X-T3-Trace-Id",
+  "Access-Control-Max-Age": "86400",
+};
+
 function traceId() {
   return NodeCrypto.randomUUID();
 }
@@ -36,10 +48,7 @@ function sendJson(res, status, body) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(payload),
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, DPoP, Content-Type, X-T3-Trace-Id",
-    "Access-Control-Max-Age": "86400",
+    ...CORS_HEADERS,
     "Cache-Control": "no-store",
   });
   res.end(payload);
@@ -101,7 +110,18 @@ function clientIp(req) {
 function contentTypeForFile(filename) {
   const lower = filename.toLowerCase();
   if (lower.endsWith(".html")) return "text/html; charset=utf-8";
-  if (lower.endsWith(".json")) return "application/json; charset=utf-8";
+  if (lower.endsWith(".js") || lower.endsWith(".mjs"))
+    return "application/javascript; charset=utf-8";
+  if (lower.endsWith(".css")) return "text/css; charset=utf-8";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".ico")) return "image/x-icon";
+  if (lower.endsWith(".woff2")) return "font/woff2";
+  if (lower.endsWith(".woff")) return "font/woff";
+  if (lower.endsWith(".ttf")) return "font/ttf";
+  if (lower.endsWith(".json") || lower.endsWith(".map")) return "application/json; charset=utf-8";
   if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "text/yaml; charset=utf-8";
   if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
   if (lower.endsWith(".dmg")) return "application/x-apple-diskimage";
@@ -109,6 +129,313 @@ function contentTypeForFile(filename) {
   if (lower.endsWith(".exe")) return "application/vnd.microsoft.portable-executable";
   if (lower.endsWith(".gz") || lower.endsWith(".tgz")) return "application/gzip";
   return "application/octet-stream";
+}
+
+function escapeCsvCell(value) {
+  if (value === null || value === undefined) return "";
+  const str = String(value);
+  if (/[",\r\n]/u.test(str)) {
+    return `"${str.replace(/"/gu, '""')}"`;
+  }
+  return str;
+}
+
+function formatAuditLogsCsv(logs) {
+  const header = [
+    "id",
+    "createdAt",
+    "category",
+    "event",
+    "outcome",
+    "userId",
+    "username",
+    "ip",
+    "target",
+    "detail",
+  ].join(",");
+  const rows = logs.map((row) =>
+    [
+      row.id,
+      row.createdAt,
+      row.category,
+      row.event,
+      row.outcome,
+      row.userId,
+      row.username,
+      row.ip,
+      row.target,
+      row.detail,
+    ]
+      .map(escapeCsvCell)
+      .join(","),
+  );
+  return `\uFEFF${[header, ...rows].join("\r\n")}\r\n`;
+}
+
+function isFeedFileName(fileName) {
+  const lower = fileName.toLowerCase();
+  return (
+    lower === "index.html" ||
+    lower.endsWith(".yml") ||
+    lower.endsWith(".yaml") ||
+    lower.endsWith(".json")
+  );
+}
+
+function classifyReleasePlatform(fileName) {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".apk")) return "android";
+  if (lower.endsWith(".dmg") || lower.endsWith("-arm64.zip")) return "macos";
+  if (lower.endsWith(".exe")) return "windows";
+  return "other";
+}
+
+function addProtectedReason(map, fileName, reason) {
+  if (!fileName) return;
+  const list = map.get(fileName) || [];
+  if (!list.includes(reason)) {
+    list.push(reason);
+    map.set(fileName, list);
+  }
+}
+
+function inspectReleasesDir(releasesDir, store) {
+  if (!releasesDir || !NodeFS.existsSync(releasesDir)) {
+    return {
+      enabled: false,
+      totalSizeBytes: 0,
+      releases: [],
+      feeds: [],
+      protectedMap: new Map(),
+      symlinkNames: new Set(),
+      regularFiles: new Map(),
+    };
+  }
+
+  let rootReal;
+  try {
+    rootReal = NodeFS.realpathSync(releasesDir);
+  } catch {
+    return {
+      enabled: false,
+      totalSizeBytes: 0,
+      releases: [],
+      feeds: [],
+      protectedMap: new Map(),
+      symlinkNames: new Set(),
+      regularFiles: new Map(),
+    };
+  }
+
+  const entries = NodeFS.readdirSync(rootReal, { withFileTypes: true });
+  const regularFiles = new Map();
+  const symlinkNames = new Set();
+  const protectedMap = new Map();
+  let totalSizeBytes = 0;
+
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    const fullPath = NodePath.join(rootReal, entry.name);
+    if (entry.isSymbolicLink()) {
+      symlinkNames.add(entry.name);
+      try {
+        const targetReal = NodeFS.realpathSync(fullPath);
+        if (targetReal.startsWith(`${rootReal}${NodePath.sep}`)) {
+          const targetBase = NodePath.basename(targetReal);
+          addProtectedReason(protectedMap, targetBase, `symlink:${entry.name}`);
+        }
+      } catch {
+        // Broken symlink; ignore target resolution
+      }
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const stat = NodeFS.statSync(fullPath);
+    totalSizeBytes += stat.size;
+    regularFiles.set(entry.name, {
+      fileName: entry.name,
+      sizeBytes: stat.size,
+      updatedAt: stat.mtime.toISOString(),
+      mtimeMs: stat.mtimeMs,
+    });
+  }
+
+  // Explicitly ensure known latest symlinks are checked even if readdir missed them
+  for (const linkName of [
+    "t3code-nitro-nightly-latest-arm64-release.apk",
+    "t3code-nightly-latest-arm64-release.apk",
+  ]) {
+    const linkPath = NodePath.join(rootReal, linkName);
+    try {
+      const lst = NodeFS.lstatSync(linkPath);
+      if (lst.isSymbolicLink()) {
+        symlinkNames.add(linkName);
+        const targetReal = NodeFS.realpathSync(linkPath);
+        if (targetReal.startsWith(`${rootReal}${NodePath.sep}`)) {
+          addProtectedReason(protectedMap, NodePath.basename(targetReal), `symlink:${linkName}`);
+        }
+      }
+    } catch {
+      // Not present
+    }
+  }
+
+  // Parse electron-updater YAML feeds (nightly-mac.yml, nightly.yml)
+  for (const ymlName of ["nightly-mac.yml", "nightly.yml"]) {
+    if (!regularFiles.has(ymlName)) continue;
+    try {
+      const raw = NodeFS.readFileSync(NodePath.join(rootReal, ymlName), "utf8");
+      const regex = /^\s*(?:-\s*)?(?:path|url):\s*['"]?([^\s'"#]+)['"]?/gmu;
+      let m;
+      while ((m = regex.exec(raw)) !== null) {
+        const rawBase = NodePath.basename(m[1]);
+        addProtectedReason(protectedMap, rawBase, `feed:${ymlName}`);
+        try {
+          const decodedBase = decodeURIComponent(rawBase);
+          if (decodedBase !== rawBase) {
+            addProtectedReason(protectedMap, decodedBase, `feed:${ymlName}`);
+          }
+        } catch {
+          // ignore invalid URI encoding
+        }
+      }
+    } catch {
+      // ignore unreadable feed
+    }
+  }
+
+  // Parse android-nightly.json
+  if (regularFiles.has("android-nightly.json")) {
+    try {
+      const parsed = JSON.parse(
+        NodeFS.readFileSync(NodePath.join(rootReal, "android-nightly.json"), "utf8"),
+      );
+      if (parsed && typeof parsed.fileName === "string" && parsed.fileName.trim()) {
+        addProtectedReason(
+          protectedMap,
+          NodePath.basename(parsed.fileName.trim()),
+          "feed:android-nightly.json",
+        );
+      }
+    } catch {
+      // ignore malformed json
+    }
+  }
+
+  const feeds = [];
+  const companionSet = new Set();
+
+  // First pass: mark feeds and companions
+  for (const [fileName, meta] of regularFiles.entries()) {
+    if (isFeedFileName(fileName)) {
+      feeds.push({
+        fileName,
+        sizeBytes: meta.sizeBytes,
+        updatedAt: meta.updatedAt,
+        downloadUrl: `/releases/${encodeURIComponent(fileName)}`,
+      });
+      continue;
+    }
+    const lower = fileName.toLowerCase();
+    if (lower.endsWith(".blockmap")) {
+      companionSet.add(fileName);
+      continue;
+    }
+    if (lower.endsWith(".zip")) {
+      const matchingDmg = `${fileName.slice(0, -4)}.dmg`;
+      if (regularFiles.has(matchingDmg)) {
+        companionSet.add(fileName);
+      }
+    }
+  }
+
+  const downloadStats = store.getReleaseDownloadStats();
+  const releases = [];
+
+  for (const [fileName, meta] of regularFiles.entries()) {
+    if (isFeedFileName(fileName) || companionSet.has(fileName)) continue;
+
+    const companions = [];
+    const blockmapName = `${fileName}.blockmap`;
+    if (regularFiles.has(blockmapName)) {
+      companions.push(blockmapName);
+    }
+    if (fileName.toLowerCase().endsWith(".dmg")) {
+      const zipName = `${fileName.slice(0, -4)}.zip`;
+      if (regularFiles.has(zipName)) {
+        companions.push(zipName);
+        const zipBlockmap = `${zipName}.blockmap`;
+        if (regularFiles.has(zipBlockmap)) {
+          companions.push(zipBlockmap);
+        }
+      }
+    }
+
+    let groupSizeBytes = meta.sizeBytes;
+    const reasons = new Set(protectedMap.get(fileName) || []);
+    let downloads = downloadStats[fileName]?.downloads || 0;
+    let lastDownloadedAt = downloadStats[fileName]?.lastDownloadedAt || null;
+
+    for (const comp of companions) {
+      const compMeta = regularFiles.get(comp);
+      if (compMeta) groupSizeBytes += compMeta.sizeBytes;
+      for (const r of protectedMap.get(comp) || []) {
+        reasons.add(r);
+      }
+      if (comp.toLowerCase().endsWith(".zip") && downloadStats[comp]) {
+        downloads += downloadStats[comp].downloads;
+        if (
+          !lastDownloadedAt ||
+          (downloadStats[comp].lastDownloadedAt &&
+            downloadStats[comp].lastDownloadedAt > lastDownloadedAt)
+        ) {
+          lastDownloadedAt = downloadStats[comp].lastDownloadedAt;
+        }
+      }
+    }
+
+    const protectedBy = Array.from(reasons);
+    const isLatest = protectedBy.length > 0;
+    if (isLatest) {
+      for (const r of protectedBy) {
+        addProtectedReason(protectedMap, fileName, r);
+        for (const comp of companions) {
+          addProtectedReason(protectedMap, comp, r);
+        }
+      }
+    }
+
+    releases.push({
+      fileName,
+      platform: classifyReleasePlatform(fileName),
+      sizeBytes: meta.sizeBytes,
+      totalSizeBytes: groupSizeBytes,
+      updatedAt: meta.updatedAt,
+      downloadUrl: `/releases/${encodeURIComponent(fileName)}`,
+      companions,
+      isLatest,
+      protected: isLatest,
+      protectedBy,
+      downloads,
+      lastDownloadedAt,
+    });
+  }
+
+  releases.sort((a, b) => {
+    if (a.updatedAt !== b.updatedAt) return b.updatedAt.localeCompare(a.updatedAt);
+    return b.fileName.localeCompare(a.fileName);
+  });
+  feeds.sort((a, b) => a.fileName.localeCompare(b.fileName));
+
+  return {
+    enabled: true,
+    totalSizeBytes,
+    releases,
+    feeds,
+    protectedMap,
+    symlinkNames,
+    regularFiles,
+  };
 }
 
 function classifyReleasePath(filename) {
@@ -145,6 +472,14 @@ function classifyEndpointError(err) {
 export function createSelfHostedRelayServer(options = {}) {
   const dbPath = options.dbPath ?? NodePath.resolve(process.cwd(), "data/relay.sqlite");
   const releasesDir = options.releasesDir ? NodePath.resolve(options.releasesDir) : null;
+  const publicDir =
+    options.publicDir !== undefined
+      ? options.publicDir
+        ? NodePath.resolve(options.publicDir)
+        : null
+      : process.env.PUBLIC_DIR
+        ? NodePath.resolve(process.env.PUBLIC_DIR)
+        : DEFAULT_PUBLIC_DIR;
   const configuredIssuer = options.issuer ? options.issuer.replace(/\/+$/u, "") : null;
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const store = new RelayStore(dbPath);
@@ -172,6 +507,7 @@ export function createSelfHostedRelayServer(options = {}) {
       displayName: options.initDisplayName || options.initUsername,
     });
   }
+  store.ensureInitialAdmin(options.initUsername || null);
 
   function issueUserAccessToken(user, issuer) {
     const now = Math.floor(Date.now() / 1000);
@@ -186,6 +522,7 @@ export function createSelfHostedRelayServer(options = {}) {
         sub: user.id,
         username: user.username,
         name: user.displayName,
+        role: user.role || "user",
         jti: NodeCrypto.randomUUID(),
         iat: now,
         exp,
@@ -216,6 +553,7 @@ export function createSelfHostedRelayServer(options = {}) {
       userId: user.id,
       username: user.username,
       displayName: user.displayName,
+      role: user.role || "user",
       token,
     };
   }
@@ -232,6 +570,26 @@ export function createSelfHostedRelayServer(options = {}) {
       sendAuthError(res, "invalid_bearer");
       return null;
     }
+  }
+
+  function requireAdminApiPrincipal(req, res, { adminOnly = false } = {}) {
+    const token = parseBearer(req);
+    if (!token) {
+      sendJson(res, 401, { code: "unauthorized", message: "Authentication required." });
+      return null;
+    }
+    let principal;
+    try {
+      principal = verifyUserBearerToken(token);
+    } catch {
+      sendJson(res, 401, { code: "unauthorized", message: "Invalid or expired session token." });
+      return null;
+    }
+    if (adminOnly && principal.role !== "admin") {
+      sendJson(res, 403, { code: "forbidden", message: "Administrator role required." });
+      return null;
+    }
+    return principal;
   }
 
   function requireDpopClient(req, res, expectedScope, fullUrl) {
@@ -340,6 +698,15 @@ export function createSelfHostedRelayServer(options = {}) {
 
     const origin = requestOrigin(req, configuredIssuer);
     const ip = clientIp(req);
+    const rawPath = String(req.url || "/").split("?")[0];
+    if (
+      rawPath.startsWith("/admin/") &&
+      !rawPath.startsWith("/admin/api/") &&
+      (rawPath.includes("..") || rawPath.toLowerCase().includes("%2e%2e") || rawPath.includes("\\"))
+    ) {
+      sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+      return;
+    }
     const parsedUrl = new URL(req.url || "/", origin);
     const pathname = parsedUrl.pathname;
     const fullUrl = `${origin}${pathname}`;
@@ -358,8 +725,794 @@ export function createSelfHostedRelayServer(options = {}) {
         return;
       }
 
+      // ─── Admin Console Static SPA (/admin and /admin/* excluding /admin/api/*) ───
+      if ((req.method === "GET" || req.method === "HEAD") && pathname === "/admin") {
+        res.writeHead(302, { Location: "/admin/" });
+        res.end();
+        return;
+      }
+
+      if (
+        (req.method === "GET" || req.method === "HEAD") &&
+        pathname.startsWith("/admin/") &&
+        pathname !== "/admin/api" &&
+        !pathname.startsWith("/admin/api/")
+      ) {
+        let relPath;
+        try {
+          relPath = decodeURIComponent(pathname.slice("/admin/".length));
+        } catch {
+          sendJson(res, 400, { code: "bad_request", message: "Invalid path encoding." });
+          return;
+        }
+        if (relPath.includes("\0") || relPath.includes("..") || relPath.includes("\\")) {
+          sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+          return;
+        }
+        relPath = relPath.replace(/^\/+/u, "");
+
+        const sendAdminUiMissing = () => {
+          const acceptsHtml = String(req.headers.accept || "").includes("text/html");
+          if (acceptsHtml) {
+            const html = `<!doctype html><html><head><meta charset="utf-8"><title>Admin UI Not Built</title></head><body style="font-family:system-ui,sans-serif;max-width:560px;margin:48px auto;padding:0 20px"><h1>Admin Console Not Found</h1><p>Static assets were not found in <code>public/admin</code>. Build the admin web bundle to enable <code>/admin/</code>.</p></body></html>`;
+            res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+            res.end(req.method === "HEAD" ? undefined : html);
+            return;
+          }
+          sendJson(res, 404, {
+            code: "admin_ui_not_found",
+            message: "Admin UI bundle not found in public/admin.",
+          });
+        };
+
+        if (!publicDir || !NodeFS.existsSync(publicDir)) {
+          sendAdminUiMissing();
+          return;
+        }
+
+        let rootReal;
+        try {
+          rootReal = NodeFS.realpathSync(publicDir);
+        } catch {
+          sendAdminUiMissing();
+          return;
+        }
+
+        let targetFile = null;
+        let isSpaFallback = false;
+
+        if (!relPath) {
+          const indexCandidate = NodePath.join(rootReal, "index.html");
+          if (NodeFS.existsSync(indexCandidate)) {
+            targetFile = indexCandidate;
+            isSpaFallback = true;
+          }
+        } else {
+          const candidate = NodePath.resolve(rootReal, relPath);
+          if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${NodePath.sep}`)) {
+            sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+            return;
+          }
+          let stat = null;
+          let resolvedCandidate = null;
+          try {
+            resolvedCandidate = NodeFS.realpathSync(candidate);
+            if (
+              resolvedCandidate !== rootReal &&
+              !resolvedCandidate.startsWith(`${rootReal}${NodePath.sep}`)
+            ) {
+              sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+              return;
+            }
+            stat = NodeFS.statSync(resolvedCandidate);
+          } catch {
+            stat = null;
+          }
+
+          if (stat && stat.isFile()) {
+            targetFile = resolvedCandidate;
+          } else if (!pathname.startsWith("/admin/assets/") && NodePath.extname(relPath) === "") {
+            const indexCandidate = NodePath.join(rootReal, "index.html");
+            if (NodeFS.existsSync(indexCandidate)) {
+              targetFile = indexCandidate;
+              isSpaFallback = true;
+            }
+          } else {
+            sendJson(res, 404, { code: "not_found", message: `Not found: ${pathname}` });
+            return;
+          }
+        }
+
+        if (!targetFile) {
+          sendAdminUiMissing();
+          return;
+        }
+
+        const fileReal = NodeFS.realpathSync(targetFile);
+        if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}${NodePath.sep}`)) {
+          sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+          return;
+        }
+        const stat = NodeFS.statSync(fileReal);
+        if (!stat.isFile()) {
+          sendAdminUiMissing();
+          return;
+        }
+        const cacheControl =
+          !isSpaFallback && pathname.startsWith("/admin/assets/")
+            ? "public, max-age=31536000, immutable"
+            : fileReal.toLowerCase().endsWith(".html")
+              ? "no-cache"
+              : "public, max-age=300";
+
+        res.writeHead(200, {
+          "Content-Type": contentTypeForFile(fileReal),
+          "Content-Length": String(stat.size),
+          "Cache-Control": cacheControl,
+        });
+        if (req.method === "HEAD" || stat.size === 0) {
+          res.end();
+          return;
+        }
+        await new Promise((resolve, reject) => {
+          const stream = NodeFS.createReadStream(fileReal);
+          stream.on("error", reject);
+          res.on("close", resolve);
+          stream.on("end", resolve);
+          stream.pipe(res);
+        });
+        return;
+      }
+
+      // ─── Admin Console API (/admin/api/*) ──────────────────────────────
+      if (req.method === "GET" && pathname === "/admin/api/overview") {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const scopedUserId = principal.role === "admin" ? null : principal.userId;
+        const stats = store.getOverviewStats({ userId: scopedUserId });
+        const releaseInfo = inspectReleasesDir(releasesDir, store);
+        sendJson(res, 200, {
+          user: {
+            id: principal.userId,
+            username: principal.username,
+            displayName: principal.displayName,
+            role: principal.role,
+          },
+          issuer: origin,
+          counts: {
+            ...stats,
+            releasesCount: releaseInfo.releases.length,
+          },
+        });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/admin/api/environments") {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const scopedUserId = principal.role === "admin" ? null : principal.userId;
+        sendJson(res, 200, {
+          environments: store.listEnvironmentsDetailed(scopedUserId),
+        });
+        return;
+      }
+
+      const adminProbeMatch = /^\/admin\/api\/environments\/([^/]+)\/probe$/.exec(pathname);
+      if (req.method === "POST" && adminProbeMatch) {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const environmentId = decodeURIComponent(adminProbeMatch[1]);
+        const link = store.getEnvironmentLinkById(environmentId);
+        if (!link) {
+          sendJson(res, 404, { code: "not_found", message: "Environment not found." });
+          return;
+        }
+        if (principal.role !== "admin" && link.userId !== principal.userId) {
+          sendJson(res, 403, {
+            code: "forbidden",
+            message: "Not authorized to probe this environment.",
+          });
+          return;
+        }
+        const now = Math.floor(Date.now() / 1000);
+        const nonce = randomToken(18);
+        const healthProof = signEd25519Jwt({
+          privateKeyPem: mintKeys.privateKeyPem,
+          typ: RELAY_HEALTH_REQUEST_TYP,
+          kid: mintKeys.kid,
+          payload: {
+            iss: origin,
+            aud: `t3-env:${environmentId}`,
+            sub: principal.userId,
+            jti: NodeCrypto.randomUUID(),
+            iat: now,
+            exp: now + 60,
+            environmentId,
+            nonce,
+            scope: ["environment:status"],
+          },
+        });
+        const healthUrl = `${link.httpBaseUrl.replace(/\/+$/u, "")}/api/t3-connect/health`;
+        const startedAt = Date.now();
+        try {
+          const resp = await callEnvironmentEndpoint(healthUrl, { proof: healthProof });
+          const latencyMs = Date.now() - startedAt;
+          if (!resp.ok || !resp.json || typeof resp.json.proof !== "string") {
+            const checkedAt = new Date().toISOString();
+            recordAudit({
+              category: "connect",
+              event: "status",
+              outcome: "fail",
+              userId: principal.userId,
+              username: principal.username,
+              ip,
+              target: link.label,
+              detail: `origin_unreachable HTTP ${resp.status} (${latencyMs}ms)`,
+            });
+            sendJson(res, 200, {
+              environmentId,
+              status: "offline",
+              latencyMs,
+              checkedAt,
+              error: `Environment health returned HTTP ${resp.status}`,
+              endpointFailure: "origin_unreachable",
+            });
+            return;
+          }
+          const verified = verifyEd25519Jwt({
+            token: resp.json.proof,
+            publicKeyPem: link.environmentPublicKey,
+            expectedTyp: RELAY_HEALTH_RESPONSE_TYP,
+            expectedIssuer: `t3-env:${environmentId}`,
+            expectedAudience: origin,
+            maxTokenAgeSeconds: 300,
+          });
+          if (
+            verified.payload.environmentId !== environmentId ||
+            verified.payload.requestNonce !== nonce ||
+            verified.payload.status !== "online"
+          ) {
+            throw new Error("Health proof mismatch");
+          }
+          const checkedAt = resp.json.checkedAt || new Date().toISOString();
+          recordAudit({
+            category: "connect",
+            event: "status",
+            outcome: "ok",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: link.label,
+            detail: `online (${latencyMs}ms, ${link.httpBaseUrl})`,
+          });
+          sendJson(res, 200, {
+            environmentId,
+            status: "online",
+            latencyMs,
+            checkedAt,
+            ...(resp.json.descriptor ? { descriptor: resp.json.descriptor } : {}),
+          });
+        } catch (err) {
+          const latencyMs = Date.now() - startedAt;
+          const failure = classifyEndpointError(err);
+          const checkedAt = new Date().toISOString();
+          recordAudit({
+            category: "connect",
+            event: "status",
+            outcome: "fail",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: link.label,
+            detail: `${failure} (${latencyMs}ms): ${err?.message || "unreachable"}`,
+          });
+          sendJson(res, 200, {
+            environmentId,
+            status: "offline",
+            latencyMs,
+            checkedAt,
+            error: err?.message || "Could not reach environment",
+            endpointFailure: failure,
+          });
+        }
+        return;
+      }
+
+      const adminDeleteEnvMatch = /^\/admin\/api\/environments\/([^/]+)$/.exec(pathname);
+      if (req.method === "DELETE" && adminDeleteEnvMatch) {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const environmentId = decodeURIComponent(adminDeleteEnvMatch[1]);
+        const link = store.getEnvironmentLinkById(environmentId);
+        if (!link) {
+          sendJson(res, 404, { code: "not_found", message: "Environment not found." });
+          return;
+        }
+        if (principal.role !== "admin" && link.userId !== principal.userId) {
+          sendJson(res, 403, {
+            code: "forbidden",
+            message: "Not authorized to unlink this environment.",
+          });
+          return;
+        }
+        store.deleteEnvironmentLinkById(
+          environmentId,
+          principal.role === "admin" ? null : principal.userId,
+        );
+        recordAudit({
+          category: "env",
+          event: "unlink",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: link.label,
+          detail: environmentId,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/admin/api/devices") {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const scopedUserId = principal.role === "admin" ? null : principal.userId;
+        sendJson(res, 200, {
+          devices: store.listMobileDevicesDetailed(scopedUserId),
+        });
+        return;
+      }
+
+      const adminDeleteDeviceMatch = /^\/admin\/api\/devices\/([^/]+)\/([^/]+)$/.exec(pathname);
+      if (req.method === "DELETE" && adminDeleteDeviceMatch) {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const targetUserId = decodeURIComponent(adminDeleteDeviceMatch[1]);
+        const deviceId = decodeURIComponent(adminDeleteDeviceMatch[2]);
+        if (principal.role !== "admin" && targetUserId !== principal.userId) {
+          sendJson(res, 403, {
+            code: "forbidden",
+            message: "Not authorized to unregister another user's device.",
+          });
+          return;
+        }
+        const removed = store.deleteMobileDevice(targetUserId, deviceId);
+        if (!removed) {
+          sendJson(res, 404, { code: "not_found", message: "Device not found." });
+          return;
+        }
+        recordAudit({
+          category: "device",
+          event: "unregister",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: deviceId,
+          detail: targetUserId !== principal.userId ? `owner=${targetUserId}` : null,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/admin/api/sessions") {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const scopedUserId = principal.role === "admin" ? null : principal.userId;
+        sendJson(res, 200, {
+          sessions: store.listActiveSessions(scopedUserId),
+        });
+        return;
+      }
+
+      const adminDeleteSessionMatch = /^\/admin\/api\/sessions\/([^/]+)$/.exec(pathname);
+      if (req.method === "DELETE" && adminDeleteSessionMatch) {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const sessionId = decodeURIComponent(adminDeleteSessionMatch[1]);
+        const scopedUserId = principal.role === "admin" ? null : principal.userId;
+        const revoked = store.revokeSessionById(sessionId, scopedUserId);
+        if (!revoked) {
+          sendJson(res, 404, { code: "not_found", message: "Session not found." });
+          return;
+        }
+        recordAudit({
+          category: "auth",
+          event: "session_revoke",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: revoked.session.deviceLabel || sessionId,
+          detail: `session=${sessionId} owner=${revoked.session.username}`,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/admin/api/logs") {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const category = parsedUrl.searchParams.get("category") || "all";
+        const outcome = parsedUrl.searchParams.get("outcome") || "all";
+        const q = parsedUrl.searchParams.get("q") || "";
+        const requestedUserId = parsedUrl.searchParams.get("userId") || null;
+        const userId = principal.role === "admin" ? requestedUserId : principal.userId;
+        const limit = Math.max(
+          1,
+          Math.min(500, Number(parsedUrl.searchParams.get("limit") || "50") || 50),
+        );
+        const offset = Math.max(0, Number(parsedUrl.searchParams.get("offset") || "0") || 0);
+        sendJson(res, 200, store.queryAuditLogs({ category, outcome, q, userId, limit, offset }));
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/admin/api/logs/export") {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const format = String(parsedUrl.searchParams.get("format") || "csv").toLowerCase();
+        if (format !== "csv" && format !== "json") {
+          sendJson(res, 400, {
+            code: "invalid_format",
+            message: "Format must be 'csv' or 'json'.",
+          });
+          return;
+        }
+        const category = parsedUrl.searchParams.get("category") || "all";
+        const outcome = parsedUrl.searchParams.get("outcome") || "all";
+        const q = parsedUrl.searchParams.get("q") || "";
+        const requestedUserId = parsedUrl.searchParams.get("userId") || null;
+        const userId = principal.role === "admin" ? requestedUserId : principal.userId;
+        const limit = Math.max(
+          1,
+          Math.min(5000, Number(parsedUrl.searchParams.get("limit") || "5000") || 5000),
+        );
+        const result = store.queryAuditLogs({ category, outcome, q, userId, limit, offset: 0 });
+        if (format === "json") {
+          const payload = JSON.stringify(
+            {
+              exportedAt: new Date().toISOString(),
+              total: result.total,
+              count: result.logs.length,
+              logs: result.logs,
+            },
+            null,
+            2,
+          );
+          res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": String(Buffer.byteLength(payload)),
+            "Content-Disposition": 'attachment; filename="t3-relay-logs.json"',
+            "Cache-Control": "no-store",
+            ...CORS_HEADERS,
+          });
+          res.end(payload);
+          return;
+        }
+        const csv = formatAuditLogsCsv(result.logs);
+        res.writeHead(200, {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Length": String(Buffer.byteLength(csv)),
+          "Content-Disposition": 'attachment; filename="t3-relay-logs.csv"',
+          "Cache-Control": "no-store",
+          ...CORS_HEADERS,
+        });
+        res.end(csv);
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/admin/api/users") {
+        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
+        if (!principal) return;
+        sendJson(res, 200, { users: store.listUsersDetailed() });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/admin/api/users") {
+        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
+        if (!principal) return;
+        const body = await readParsedBody(req);
+        try {
+          const created = store.createUser({
+            username: body.username,
+            password: body.password,
+            displayName: body.displayName,
+            role: body.role || "user",
+          });
+          recordAudit({
+            category: "auth",
+            event: "user_create",
+            outcome: "ok",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: created.username,
+            detail: `role=${created.role}`,
+          });
+          sendJson(res, 201, { user: created });
+        } catch (err) {
+          const msg = String(err?.message || "Failed to create user");
+          if (msg.includes("UNIQUE")) {
+            sendJson(res, 409, { code: "user_exists", message: "Username already exists." });
+          } else {
+            sendJson(res, 400, { code: "invalid_request", message: msg });
+          }
+        }
+        return;
+      }
+
+      const adminUserPasswordMatch = /^\/admin\/api\/users\/([^/]+)\/password$/.exec(pathname);
+      if (req.method === "POST" && adminUserPasswordMatch) {
+        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
+        if (!principal) return;
+        const targetUserId = decodeURIComponent(adminUserPasswordMatch[1]);
+        const existing = store.getUserById(targetUserId);
+        if (!existing) {
+          sendJson(res, 404, { code: "not_found", message: "User not found." });
+          return;
+        }
+        const body = await readParsedBody(req);
+        try {
+          store.updatePasswordByUserId(targetUserId, body.newPassword || "");
+        } catch (err) {
+          sendJson(res, 400, { code: "invalid_password", message: err.message });
+          return;
+        }
+        recordAudit({
+          category: "auth",
+          event: "password_reset",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: existing.username,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const adminUserMatch = /^\/admin\/api\/users\/([^/]+)$/.exec(pathname);
+      if (req.method === "PATCH" && adminUserMatch) {
+        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
+        if (!principal) return;
+        const targetUserId = decodeURIComponent(adminUserMatch[1]);
+        const existing = store.getUserById(targetUserId);
+        if (!existing) {
+          sendJson(res, 404, { code: "not_found", message: "User not found." });
+          return;
+        }
+        const body = await readParsedBody(req);
+        if (targetUserId === principal.userId) {
+          if (body.role !== undefined && String(body.role).trim().toLowerCase() !== "admin") {
+            sendJson(res, 400, {
+              code: "cannot_demote_self",
+              message: "Cannot demote your own admin account.",
+            });
+            return;
+          }
+          if (body.disabled === true) {
+            sendJson(res, 400, {
+              code: "cannot_disable_self",
+              message: "Cannot disable your own account.",
+            });
+            return;
+          }
+        }
+        try {
+          const updated = store.updateUser(targetUserId, {
+            displayName: body.displayName,
+            role: body.role,
+            disabled: body.disabled,
+          });
+          const changes = [
+            body.displayName !== undefined ? `displayName=${updated.displayName}` : null,
+            body.role !== undefined ? `role=${updated.role}` : null,
+            body.disabled !== undefined ? `disabled=${updated.disabled}` : null,
+          ].filter(Boolean);
+          recordAudit({
+            category: "auth",
+            event: "user_update",
+            outcome: "ok",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: updated.username,
+            detail: changes.join(" ") || null,
+          });
+          sendJson(res, 200, { user: updated });
+        } catch (err) {
+          sendJson(res, 400, { code: "invalid_request", message: err.message });
+        }
+        return;
+      }
+
+      if (req.method === "DELETE" && adminUserMatch) {
+        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
+        if (!principal) return;
+        const targetUserId = decodeURIComponent(adminUserMatch[1]);
+        if (targetUserId === principal.userId) {
+          sendJson(res, 400, {
+            code: "cannot_delete_self",
+            message: "Cannot delete your own account.",
+          });
+          return;
+        }
+        const existing = store.getUserById(targetUserId);
+        if (!existing) {
+          sendJson(res, 404, { code: "not_found", message: "User not found." });
+          return;
+        }
+        try {
+          store.deleteUserById(targetUserId);
+        } catch (err) {
+          sendJson(res, 400, { code: "invalid_request", message: err.message });
+          return;
+        }
+        recordAudit({
+          category: "auth",
+          event: "user_delete",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: existing.username,
+          detail: targetUserId,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/admin/api/releases") {
+        const principal = requireAdminApiPrincipal(req, res);
+        if (!principal) return;
+        const info = inspectReleasesDir(releasesDir, store);
+        sendJson(res, 200, {
+          enabled: info.enabled,
+          canDelete: principal.role === "admin",
+          totalSizeBytes: info.totalSizeBytes,
+          releases: info.releases,
+          feeds: info.feeds,
+        });
+        return;
+      }
+
+      const adminDeleteReleaseMatch = /^\/admin\/api\/releases\/([^/]+)$/.exec(pathname);
+      if (req.method === "DELETE" && adminDeleteReleaseMatch) {
+        const principal = requireAdminApiPrincipal(req, res, { adminOnly: true });
+        if (!principal) return;
+        if (!releasesDir || !NodeFS.existsSync(releasesDir)) {
+          sendJson(res, 404, {
+            code: "releases_disabled",
+            message: "Releases directory is not configured.",
+          });
+          return;
+        }
+        let fileName;
+        try {
+          fileName = decodeURIComponent(adminDeleteReleaseMatch[1]);
+        } catch {
+          sendJson(res, 400, { code: "invalid_filename", message: "Invalid filename encoding." });
+          return;
+        }
+        if (
+          !fileName ||
+          fileName === "." ||
+          fileName === ".." ||
+          fileName.startsWith(".") ||
+          fileName.includes("/") ||
+          fileName.includes("\\") ||
+          fileName.includes("..") ||
+          fileName.includes("\0")
+        ) {
+          sendJson(res, 400, { code: "invalid_filename", message: "Invalid release filename." });
+          return;
+        }
+
+        const rootReal = NodeFS.realpathSync(releasesDir);
+        const fullPath = NodePath.join(rootReal, fileName);
+        let lst;
+        try {
+          lst = NodeFS.lstatSync(fullPath);
+        } catch {
+          sendJson(res, 404, { code: "not_found", message: `Release file not found: ${fileName}` });
+          return;
+        }
+        if (lst.isSymbolicLink()) {
+          sendJson(res, 403, {
+            code: "protected_file",
+            message: "Cannot delete symlinked release pointer.",
+          });
+          return;
+        }
+        if (!lst.isFile()) {
+          sendJson(res, 400, {
+            code: "invalid_filename",
+            message: "Target is not a regular file.",
+          });
+          return;
+        }
+        const targetReal = NodeFS.realpathSync(fullPath);
+        if (!targetReal.startsWith(`${rootReal}${NodePath.sep}`)) {
+          sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+          return;
+        }
+        if (isFeedFileName(fileName)) {
+          sendJson(res, 403, {
+            code: "protected_file",
+            message: "Cannot delete release feed or index file.",
+          });
+          return;
+        }
+
+        const info = inspectReleasesDir(releasesDir, store);
+        if (info.protectedMap.has(fileName)) {
+          sendJson(res, 403, {
+            code: "protected_release",
+            message: `Cannot delete active latest release: ${fileName}`,
+          });
+          return;
+        }
+
+        const toDelete = [fileName];
+        const blockmapName = `${fileName}.blockmap`;
+        if (info.regularFiles.has(blockmapName) && !info.symlinkNames.has(blockmapName)) {
+          toDelete.push(blockmapName);
+        }
+        if (fileName.toLowerCase().endsWith(".dmg")) {
+          const zipName = `${fileName.slice(0, -4)}.zip`;
+          if (info.regularFiles.has(zipName) && !info.symlinkNames.has(zipName)) {
+            toDelete.push(zipName);
+            const zipBlockmap = `${zipName}.blockmap`;
+            if (info.regularFiles.has(zipBlockmap) && !info.symlinkNames.has(zipBlockmap)) {
+              toDelete.push(zipBlockmap);
+            }
+          }
+        }
+
+        for (const candidateName of toDelete) {
+          if (info.protectedMap.has(candidateName)) {
+            sendJson(res, 403, {
+              code: "protected_release",
+              message: `Cannot delete active latest companion artifact: ${candidateName}`,
+            });
+            return;
+          }
+        }
+
+        const deleted = [];
+        for (const candidateName of toDelete) {
+          const candidatePath = NodePath.join(rootReal, candidateName);
+          try {
+            const candidateLstat = NodeFS.lstatSync(candidatePath);
+            if (candidateLstat.isFile() && !candidateLstat.isSymbolicLink()) {
+              NodeFS.unlinkSync(candidatePath);
+              deleted.push(candidateName);
+            }
+          } catch {
+            // Skip if already removed
+          }
+        }
+
+        recordAudit({
+          category: "release",
+          event: "delete",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: fileName,
+          detail: deleted.join(", "),
+        });
+        sendJson(res, 200, { ok: true, deleted });
+        return;
+      }
+
       // ─── Self-hosted Releases & Update Feed (with update/download audit logs) ───
-      if (releasesDir && (req.method === "GET" || req.method === "HEAD") && (pathname === "/releases" || pathname.startsWith("/releases/"))) {
+      if (
+        releasesDir &&
+        (req.method === "GET" || req.method === "HEAD") &&
+        (pathname === "/releases" || pathname.startsWith("/releases/"))
+      ) {
         if (pathname === "/releases") {
           res.writeHead(308, { Location: "/releases/" });
           res.end();
@@ -410,7 +1563,10 @@ export function createSelfHostedRelayServer(options = {}) {
         let end = totalSize - 1;
         let statusCode = 200;
         if (rangeHeader.startsWith("bytes=") && totalSize > 0) {
-          const [rawStart, rawEnd] = rangeHeader.slice(6).split("-").map((s) => s.trim());
+          const [rawStart, rawEnd] = rangeHeader
+            .slice(6)
+            .split("-")
+            .map((s) => s.trim());
           const parsedStart = rawStart === "" ? totalSize - Number(rawEnd) : Number(rawStart);
           const parsedEnd = rawEnd === "" ? totalSize - 1 : Number(rawEnd);
           if (
@@ -619,6 +1775,7 @@ export function createSelfHostedRelayServer(options = {}) {
             id: principal.userId,
             username: principal.username,
             displayName: principal.displayName,
+            role: principal.role,
           },
         });
         return;
@@ -1387,10 +2544,12 @@ if (isMain) {
   const port = Number(process.env.PORT || "8787");
   const dbPath = process.env.DB_PATH || NodePath.resolve(process.cwd(), "data/relay.sqlite");
   const releasesDir = process.env.RELEASES_DIR || undefined;
+  const publicDir = process.env.PUBLIC_DIR || undefined;
   const issuer = process.env.RELAY_PUBLIC_URL || undefined;
   const instance = createSelfHostedRelayServer({
     dbPath,
     releasesDir,
+    publicDir,
     issuer,
     initUsername: process.env.INIT_USERNAME,
     initPassword: process.env.INIT_PASSWORD,

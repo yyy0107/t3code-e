@@ -22,7 +22,7 @@ services:
       INIT_DISPLAY_NAME: "${INIT_DISPLAY_NAME:-}"
     volumes:
       - "${RELAY_DATA_DIR:-./data}:/data"
-      - "${RELEASES_DIR:-./releases}:/releases:ro"
+      - "${RELEASES_DIR:-./releases}:/releases:rw"
     healthcheck:
       test:
         [

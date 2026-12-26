@@ -284,6 +284,9 @@ export const lintIgnorePatterns = [
   ".repos",
   ".repos/**",
   "infra/task-cache/vendor/**",
+  "infra/self-hosted-relay/public/**",
+  "infra/self-hosted-relay/web/**",
+  "relay-deploy/public/**",
   "dist",
   "dist-electron",
   "node_modules",
@@ -401,6 +404,9 @@ export default defineConfig({
     ignorePatterns: [
       ".repos/**",
       "infra/task-cache/vendor/**",
+      "infra/self-hosted-relay/public/**",
+      "infra/self-hosted-relay/web/**",
+      "relay-deploy/public/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
       ".alchemy",
