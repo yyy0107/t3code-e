@@ -24,8 +24,10 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  hasMacPasskeySigningConfiguration,
   packWindowsServerAsar,
   pruneOnnxBindings,
+  renderMacBaseEntitlements,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
@@ -1030,6 +1032,34 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       /<key>com\.apple\.developer\.web-browser\.public-key-credential<\/key>\s*<true\/>/u,
     );
   });
+
+  it.effect(
+    "supports signed macOS builds with a local certificate without passkey provisioning",
+    () =>
+      Effect.gen(function* () {
+        assert.isFalse(hasMacPasskeySigningConfiguration({}));
+        assert.isTrue(hasMacPasskeySigningConfiguration({ T3CODE_APPLE_TEAM_ID: "ABC1234567" }));
+        assert.isTrue(
+          hasMacPasskeySigningConfiguration({
+            T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
+          }),
+        );
+
+        const baseEntitlements = renderMacBaseEntitlements();
+        assert.include(baseEntitlements, "<key>com.apple.security.cs.allow-jit</key>");
+        assert.include(baseEntitlements, "<key>com.apple.security.device.audio-input</key>");
+        assert.notInclude(baseEntitlements, "com.apple.application-identifier");
+        assert.notInclude(baseEntitlements, "com.apple.developer.associated-domains");
+
+        const macConfig = yield* createBuildConfig("mac", "dmg", "1.2.3", true, false, undefined, {
+          entitlementsPath: "/tmp/entitlements.mac.plist",
+        }).pipe(Effect.map((config) => config.mac as Record<string, unknown>));
+
+        assert.match(macConfig.sign as string, /scripts[\\/]sign-macos\.ts$/);
+        assert.equal(macConfig.entitlements, "/tmp/entitlements.mac.plist");
+        assert.notProperty(macConfig, "provisioningProfile");
+      }),
+  );
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {
