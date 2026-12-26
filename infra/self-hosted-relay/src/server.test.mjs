@@ -287,6 +287,23 @@ NodeTest.test("token-only auth, rotation, logout, and shared pool across two cli
     const loginB = await loginBRes.json();
     const bearerB = loginB.accessToken;
 
+    // Browser Effect HttpClient sends b3 + traceparent on traced relay requests
+    const preflightRes = await fetch(`${relayOrigin}/v1/environments`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://localhost:5173",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization, b3, traceparent",
+      },
+    });
+    NodeAssert.equal(preflightRes.status, 204);
+    const allowedHeaders = (preflightRes.headers.get("access-control-allow-headers") || "")
+      .toLowerCase()
+      .split(",")
+      .map((header) => header.trim());
+    NodeAssert.ok(allowedHeaders.includes("b3"));
+    NodeAssert.ok(allowedHeaders.includes("traceparent"));
+
     // Client B sees the SAME linked host, mobile devices, and both sessions
     const listEnvsB = await (
       await fetch(`${relayOrigin}/v1/environments`, {
@@ -628,10 +645,14 @@ NodeTest.test(
       });
       NodeAssert.match(envOut, /Legacy Host\t.*\tenv_legacy_host/);
 
-      const logsOut = NodeChildProcess.execFileSync(process.execPath, [cliPath, "logs", "all", "10"], {
-        env: { ...process.env, DB_PATH: dbPath },
-        encoding: "utf8",
-      });
+      const logsOut = NodeChildProcess.execFileSync(
+        process.execPath,
+        [cliPath, "logs", "all", "10"],
+        {
+          env: { ...process.env, DB_PATH: dbPath },
+          encoding: "utf8",
+        },
+      );
       NodeAssert.match(logsOut, /auth\.login/);
 
       // Verify CLI-updated token works
@@ -895,7 +916,9 @@ NodeTest.test(
       const csvBuf = Buffer.from(await csvRes.arrayBuffer());
       NodeAssert.deepEqual(Array.from(csvBuf.subarray(0, 3)), [0xef, 0xbb, 0xbf]);
       const csvText = csvBuf.toString("utf8");
-      NodeAssert.ok(csvText.startsWith("\uFEFFid,createdAt,category,event,outcome,ip,target,detail"));
+      NodeAssert.ok(
+        csvText.startsWith("\uFEFFid,createdAt,category,event,outcome,ip,target,detail"),
+      );
       NodeAssert.ok(csvText.includes('"Host, ""Alpha"""'));
       NodeAssert.ok(csvText.includes('"line1, 100%_check"'));
 
