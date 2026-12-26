@@ -1,0 +1,40 @@
+services:
+  t3-relay:
+    image: ${RELAY_IMAGE:-t3-self-hosted-relay:latest}
+    build:
+      context: ${RELAY_BUILD_CONTEXT:-http://47.100.0.130/releases/t3-self-hosted-relay.tar.gz}
+      dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-m.daocloud.io/docker.io/library/node:24-alpine}
+    container_name: ${RELAY_CONTAINER_NAME:-t3-self-hosted-relay}
+    restart: unless-stopped
+    ports:
+      - "${RELAY_BIND_HOST:-0.0.0.0}:${RELAY_PORT:-8787}:8787"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      DB_PATH: "/data/relay.sqlite"
+      TZ: "${TZ:-Asia/Shanghai}"
+      RELAY_PUBLIC_URL: "${RELAY_PUBLIC_URL:-}"
+      INIT_USERNAME: "${INIT_USERNAME:-}"
+      INIT_PASSWORD: "${INIT_PASSWORD:-}"
+      INIT_DISPLAY_NAME: "${INIT_DISPLAY_NAME:-}"
+    volumes:
+      - "${RELAY_DATA_DIR:-./data}:/data"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
