@@ -81,6 +81,7 @@ export class RelayStore {
         provider_kind TEXT NOT NULL,
         environment_public_key TEXT NOT NULL,
         environment_credential_hash TEXT NOT NULL,
+        relay_issuer TEXT,
         hold_webhooks_while_offline INTEGER NOT NULL DEFAULT 0,
         live_activities_enabled INTEGER NOT NULL DEFAULT 0,
         linked_at TEXT NOT NULL,
@@ -124,6 +125,10 @@ export class RelayStore {
     const userCols = this.db.prepare("PRAGMA table_info(users)").all();
     if (!userCols.some((col) => col.name === "role")) {
       this.db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';");
+    }
+    const envCols = this.db.prepare("PRAGMA table_info(environment_links)").all();
+    if (!envCols.some((col) => col.name === "relay_issuer")) {
+      this.db.exec("ALTER TABLE environment_links ADD COLUMN relay_issuer TEXT;");
     }
   }
 
@@ -557,6 +562,7 @@ export class RelayStore {
     wsBaseUrl,
     providerKind,
     environmentPublicKey,
+    relayIssuer = null,
   }) {
     const existing = this.getEnvironmentLinkById(environmentId);
     if (existing && existing.userId !== userId) {
@@ -565,12 +571,14 @@ export class RelayStore {
     const environmentCredential = `t3env_${randomToken(32)}`;
     const credentialHash = sha256Hex(environmentCredential);
     const now = new Date().toISOString();
+    const normalizedIssuer = relayIssuer ? String(relayIssuer).replace(/\/+$/u, "") : null;
     if (existing) {
       this.db
         .prepare(
           `UPDATE environment_links
            SET label = ?, http_base_url = ?, ws_base_url = ?, provider_kind = ?,
-               environment_public_key = ?, environment_credential_hash = ?, updated_at = ?
+               environment_public_key = ?, environment_credential_hash = ?,
+               relay_issuer = COALESCE(?, relay_issuer), updated_at = ?
            WHERE environment_id = ?`,
         )
         .run(
@@ -580,6 +588,7 @@ export class RelayStore {
           providerKind,
           environmentPublicKey,
           credentialHash,
+          normalizedIssuer,
           now,
           environmentId,
         );
@@ -588,8 +597,8 @@ export class RelayStore {
         .prepare(
           `INSERT INTO environment_links (
              environment_id, user_id, label, http_base_url, ws_base_url, provider_kind,
-             environment_public_key, environment_credential_hash, linked_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             environment_public_key, environment_credential_hash, relay_issuer, linked_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           environmentId,
@@ -600,6 +609,7 @@ export class RelayStore {
           providerKind,
           environmentPublicKey,
           credentialHash,
+          normalizedIssuer,
           now,
           now,
         );
@@ -611,7 +621,7 @@ export class RelayStore {
     const row = this.db
       .prepare(
         `SELECT environment_id, user_id, label, http_base_url, ws_base_url, provider_kind,
-                environment_public_key, environment_credential_hash,
+                environment_public_key, environment_credential_hash, relay_issuer,
                 hold_webhooks_while_offline, live_activities_enabled, linked_at, updated_at
          FROM environment_links WHERE environment_id = ?`,
       )
@@ -626,6 +636,7 @@ export class RelayStore {
       providerKind: row.provider_kind,
       environmentPublicKey: row.environment_public_key,
       environmentCredentialHash: row.environment_credential_hash,
+      relayIssuer: row.relay_issuer || null,
       holdWebhooksWhileOffline: row.hold_webhooks_while_offline === 1,
       liveActivitiesEnabled: row.live_activities_enabled === 1,
       linkedAt: row.linked_at,

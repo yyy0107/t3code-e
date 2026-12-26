@@ -916,12 +916,13 @@ export function createSelfHostedRelayServer(options = {}) {
         }
         const now = Math.floor(Date.now() / 1000);
         const nonce = randomToken(18);
+        const hostIssuer = link.relayIssuer || origin;
         const healthProof = signEd25519Jwt({
           privateKeyPem: mintKeys.privateKeyPem,
           typ: RELAY_HEALTH_REQUEST_TYP,
           kid: mintKeys.kid,
           payload: {
-            iss: origin,
+            iss: hostIssuer,
             aud: `t3-env:${environmentId}`,
             sub: principal.userId,
             jti: NodeCrypto.randomUUID(),
@@ -964,7 +965,7 @@ export function createSelfHostedRelayServer(options = {}) {
             publicKeyPem: link.environmentPublicKey,
             expectedTyp: RELAY_HEALTH_RESPONSE_TYP,
             expectedIssuer: `t3-env:${environmentId}`,
-            expectedAudience: origin,
+            expectedAudience: hostIssuer,
             maxTokenAgeSeconds: 300,
           });
           if (
@@ -2080,6 +2081,7 @@ export function createSelfHostedRelayServer(options = {}) {
           wsBaseUrl: endpoint.wsBaseUrl,
           providerKind: endpoint.providerKind,
           environmentPublicKey: envPublicKey,
+          relayIssuer: origin,
         });
         if (!saved.ok) {
           sendJson(res, 400, {
@@ -2169,12 +2171,13 @@ export function createSelfHostedRelayServer(options = {}) {
         };
         const now = Math.floor(Date.now() / 1000);
         const nonce = randomToken(18);
+        const hostIssuer = link.relayIssuer || origin;
         const healthProof = signEd25519Jwt({
           privateKeyPem: mintKeys.privateKeyPem,
           typ: RELAY_HEALTH_REQUEST_TYP,
           kid: mintKeys.kid,
           payload: {
-            iss: origin,
+            iss: hostIssuer,
             aud: `t3-env:${environmentId}`,
             sub: principal.userId,
             jti: NodeCrypto.randomUUID(),
@@ -2206,7 +2209,7 @@ export function createSelfHostedRelayServer(options = {}) {
             publicKeyPem: link.environmentPublicKey,
             expectedTyp: RELAY_HEALTH_RESPONSE_TYP,
             expectedIssuer: `t3-env:${environmentId}`,
-            expectedAudience: origin,
+            expectedAudience: hostIssuer,
             maxTokenAgeSeconds: 300,
           });
           if (
@@ -2289,12 +2292,13 @@ export function createSelfHostedRelayServer(options = {}) {
         }
         const now = Math.floor(Date.now() / 1000);
         const nonce = randomToken(18);
+        const hostIssuer = link.relayIssuer || origin;
         const mintProof = signEd25519Jwt({
           privateKeyPem: mintKeys.privateKeyPem,
           typ: RELAY_MINT_REQUEST_TYP,
           kid: mintKeys.kid,
           payload: {
-            iss: origin,
+            iss: hostIssuer,
             aud: `t3-env:${environmentId}`,
             sub: principal.userId,
             jti: NodeCrypto.randomUUID(),
@@ -2327,7 +2331,7 @@ export function createSelfHostedRelayServer(options = {}) {
             publicKeyPem: link.environmentPublicKey,
             expectedTyp: RELAY_MINT_RESPONSE_TYP,
             expectedIssuer: `t3-env:${environmentId}`,
-            expectedAudience: origin,
+            expectedAudience: hostIssuer,
             maxTokenAgeSeconds: 300,
           });
           if (
@@ -2545,7 +2549,7 @@ if (isMain) {
   const dbPath = process.env.DB_PATH || NodePath.resolve(process.cwd(), "data/relay.sqlite");
   const releasesDir = process.env.RELEASES_DIR || undefined;
   const publicDir = process.env.PUBLIC_DIR || undefined;
-  const issuer = process.env.RELAY_PUBLIC_URL || undefined;
+  const issuer = process.env.RELAY_PUBLIC_URL || process.env.PUBLIC_URL || undefined;
   const instance = createSelfHostedRelayServer({
     dbPath,
     releasesDir,
