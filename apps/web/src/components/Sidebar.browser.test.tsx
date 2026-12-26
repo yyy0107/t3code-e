@@ -11,6 +11,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
@@ -1893,5 +1894,119 @@ describe("sidebar project folder pagination", () => {
     await act(() => folderButton().click());
     expect(folderRows()).toBe(5);
     expect(moreButton()?.textContent).toBe("Show 5 more");
+  });
+});
+
+describe("sidebar project folders", () => {
+  it("keeps project folder order fixed and draggable while reordering threads inside each project", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarProjectSortOrder: "updated_at",
+    });
+
+    const previousUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previousUiState, true));
+    useUiStateStore.setState({
+      projectOrder: [],
+      sidebarProjectScopeKeys: [],
+      projectExpandedById: {},
+    });
+
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const alphaThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: ThreadId.make("alpha-1"),
+      title: "Alpha thread",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T01:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-01-01T01:00:00.000Z",
+    });
+    const betaOlder = makeThreadFixture({
+      environmentId: beta.environmentId,
+      projectId: beta.id,
+      id: ThreadId.make("beta-older"),
+      title: "Beta older",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T02:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-01-01T02:00:00.000Z",
+    });
+    const betaNewer = makeThreadFixture({
+      environmentId: beta.environmentId,
+      projectId: beta.id,
+      id: ThreadId.make("beta-newer"),
+      title: "Beta newer",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T03:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-01-01T03:00:00.000Z",
+    });
+
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T04:00");
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([alphaThread, betaOlder, betaNewer]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    const ui = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+
+    const folderButtons = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="sidebar-project-folder"] > button[data-project-folder]',
+        ),
+      );
+    const folderNames = () =>
+      folderButtons().map((button) => button.querySelector("span.truncate")?.textContent?.trim());
+    const threadsInFolder = (folderKey: string) =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>(
+          `[data-sidebar-parent="folder:${CSS.escape(folderKey)}"]`,
+        ),
+      ).map((row) => row.textContent?.trim());
+
+    await expect.poll(folderNames).toEqual(["alpha", "beta"]);
+    expect(folderButtons().every((button) => button.draggable)).toBe(true);
+
+    const betaFolderKey = folderButtons()[1]!.dataset.projectFolder!;
+    expect(threadsInFolder(betaFolderKey).map((text) => text?.includes("Beta newer"))).toEqual([
+      true,
+      false,
+    ]);
+
+    const betaOlderUpdated = {
+      ...betaOlder,
+      updatedAt: "2026-01-01T05:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-01-01T05:00:00.000Z",
+    };
+    vi.mocked(useQuietThreadShells).mockReturnValue([alphaThread, betaOlderUpdated, betaNewer]);
+    await screen.rerender(ui());
+
+    await expect.poll(folderNames).toEqual(["alpha", "beta"]);
+    expect(threadsInFolder(betaFolderKey).map((text) => text?.includes("Beta older"))).toEqual([
+      true,
+      false,
+    ]);
+
+    await act(() =>
+      useUiStateStore.setState({
+        projectOrder: [getProjectOrderKey(beta), getProjectOrderKey(alpha)],
+      }),
+    );
+    await expect.poll(folderNames).toEqual(["beta", "alpha"]);
   });
 });

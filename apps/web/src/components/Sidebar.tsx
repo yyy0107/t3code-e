@@ -1109,9 +1109,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
-  const manualProjectOrder = useClientSettings(
-    (settings) => settings.sidebarProjectSortOrder === "manual",
-  );
+  // Keep sidebar project folders in fixed manual order; only threads inside each folder reorder by time.
+  const folderProjectGroups = useSidebarProjectGroups(excludedEnvironmentIds, {
+    sortOrder: "manual",
+    enabled: boringSidebarEnabled,
+  });
+  const folderScopeGroups = pickableProjectGroups(folderProjectGroups);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const groupTintEnabled = useClientSettings((settings) => settings.sidebarThreadGroupTint);
   const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
@@ -1411,15 +1414,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const draggedProject =
     draggedProjectKey === null
       ? undefined
-      : projectGroups.find((group) => group.projectKey === draggedProjectKey);
+      : folderProjectGroups.find((group) => group.projectKey === draggedProjectKey);
   const dropProject = useStableCallback((target: SidebarProjectSnapshot) => {
     if (!draggedProject) return;
     useUiStateStore
       .getState()
       .reorderProjects(
-        projectGroups,
-        projectGroups.indexOf(draggedProject),
-        projectGroups.indexOf(target),
+        folderProjectGroups,
+        folderProjectGroups.indexOf(draggedProject),
+        folderProjectGroups.indexOf(target),
       );
     setDraggedProjectKey(null);
   });
@@ -1544,8 +1547,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
+          [...folderScopeGroups, ...folderProjectGroups.filter((project) => project.archived)]
+        : folderScopeGroups.filter((group) => projectScopeKeys.includes(group.projectKey))
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
@@ -4329,7 +4332,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
-                              onDragProject={manualProjectOrder ? setDraggedProjectKey : undefined}
+                              onDragProject={setDraggedProjectKey}
                               draggedProject={draggedProject}
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}

@@ -35,7 +35,9 @@ const DEFAULT_PUBLIC_DIR = NodePath.resolve(
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, DPoP, Content-Type, X-T3-Trace-Id",
+  "Access-Control-Allow-Headers":
+    "Authorization, DPoP, Content-Type, X-T3-Trace-Id, b3, traceparent, tracestate",
+  "Access-Control-Expose-Headers": "traceparent, www-authenticate",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -141,16 +143,9 @@ function escapeCsvCell(value) {
 }
 
 function formatAuditLogsCsv(logs) {
-  const header = [
-    "id",
-    "createdAt",
-    "category",
-    "event",
-    "outcome",
-    "ip",
-    "target",
-    "detail",
-  ].join(",");
+  const header = ["id", "createdAt", "category", "event", "outcome", "ip", "target", "detail"].join(
+    ",",
+  );
   const rows = logs.map((row) =>
     [row.id, row.createdAt, row.category, row.event, row.outcome, row.ip, row.target, row.detail]
       .map(escapeCsvCell)
