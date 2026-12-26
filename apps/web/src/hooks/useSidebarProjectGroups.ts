@@ -15,7 +15,10 @@ import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
 
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
-import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import {
+  buildSidebarProjectSnapshots,
+  type SidebarProjectSnapshot,
+} from "../sidebarProjectGrouping";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useProjects } from "../state/entities";
 import { environmentProjects } from "../state/projects";
@@ -166,15 +169,29 @@ export function sortLogicalProjectsByRanks<
     .map(({ project }) => project);
 }
 
-export function useSidebarProjectGroups(excludedEnvironmentIds?: ReadonlySet<EnvironmentId>) {
+const EMPTY_PROJECT_GROUPS: SidebarProjectSnapshot[] = [];
+
+export function useSidebarProjectGroups(
+  excludedEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  options?: {
+    readonly sortOrder?: SidebarProjectSortOrder;
+    readonly enabled?: boolean;
+  },
+) {
+  const enabled = options?.enabled ?? true;
+  const sortOrderOverride = options?.sortOrder;
   const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
-  const sortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const configuredSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
+  const sortOrder = enabled ? (sortOrderOverride ?? configuredSortOrder) : "manual";
   const ranks = useProjectSortRanks(sortOrder, "visible");
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const environments = useEnvironmentIdentities();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const resolve = useMessages();
+  if (!enabled) {
+    return EMPTY_PROJECT_GROUPS;
+  }
   const orderedProjects = orderItemsByPreferredIds({
     items: projects,
     preferredIds: projectOrder,
