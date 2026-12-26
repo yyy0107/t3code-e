@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { createStackNavigator } from "nitro-ui-navigation";
 
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
@@ -108,7 +109,10 @@ export function detailScreens(m: MessageResolver) {
         name="Thread"
         component={ThreadScreen}
         getId={({ params }) => `${params.environmentId}:${params.threadId}`}
-        options={({ route }) => ({ title: route.params.title })}
+        options={({ route }) => ({
+          title: route.params.title,
+          ...(Platform.OS === "android" ? { headerShown: false } : {}),
+        })}
       />
       <DetailStack.Screen
         name="PullRequest"

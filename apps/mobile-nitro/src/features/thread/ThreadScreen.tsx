@@ -143,8 +143,11 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
+import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
+import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -1363,8 +1366,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ],
   );
 
-  const minimalAndroidHeader =
-    Platform.OS === "android" && inspectorPreview === undefined && !canUseInspectorColumn;
+  const minimalAndroidHeader = Platform.OS === "android" && inspectorPreview === undefined;
+  const { top: topSafeInset } = useSafeArea("top");
   const minimalOverflowItems = minimalAndroidHeader
     ? [
         ...(cwd === null
@@ -1374,19 +1377,28 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 id: "files",
                 title: m(msg("Files")),
                 icon: "folder",
-                onPress: () => navigation.push("ThreadFiles", { environmentId, threadId }),
+                onPress: () => {
+                  if (canUseInspector) toggleInspectorMode("files");
+                  else navigation.push("ThreadFiles", { environmentId, threadId });
+                },
               },
               {
                 id: "git-overview",
                 title: m(msg({ context: "screen title" })`Git`),
                 icon: "arrow.triangle.branch",
-                onPress: () => navigation.push("GitOverview", { environmentId, threadId }),
+                onPress: () => {
+                  if (canUseInspector) toggleInspectorMode("git");
+                  else navigation.push("GitOverview", { environmentId, threadId });
+                },
               },
               {
                 id: "terminal-screen",
                 title: m(msg({ context: "screen title" })`Terminal`),
                 icon: "terminal",
-                onPress: () => navigation.push("ThreadTerminal", { environmentId, threadId }),
+                onPress: () => {
+                  if (canUseInspectorColumn) toggleInspectorMode("terminal");
+                  else navigation.push("ThreadTerminal", { environmentId, threadId });
+                },
               },
             ]),
         ...(devicePreviewCount > 0
@@ -1413,203 +1425,274 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               },
             ]
           : []),
-        ...gitMenu.items,
-        ...terminalMenuItems,
-        ...threadMenuItems,
-      ]
-    : [];
-  const effectiveHeaderActions = minimalAndroidHeader
-    ? [
         ...(hostPressure === null
           ? []
           : [
               {
                 id: "host-pressure",
                 title: hostPressure.title,
-                systemImage: "exclamationmark.triangle",
+                icon: "exclamationmark.triangle",
+                onPress: () => showThreadHostPressureNote(hostPressure),
               },
             ]),
-        {
-          id: "new-chat",
-          title: m(msg("New chat")),
-          systemImage: "square.and.pencil",
-        },
+        ...gitMenu.items,
+        ...terminalMenuItems,
+        ...threadMenuItems,
       ]
-    : headerActions;
+    : [];
+  const minimalMenuFilters: ReadonlyArray<MenuItem> = minimalOverflowItems.map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    group: "thread-actions",
+    on: false,
+    ...("subtitle" in entry && entry.subtitle !== undefined ? { subtitle: entry.subtitle } : {}),
+    ...(entry.icon === undefined ? {} : { systemImage: entry.icon }),
+  }));
+  const handleMinimalMenuSelect = (id: string) => {
+    const match = minimalOverflowItems.find((entry) => entry.id === id);
+    if (match && !("disabled" in match && match.disabled === true)) {
+      match.onPress();
+    }
+  };
+  const floatingButtonStyle = {
+    background: theme.card,
+    borderColor: theme.border,
+    cornerRadius: 22,
+    boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 12, color: theme.composerShadow }],
+  };
 
   return (
     <ThreadInspectorPreviewContext.Provider
       value={canUseInspectorColumn ? openInspectorPreview : null}
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
-      {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
-        <NavigationBar
-          minimization="automatic"
-          title={
-            minimalAndroidHeader
-              ? { text: "" }
-              : {
-                  text: header.title,
-                  subtitle: header.subtitle,
-                  ...(titleMenu ? { menu: titleMenu } : {}),
-                }
-          }
-          {...(inspectorPreview !== undefined
-            ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
-            : minimalAndroidHeader
-              ? {
-                  menu: {
-                    title: header.title || m(msg("More actions")),
-                    items: minimalOverflowItems,
-                  },
-                }
-              : {
-                  menus: [
-                    {
-                      id: "git",
-                      title: gitMenu.title,
-                      icon: "point.topleft.down.curvedto.point.bottomright.up",
-                      items: [...gitMenu.items, ...threadMenuItems],
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
+        <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+          {minimalAndroidHeader ? null : (
+            <NavigationBar
+              minimization="automatic"
+              title={{
+                text: header.title,
+                subtitle: header.subtitle,
+                ...(titleMenu ? { menu: titleMenu } : {}),
+              }}
+              {...(inspectorPreview !== undefined
+                ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
+                : {
+                    menus: [
+                      {
+                        id: "git",
+                        title: gitMenu.title,
+                        icon: "point.topleft.down.curvedto.point.bottomright.up",
+                        items: [...gitMenu.items, ...threadMenuItems],
+                      },
+                      ...(terminalMenuItems.length === 0
+                        ? []
+                        : [
+                            {
+                              id: "terminal",
+                              title: m(msg("Terminal")),
+                              icon: "terminal",
+                              items: terminalMenuItems,
+                            },
+                          ]),
+                    ],
+                  })}
+              {...(headerActions.length === 0
+                ? {}
+                : {
+                    actions: {
+                      items: headerActions,
+                      onSelect: (id) => {
+                        if (id === "back-to-agents") {
+                          inspectorPreview?.onBackToAgents?.();
+                        } else if (id === "maximize") {
+                          inspectorPreview?.onMaximize();
+                        } else if (id === "host-pressure" && hostPressure !== null) {
+                          showThreadHostPressureNote(hostPressure);
+                        } else if (id === "devices") {
+                          openDevicePreview();
+                        } else if (id === "browser") {
+                          openBrowserPreview();
+                        } else if (id === "git") {
+                          if (canUseInspector) toggleInspectorMode("git");
+                          else navigation.push("GitOverview", { environmentId, threadId });
+                        } else if (id === "terminal") {
+                          if (canUseInspectorColumn) toggleInspectorMode("terminal");
+                          else navigation.push("ThreadTerminal", { environmentId, threadId });
+                        } else if (id === "inspector") {
+                          toggleInspectorMode(activeInspectorMode);
+                        } else if (id === "files") {
+                          if (canUseInspector) toggleInspectorMode("files");
+                          else navigation.push("ThreadFiles", { environmentId, threadId });
+                        }
+                      },
                     },
-                    ...(terminalMenuItems.length === 0
-                      ? []
-                      : [
-                          {
-                            id: "terminal",
-                            title: m(msg("Terminal")),
-                            icon: "terminal",
-                            items: terminalMenuItems,
-                          },
-                        ]),
-                  ],
-                })}
-          {...(effectiveHeaderActions.length === 0
-            ? {}
-            : {
-                actions: {
-                  items: effectiveHeaderActions,
-                  onSelect: (id) => {
-                    if (id === "new-chat") {
-                      beginNewChat();
-                      openNewChatWithDraft();
-                    } else if (id === "back-to-agents") {
-                      inspectorPreview?.onBackToAgents?.();
-                    } else if (id === "maximize") {
-                      inspectorPreview?.onMaximize();
-                    } else if (id === "host-pressure" && hostPressure !== null) {
-                      showThreadHostPressureNote(hostPressure);
-                    } else if (id === "devices") {
-                      openDevicePreview();
-                    } else if (id === "browser") {
-                      openBrowserPreview();
-                    } else if (id === "git") {
-                      if (canUseInspector) toggleInspectorMode("git");
-                      else navigation.push("GitOverview", { environmentId, threadId });
-                    } else if (id === "terminal") {
-                      if (canUseInspectorColumn) toggleInspectorMode("terminal");
-                      else navigation.push("ThreadTerminal", { environmentId, threadId });
-                    } else if (id === "inspector") {
-                      toggleInspectorMode(activeInspectorMode);
-                    } else if (id === "files") {
-                      if (canUseInspector) toggleInspectorMode("files");
-                      else navigation.push("ThreadFiles", { environmentId, threadId });
-                    }
-                  },
-                },
-              })}
-        />
-        <ThreadTimelinePane
-          threadRef={threadRef}
-          guestShare={guestShare}
-          shellPreparing={shell?.runtime?.status === "preparing"}
-          hasWorktree={shell?.worktreePath != null}
-          syncingMessages={syncingMessages}
-          latestRun={latestRun}
-          runlessWorkStartedAt={runlessWorkStartedAt}
-          activeWorkStartedAt={activeWorkStartedAt}
-          hasSubagents={hasSubagents}
-          cwd={cwd}
-          canQuoteBase={hasComposer && canOperate}
-          openAgents={openAgents}
-          contentSidesLeft={contentSides.left}
-          contentSidesRight={contentSides.right}
-        />
-        {inspectorPreview === undefined && serverBrowserEnabled ? (
-          <ThreadBrowserFloat
-            environmentId={environmentId}
-            threadId={threadId}
-            enabled={serverBrowserEnabled}
-            onOpen={openBrowserPreview}
-          />
-        ) : null}
-        {isProviderSubagent && shell ? (
-          <View
-            layout={{
-              position: "absolute",
-              left: contentSides.left + 12,
-              right: contentSides.right + 12,
-              bottom: bottomInset + 8,
-              gap: 6,
-            }}
-          >
-            <ThreadHandoffCard thread={shell} />
-            <ChildThreadApprovals threadRef={threadRef} />
-            <ProviderSubagentBar
-              provider={providerSubagentProvider}
-              modelLabel={
-                providerSubagentModel?.name ?? formatModelSlugName(shell.modelSelection.model)
-              }
-              effortLabel={formatModelSelectionEffort(
-                shell.modelSelection,
-                providerSubagentProvider?.models,
-              )}
-              status={providerSubagentStatus}
-              inspect={
-                providerSubagentProvider?.driver === "antigravity"
-                  ? { environmentId, threadId }
-                  : null
-              }
-              onOpenParent={
-                shell.lineage.parentThreadId === null
-                  ? null
-                  : () => {
-                      const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
-                      const state = navigation.getState();
-                      if (
-                        inspectorPreview === undefined &&
-                        threadLinkStep(state.routes, state.index, parent) === "pop"
-                      ) {
-                        navigation.goBack();
-                        return;
-                      }
-                      navigation.push("Thread", { ...parent, title: "", subtitle: "" });
-                    }
-              }
+                  })}
             />
-          </View>
-        ) : handoffClosesComposer && shell ? (
-          <View
-            layout={{
-              position: "absolute",
-              left: contentSides.left + 12,
-              right: contentSides.right + 12,
-              bottom: bottomInset + 8,
-              gap: 6,
-            }}
-          >
-            <ThreadHandoffCard thread={shell} />
-          </View>
-        ) : (
-          <Composer
+          )}
+          <ThreadTimelinePane
             threadRef={threadRef}
-            bottomInset={bottomInset}
-            workspaceMissing={missingWorkspace !== null}
-            run={composerRun}
-            accessory={composerAccessory}
+            guestShare={guestShare}
+            shellPreparing={shell?.runtime?.status === "preparing"}
+            hasWorktree={shell?.worktreePath != null}
+            syncingMessages={syncingMessages}
+            latestRun={latestRun}
+            runlessWorkStartedAt={runlessWorkStartedAt}
+            activeWorkStartedAt={activeWorkStartedAt}
+            hasSubagents={hasSubagents}
+            cwd={cwd}
+            canQuoteBase={hasComposer && canOperate}
+            openAgents={openAgents}
+            contentSidesLeft={contentSides.left}
+            contentSidesRight={contentSides.right}
+            contentTopPadding={minimalAndroidHeader ? topSafeInset + 64 : 8}
           />
-        )}
-      </KeyboardInset>
+          {inspectorPreview === undefined && serverBrowserEnabled ? (
+            <ThreadBrowserFloat
+              environmentId={environmentId}
+              threadId={threadId}
+              enabled={serverBrowserEnabled}
+              onOpen={openBrowserPreview}
+            />
+          ) : null}
+          {isProviderSubagent && shell ? (
+            <View
+              layout={{
+                position: "absolute",
+                left: contentSides.left + 12,
+                right: contentSides.right + 12,
+                bottom: bottomInset + 8,
+                gap: 6,
+              }}
+            >
+              <ThreadHandoffCard thread={shell} />
+              <ChildThreadApprovals threadRef={threadRef} />
+              <ProviderSubagentBar
+                provider={providerSubagentProvider}
+                modelLabel={
+                  providerSubagentModel?.name ?? formatModelSlugName(shell.modelSelection.model)
+                }
+                effortLabel={formatModelSelectionEffort(
+                  shell.modelSelection,
+                  providerSubagentProvider?.models,
+                )}
+                status={providerSubagentStatus}
+                inspect={
+                  providerSubagentProvider?.driver === "antigravity"
+                    ? { environmentId, threadId }
+                    : null
+                }
+                onOpenParent={
+                  shell.lineage.parentThreadId === null
+                    ? null
+                    : () => {
+                        const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
+                        const state = navigation.getState();
+                        if (
+                          inspectorPreview === undefined &&
+                          threadLinkStep(state.routes, state.index, parent) === "pop"
+                        ) {
+                          navigation.goBack();
+                          return;
+                        }
+                        navigation.push("Thread", { ...parent, title: "", subtitle: "" });
+                      }
+                }
+              />
+            </View>
+          ) : handoffClosesComposer && shell ? (
+            <View
+              layout={{
+                position: "absolute",
+                left: contentSides.left + 12,
+                right: contentSides.right + 12,
+                bottom: bottomInset + 8,
+                gap: 6,
+              }}
+            >
+              <ThreadHandoffCard thread={shell} />
+            </View>
+          ) : (
+            <Composer
+              threadRef={threadRef}
+              bottomInset={bottomInset}
+              workspaceMissing={missingWorkspace !== null}
+              run={composerRun}
+              accessory={composerAccessory}
+            />
+          )}
+        </KeyboardInset>
+        {minimalAndroidHeader ? (
+          <>
+            <Pressable
+              onPress={() => navigation.goBack()}
+              accessibilityTitle={m(msg("Back"))}
+              layout={{
+                position: "absolute",
+                top: topSafeInset + 8,
+                left: contentSides.left + 14,
+                width: 44,
+                height: 44,
+                borderWidth: 1,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+              style={floatingButtonStyle}
+            >
+              <Icon name="arrow.left" size={20} color={theme.foreground} />
+            </Pressable>
+            <View
+              layout={{
+                position: "absolute",
+                top: topSafeInset + 8,
+                right: contentSides.right + 14,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <Pressable
+                onPress={() => {
+                  beginNewChat();
+                  openNewChatWithDraft();
+                }}
+                accessibilityTitle={m(msg("New chat"))}
+                layout={{
+                  width: 44,
+                  height: 44,
+                  borderWidth: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+                style={floatingButtonStyle}
+              >
+                <Icon name="square.and.pencil" size={20} color={theme.foreground} />
+              </Pressable>
+              {minimalMenuFilters.length > 0 ? (
+                <View
+                  layout={{
+                    width: 44,
+                    height: 44,
+                    borderWidth: 1,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                  style={floatingButtonStyle}
+                >
+                  <Icon name="ellipsis" size={18} color={theme.foreground} />
+                  <MenuOverlay
+                    items={minimalMenuFilters}
+                    accessibilityTitle={m(msg("More actions"))}
+                    onSelect={handleMinimalMenuSelect}
+                  />
+                </View>
+              ) : null}
+            </View>
+          </>
+        ) : null}
+      </View>
     </ThreadInspectorPreviewContext.Provider>
   );
 }
@@ -1629,6 +1712,7 @@ interface ThreadTimelinePaneProps {
   readonly openAgents: () => void;
   readonly contentSidesLeft: number;
   readonly contentSidesRight: number;
+  readonly contentTopPadding: number;
 }
 
 /**
@@ -1653,6 +1737,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     openAgents,
     contentSidesLeft,
     contentSidesRight,
+    contentTopPadding,
   } = props;
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
@@ -2251,13 +2336,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         contentPadding={{
           left: contentSidesLeft,
           right: contentSidesRight,
-          top: 8,
+          top: contentTopPadding,
           bottom: 12,
         }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight, contentTopPadding],
   );
 
   const showEmptyPlaceholder =
