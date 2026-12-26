@@ -166,6 +166,17 @@ function getSelfHostedAuth(): SelfHostedAuthController {
         t3Platform().removeSecureItem(SELF_HOSTED_RELAY_URL_KEY);
       },
     },
+    onSessionChange: (session) => {
+      if (!appAtomRegistry.get(cloudAccountLoadedAtom)) return;
+      if (session === null) {
+        if (appAtomRegistry.get(cloudAccountAtom) !== null) {
+          deactivate();
+        }
+        return;
+      }
+      syncActiveSelfHostedRelayUrl(session.relayUrl);
+      activateSelfHostedUser(session.user);
+    },
   });
   return selfHostedAuth;
 }

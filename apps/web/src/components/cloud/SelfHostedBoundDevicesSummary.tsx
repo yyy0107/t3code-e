@@ -53,6 +53,20 @@ export function useSelfHostedBoundCounts() {
   };
 }
 
+function isLoopbackEndpointUrl(rawUrl: string): boolean {
+  try {
+    const hostname = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      hostname === "127.0.0.1" ||
+      hostname === "localhost" ||
+      hostname === "::1" ||
+      hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function SelfHostedBoundDevicesSummary({
   showManageAction = true,
   showDeviceTags = true,
@@ -86,13 +100,20 @@ export function SelfHostedBoundDevicesSummary({
     canReadRelay &&
     canWriteRelay &&
     canConfigureRelay;
-  const isThisDeviceInPool =
-    primaryEnvironmentId !== null &&
-    hostList.some((host) => host.environmentId === primaryEnvironmentId);
+  const thisDevicePoolEntry =
+    primaryEnvironmentId !== null
+      ? hostList.find((host) => host.environmentId === primaryEnvironmentId)
+      : undefined;
+  const isThisDeviceInPool = thisDevicePoolEntry !== undefined;
+  const hasUnreachableLoopbackLink =
+    thisDevicePoolEntry?.endpoint.providerKind === "manual" &&
+    isLoopbackEndpointUrl(thisDevicePoolEntry.endpoint.httpBaseUrl);
   const needsThisDeviceRegistration =
     canRegisterThisDevice &&
     !isInitialLoad &&
-    (!isThisDeviceInPool || !cloudLink.managedTunnelActive);
+    (!isThisDeviceInPool ||
+      hasUnreachableLoopbackLink ||
+      (thisDevicePoolEntry.endpoint.providerKind === "t3_relay" && !cloudLink.managedTunnelActive));
 
   const handleRegisterThisDevice = async () => {
     if (registering || primaryEnvironmentId === null) return;

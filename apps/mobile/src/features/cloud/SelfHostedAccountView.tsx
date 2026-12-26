@@ -1,12 +1,16 @@
 import { normalizeSelfHostedRelayInput } from "@t3tools/client-runtime/relay";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { relayEnvironmentDiscovery } from "../../state/relay";
 import { requestConnectOnboarding } from "./connectOnboarding";
+import { refreshManagedRelayEnvironments } from "./managedRelayState";
 import { resolveCloudPublicConfig } from "./publicConfig";
 import { selfHostedAuthController, useSelfHostedAuthSnapshot } from "./selfHostedAuth";
 import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
@@ -25,6 +29,13 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
   const [tokenMessage, setTokenMessage] = useState<string | null>(null);
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [changingToken, setChangingToken] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes relay hosts once when opening the signed-in account view
+  useEffect(() => {
+    if (!snapshot.isSignedIn) return;
+    refreshManagedRelayEnvironments();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
+  }, [snapshot.isSignedIn]);
 
   const handleSignIn = () => {
     if (submitting) return;
@@ -46,6 +57,8 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
         deviceLabel: Platform.OS === "android" ? "Android" : "iOS",
       })
       .then((session) => {
+        refreshManagedRelayEnvironments();
+        void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
         requestConnectOnboarding(session.user.id);
         setToken("");
         props.onClose();

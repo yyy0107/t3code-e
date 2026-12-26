@@ -11,6 +11,7 @@ import {
   unlinkEnvironment as unlinkEnvironmentAtom,
   updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
 } from "../../cloud/linkEnvironmentAtoms";
+import { refreshManagedRelayAccountState } from "../../cloud/managedRelayState";
 import { resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import {
   closeSelfHostedAuthDialog,
@@ -63,6 +64,7 @@ export default function SelfHostedAuthShell({ children }: { readonly children: R
 function SelfHostedAuthDialog() {
   const mode = useSelfHostedAuthDialogMode();
   const snapshot = useSelfHostedAuthSnapshot();
+  const [signInFlowActive, setSignInFlowActive] = useState(false);
   const open = mode !== "closed";
 
   if (!open) return null;
@@ -70,14 +72,24 @@ function SelfHostedAuthDialog() {
   return (
     <Dialog
       open={open}
-      onOpenChange={(nextOpen) => (nextOpen ? undefined : closeSelfHostedAuthDialog())}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !signInFlowActive) closeSelfHostedAuthDialog();
+      }}
     >
-      {snapshot.isSignedIn ? <SignedInAccountPopup /> : <SignInPopup />}
+      {snapshot.isSignedIn && !signInFlowActive ? (
+        <SignedInAccountPopup />
+      ) : (
+        <SignInPopup onSignInFlowChange={setSignInFlowActive} />
+      )}
     </Dialog>
   );
 }
 
-function SignInPopup() {
+function SignInPopup({
+  onSignInFlowChange,
+}: {
+  readonly onSignInFlowChange: (active: boolean) => void;
+}) {
   const gt = useGT();
   const snapshot = useSelfHostedAuthSnapshot();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -119,6 +131,7 @@ function SignInPopup() {
       return;
     }
     setSubmitting(true);
+    onSignInFlowChange(true);
     setError(null);
     try {
       const session = await selfHostedAuthController.signIn({
@@ -144,12 +157,15 @@ function SignInPopup() {
         if (linked._tag === "Success") {
           await updatePreferences({ target, publishAgentActivity: true });
           appAtomRegistry.refresh(cloudLinkStateAtom(primaryEnvironmentId));
-          await refreshRelayEnvironments();
         }
       }
+      refreshManagedRelayAccountState(session.user.id);
+      await refreshRelayEnvironments();
       setToken("");
+      onSignInFlowChange(false);
       closeSelfHostedAuthDialog();
     } catch (cause) {
+      onSignInFlowChange(false);
       setError(cause instanceof Error ? cause.message : gt`Sign in failed.`);
     } finally {
       setSubmitting(false);
@@ -240,6 +256,9 @@ function SignInPopup() {
 function SignedInAccountPopup() {
   const gt = useGT();
   const snapshot = useSelfHostedAuthSnapshot();
+  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+  });
   const relayUrl =
     snapshot.session?.relayUrl ?? snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl;
   const currentTokenId = useId();
@@ -251,6 +270,12 @@ function SignedInAccountPopup() {
   const [changingToken, setChangingToken] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [tokenMessage, setTokenMessage] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes relay hosts and devices once when opening the account dialog
+  useEffect(() => {
+    refreshManagedRelayAccountState(snapshot.user?.id);
+    void refreshRelayEnvironments();
+  }, [refreshRelayEnvironments, snapshot.user?.id]);
 
   const handleSignOut = async () => {
     setSigningOut(true);

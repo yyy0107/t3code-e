@@ -19,6 +19,7 @@ import {
   activateManagedRelayAuthentication,
   deactivateManagedRelayAuthentication,
 } from "./managedAuth";
+import { refreshManagedRelayAccountState } from "./managedRelayState";
 import {
   readStoredSelfHostedRelayUrl,
   resolveCloudPublicConfig,
@@ -153,6 +154,7 @@ export const selfHostedAuthController = createSelfHostedAuthController({
     activateManagedRelayAuthentication(session.user.id, () =>
       selfHostedAuthController.readAccessToken(),
     );
+    refreshManagedRelayAccountState(session.user.id);
   },
 });
 

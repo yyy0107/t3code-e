@@ -16,12 +16,16 @@ function escapeLikePattern(value) {
   return String(value).replace(/[\\%_]/gu, "\\$&");
 }
 
+// Allow concurrent tabs/windows or retried requests to receive the same rotated token briefly.
+const REFRESH_ROTATION_GRACE_MS = 60_000;
+
 export class RelayStore {
   constructor(dbPath, options = {}) {
     if (dbPath !== ":memory:") {
       NodeFS.mkdirSync(NodePath.dirname(dbPath), { recursive: true });
     }
     this.now = typeof options.now === "function" ? options.now : () => Date.now();
+    this.recentRefreshRotations = new Map();
     this.db = new NodeSqlite.DatabaseSync(dbPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
@@ -232,10 +236,11 @@ export class RelayStore {
     this.db
       .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('relay_token_hash', ?)")
       .run(hashPassword(value));
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(this.now()).toISOString();
     this.db
       .prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL")
       .run(nowIso);
+    this.recentRefreshRotations.clear();
     return true;
   }
 
@@ -264,8 +269,9 @@ export class RelayStore {
     const rawToken = `t3rt_${randomToken(36)}`;
     const tokenHash = sha256Hex(rawToken);
     const id = `rt_${NodeCrypto.randomUUID().replace(/-/g, "")}`;
-    const now = new Date().toISOString();
-    const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const nowMs = this.now();
+    const now = new Date(nowMs).toISOString();
+    const expiresAt = Math.floor(nowMs / 1000) + ttlSeconds;
     this.db
       .prepare(
         `INSERT INTO refresh_tokens (id, user_id, token_hash, device_label, expires_at, created_at)
@@ -275,44 +281,86 @@ export class RelayStore {
     return { id, rawToken, expiresAt };
   }
 
+  pruneRecentRefreshRotations(nowMs = this.now()) {
+    for (const [key, entry] of this.recentRefreshRotations.entries()) {
+      if (nowMs - entry.rotatedAtMs > REFRESH_ROTATION_GRACE_MS) {
+        this.recentRefreshRotations.delete(key);
+      }
+    }
+  }
+
   consumeAndRotateRefreshToken(rawToken, ttlSeconds = 30 * 24 * 3600) {
     const tokenHash = sha256Hex(String(rawToken));
+    const nowMs = this.now();
+    const nowSec = Math.floor(nowMs / 1000);
+    this.pruneRecentRefreshRotations(nowMs);
+
+    const recent = this.recentRefreshRotations.get(tokenHash);
+    if (recent && nowMs - recent.rotatedAtMs <= REFRESH_ROTATION_GRACE_MS) {
+      const replacement = this.db
+        .prepare(
+          `SELECT id, expires_at, revoked_at
+           FROM refresh_tokens WHERE id = ?`,
+        )
+        .get(recent.nextId);
+      if (replacement && replacement.revoked_at === null && replacement.expires_at >= nowSec) {
+        return {
+          deviceLabel: recent.deviceLabel,
+          refreshToken: recent.refreshToken,
+          refreshExpiresAt: recent.refreshExpiresAt,
+        };
+      }
+      this.recentRefreshRotations.delete(tokenHash);
+    }
+
     const row = this.db
       .prepare(
         `SELECT id, user_id, device_label, expires_at, revoked_at
          FROM refresh_tokens WHERE token_hash = ?`,
       )
       .get(tokenHash);
-    const nowSec = Math.floor(Date.now() / 1000);
     if (!row || row.revoked_at !== null || row.expires_at < nowSec) {
       return null;
     }
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(nowMs).toISOString();
     this.db.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?").run(nowIso, row.id);
     const next = this.createRefreshToken({
       userId: this.getOrCreateWorkspaceId(),
       deviceLabel: row.device_label,
       ttlSeconds,
     });
-    return {
+    const result = {
       deviceLabel: row.device_label,
       refreshToken: next.rawToken,
       refreshExpiresAt: next.expiresAt,
     };
+    this.recentRefreshRotations.set(tokenHash, {
+      ...result,
+      nextId: next.id,
+      nextTokenHash: sha256Hex(next.rawToken),
+      rotatedAtMs: nowMs,
+    });
+    return result;
   }
 
   revokeRefreshToken(rawToken) {
     const tokenHash = sha256Hex(String(rawToken));
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(this.now()).toISOString();
     this.db
       .prepare(
         "UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
       )
       .run(nowIso, tokenHash);
+    this.recentRefreshRotations.delete(tokenHash);
+    for (const [key, entry] of this.recentRefreshRotations.entries()) {
+      if (entry.nextTokenHash === tokenHash) {
+        this.recentRefreshRotations.delete(key);
+      }
+    }
   }
 
   listActiveSessions() {
-    const nowSec = Math.floor(Date.now() / 1000);
+    const nowSec = Math.floor(this.now() / 1000);
     return this.db
       .prepare(
         `SELECT id, device_label, created_at, expires_at
@@ -341,7 +389,12 @@ export class RelayStore {
     if (row.revoked_at === null) {
       this.db
         .prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?")
-        .run(new Date().toISOString(), sessionId);
+        .run(new Date(this.now()).toISOString(), sessionId);
+    }
+    for (const [key, entry] of this.recentRefreshRotations.entries()) {
+      if (entry.nextId === sessionId) {
+        this.recentRefreshRotations.delete(key);
+      }
     }
     return {
       ok: true,

@@ -279,6 +279,14 @@ function managedTunnelCap(t3Chat: RelayT3ChatLinkResponse): {
   }
 }
 
+/** Refetches the account's environments and devices after sign-in or link changes. */
+export function refreshManagedRelayAccountState(explicitAccountId?: string) {
+  const accountId = explicitAccountId ?? appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+  if (!accountId) return;
+  managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
+  managedRelayQueryManager.refreshDevices(appAtomRegistry, accountId);
+}
+
 /** Refetches the account's environments and T3 Chat plan after a tunnel changes. */
 export function refreshManagedTunnelUsage() {
   const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;

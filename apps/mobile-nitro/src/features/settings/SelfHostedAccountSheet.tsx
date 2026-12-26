@@ -15,7 +15,7 @@ import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createStackNavigator, NavigationContainer } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -83,6 +83,13 @@ function SelfHostedAccountContent() {
   const [signingOut, setSigningOut] = useState(false);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
 
+  useEffect(() => {
+    if (accountId === null) return;
+    managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+    managedRelayQueries.refreshDevices(appAtomRegistry, accountId);
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
+  }, [accountId]);
+
   const handleSignIn = async () => {
     if (signingIn) return;
     const normalizedServerUrl = normalizeSelfHostedRelayInput(serverUrl);
@@ -105,6 +112,8 @@ function SelfHostedAccountContent() {
         token,
       });
       managedRelayQueries.refreshEnvironments(appAtomRegistry, user.id);
+      managedRelayQueries.refreshDevices(appAtomRegistry, user.id);
+      void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
       void requestConnectOnboarding(user.id).catch(() => undefined);
       setToken("");
       closeAccountSheet();

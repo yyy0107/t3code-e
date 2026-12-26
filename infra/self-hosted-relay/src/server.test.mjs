@@ -183,12 +183,15 @@ NodeTest.test("token-only auth, rotation, logout, and shared pool across two cli
     NodeAssert.notEqual(refreshed.refreshToken, loginA.json.refreshToken);
     NodeAssert.equal(refreshed.user.id, relay.workspaceId);
 
+    // Immediate retry within the rotation grace window returns the same replacement token
     const replayRefresh = await fetch(`${relayOrigin}/v1/self-auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: loginA.json.refreshToken }),
     });
-    NodeAssert.equal(replayRefresh.status, 401);
+    NodeAssert.equal(replayRefresh.status, 200);
+    const replayed = await replayRefresh.json();
+    NodeAssert.equal(replayed.refreshToken, refreshed.refreshToken);
 
     const bearerA = refreshed.accessToken;
 
@@ -1954,6 +1957,74 @@ NodeTest.test(
       }
     } finally {
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  },
+);
+
+NodeTest.test(
+  "refresh token rotation allows concurrent retries within grace window but respects logout",
+  async () => {
+    let nowMs = Date.now();
+    const relay = createSelfHostedRelayServer({
+      dbPath: ":memory:",
+      relayToken: "grace-token-123",
+      now: () => nowMs,
+    });
+    await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${relay.server.address().port}`;
+    try {
+      const login = await loginWithToken(origin, "grace-token-123");
+      const first = await fetch(`${origin}/v1/self-auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: login.json.refreshToken }),
+      });
+      NodeAssert.equal(first.status, 200);
+      const firstBody = await first.json();
+      NodeAssert.notEqual(firstBody.refreshToken, login.json.refreshToken);
+
+      // Concurrent window or retried request using the just-rotated token within 60s succeeds.
+      nowMs += 10_000;
+      const retry = await fetch(`${origin}/v1/self-auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: login.json.refreshToken }),
+      });
+      NodeAssert.equal(retry.status, 200);
+      const retryBody = await retry.json();
+      NodeAssert.equal(retryBody.refreshToken, firstBody.refreshToken);
+
+      // After the grace window expires, the old token is rejected.
+      nowMs += 60_000;
+      const expiredRetry = await fetch(`${origin}/v1/self-auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: login.json.refreshToken }),
+      });
+      NodeAssert.equal(expiredRetry.status, 401);
+
+      // Explicit logout revokes the replacement immediately even inside the grace window.
+      const rotated = await fetch(`${origin}/v1/self-auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: firstBody.refreshToken }),
+      });
+      NodeAssert.equal(rotated.status, 200);
+      const rotatedBody = await rotated.json();
+
+      await fetch(`${origin}/v1/self-auth/logout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: rotatedBody.refreshToken }),
+      });
+      const afterLogout = await fetch(`${origin}/v1/self-auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: firstBody.refreshToken }),
+      });
+      NodeAssert.equal(afterLogout.status, 401);
+    } finally {
+      await relay.close();
     }
   },
 );

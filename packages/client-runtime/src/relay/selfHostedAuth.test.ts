@@ -214,4 +214,46 @@ describe("createSelfHostedAuthController", () => {
     expect(restoredController.getSnapshot().relayUrl).toBe("http://192.168.1.88:8787");
     expect(restoredController.getRelayUrl()).toBe("http://192.168.1.88:8787");
   });
+
+  it("adopts a peer window's rotated session from shared storage instead of signing out", async () => {
+    const initial: SelfHostedAuthSession = {
+      relayUrl: "http://10.144.0.1:8787",
+      accessToken: "jwt-old",
+      expiresAt: NEAR_EXPIRY_ISO,
+      refreshToken: "rt-old",
+      user: { id: "shared", username: "shared", displayName: "T3 Connect" },
+    };
+    const storage = memoryStorage(JSON.stringify(initial));
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const controllerA = createSelfHostedAuthController({
+      defaultRelayUrl: "http://10.144.0.1:8787",
+      storage,
+      fetch: fetchMock,
+      now: () => FIXED_NOW,
+    });
+    const controllerB = createSelfHostedAuthController({
+      defaultRelayUrl: "http://10.144.0.1:8787",
+      storage,
+      fetch: fetchMock,
+      now: () => FIXED_NOW,
+    });
+
+    await Promise.all([controllerA.hydrate(), controllerB.hydrate()]);
+
+    fetchMock.mockResolvedValueOnce(
+      makeResponse({
+        accessToken: "jwt-rotated",
+        expiresAt: LATER_EXPIRY_ISO,
+        refreshToken: "rt-rotated",
+        user: { id: "shared", username: "shared", displayName: "T3 Connect" },
+      }),
+    );
+
+    expect(await controllerA.readAccessToken()).toBe("jwt-rotated");
+    // Controller B re-reads shared storage and adopts jwt-rotated without issuing another refresh.
+    expect(await controllerB.readAccessToken()).toBe("jwt-rotated");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(controllerB.getSnapshot().isSignedIn).toBe(true);
+  });
 });

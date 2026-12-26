@@ -386,6 +386,14 @@ export function createSelfHostedAuthController(options: {
     }
   };
 
+  const readStoredSession = async (): Promise<SelfHostedAuthSession | null> => {
+    try {
+      return parseSession(await options.storage.read());
+    } catch {
+      return null;
+    }
+  };
+
   const readAccessToken = async (): Promise<string | null> => {
     if (!snapshot.isLoaded) {
       await hydrate();
@@ -397,13 +405,53 @@ export function createSelfHostedAuthController(options: {
       return current.accessToken;
     }
     if (!refreshPromise) {
-      refreshPromise = refreshSelfHostedAuth({
-        relayUrl: current.relayUrl,
-        refreshToken: current.refreshToken,
-        fetch: fetchImpl,
-      })
-        .then(async (next) => {
+      refreshPromise = (async () => {
+        const stored = await readStoredSession();
+        const sameAccountStored =
+          stored !== null &&
+          stored.relayUrl === current.relayUrl &&
+          stored.user.id === current.user.id
+            ? stored
+            : null;
+        if (sameAccountStored !== null && sameAccountStored.accessToken !== current.accessToken) {
+          const storedExpiresAtMs = Date.parse(sameAccountStored.expiresAt);
+          if (Number.isFinite(storedExpiresAtMs) && storedExpiresAtMs - now() > REFRESH_EARLY_MS) {
+            emit({
+              isLoaded: true,
+              isSignedIn: true,
+              relayUrl: sameAccountStored.relayUrl,
+              session: sameAccountStored,
+              user: sameAccountStored.user,
+            });
+            return sameAccountStored.accessToken;
+          }
+        }
+        const source = sameAccountStored ?? current;
+        const sourceExpiresAtMs = Date.parse(source.expiresAt);
+        try {
+          const next = await refreshSelfHostedAuth({
+            relayUrl: source.relayUrl,
+            refreshToken: source.refreshToken,
+            fetch: fetchImpl,
+          });
           if (next === null) {
+            // Another window may have rotated the refresh token while our request was in flight.
+            const latestStored = await readStoredSession();
+            if (
+              latestStored !== null &&
+              latestStored.relayUrl === source.relayUrl &&
+              latestStored.user.id === source.user.id &&
+              latestStored.refreshToken !== source.refreshToken
+            ) {
+              emit({
+                isLoaded: true,
+                isSignedIn: true,
+                relayUrl: latestStored.relayUrl,
+                session: latestStored,
+                user: latestStored.user,
+              });
+              return latestStored.accessToken;
+            }
             await persist(null);
             emit({
               isLoaded: true,
@@ -423,14 +471,15 @@ export function createSelfHostedAuthController(options: {
             user: next.user,
           });
           return next.accessToken;
-        })
-        .catch(() => {
+        } catch {
           // Transient network failure: return existing token if not yet expired.
-          return Number.isFinite(expiresAtMs) && expiresAtMs > now() ? current.accessToken : null;
-        })
-        .finally(() => {
-          refreshPromise = null;
-        });
+          return Number.isFinite(sourceExpiresAtMs) && sourceExpiresAtMs > now()
+            ? source.accessToken
+            : null;
+        }
+      })().finally(() => {
+        refreshPromise = null;
+      });
     }
     return refreshPromise;
   };
