@@ -1,4 +1,4 @@
-import type { PullRequestReviewCommentDraft } from "@t3tools/contracts";
+import type { PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u;
 

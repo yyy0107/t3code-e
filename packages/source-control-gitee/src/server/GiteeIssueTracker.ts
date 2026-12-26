@@ -3,7 +3,7 @@ import {
   type IssueCapabilities,
   type IssueLinkedPullRequest,
   type IssueTemplate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type IssueScopeTarget,
