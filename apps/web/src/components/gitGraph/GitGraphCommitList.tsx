@@ -160,7 +160,7 @@ const CommitRow = memo(function CommitRow({
             </Badge>
           ) : null}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2 font-mono text-2xs tabular-nums">
+        <div className="ml-auto hidden shrink-0 items-center gap-2 font-mono text-2xs tabular-nums @[420px]:flex">
           {insertions > 0 ? <span className="text-success-foreground">+{insertions}</span> : null}
           {deletions > 0 ? <span className="text-destructive-foreground">-{deletions}</span> : null}
           <span className="text-muted-foreground">
@@ -246,14 +246,12 @@ const CommitRow = memo(function CommitRow({
         </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-3 text-2xs text-muted-foreground">
-        <span className="hidden max-w-28 truncate md:inline">{commit.authorName}</span>
-        <span className="hidden w-14 shrink-0 text-right tabular-nums sm:inline">
-          {relativeTime}
-        </span>
+      <div className="hidden shrink-0 items-center gap-3 text-2xs text-muted-foreground @[420px]:flex">
+        <span className="hidden max-w-28 truncate @[640px]:inline">{commit.authorName}</span>
+        <span className="w-14 shrink-0 text-right tabular-nums">{relativeTime}</span>
         <span
           dir="ltr"
-          className="w-15 shrink-0 text-right font-mono text-2xs tabular-nums text-muted-foreground/85"
+          className="hidden w-15 shrink-0 text-right font-mono text-2xs tabular-nums text-muted-foreground/85 @[520px]:inline"
         >
           {commit.shortSha}
         </span>
@@ -313,7 +311,7 @@ export function GitGraphCommitList(props: GitGraphCommitListProps) {
     <div
       role="listbox"
       aria-label={gt`Commit history`}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      className="@container flex min-h-0 flex-1 flex-col overflow-hidden"
       onKeyDown={handleKeyDown}
     >
       <LegendList<GitGraphLayoutRow>
