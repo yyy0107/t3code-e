@@ -40,7 +40,10 @@ export function SourceControlTokenSettings({
   const tokenAccess =
     definition.kind === "github"
       ? gt`read and write access to pull requests and contents`
-      : credentials.tokenAccess;
+      : definition.kind === "gitee"
+        ? gt`read and write access to repositories, pull requests, and issues`
+        : credentials.tokenAccess;
+  const hasCli = credentials.cliName !== undefined && credentials.cliLabel !== undefined;
   const { tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
@@ -95,18 +98,28 @@ export function SourceControlTokenSettings({
       {/* Locked while saving: a successful save clears the draft, which would drop edits made mid-request. */}
       <fieldset disabled={saving} className="contents">
         <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
-          <T>
-            A token saved here is used before{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
-              <Var>{credentials.tokenEnvVar}</Var>
-            </code>{" "}
-            and the{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
-              <Var>{credentials.cliName}</Var>
-            </code>{" "}
-            login, so <Var>{definition.label}</Var> works without the{" "}
-            <Var>{credentials.cliLabel}</Var>. Give it <Var>{tokenAccess}</Var>.
-          </T>{" "}
+          {hasCli ? (
+            <T>
+              A token saved here is used before{" "}
+              <code className="rounded bg-muted px-1 py-px text-2xs">
+                <Var>{credentials.tokenEnvVar}</Var>
+              </code>{" "}
+              and the{" "}
+              <code className="rounded bg-muted px-1 py-px text-2xs">
+                <Var>{credentials.cliName}</Var>
+              </code>{" "}
+              login, so <Var>{definition.label}</Var> works without the{" "}
+              <Var>{credentials.cliLabel}</Var>. Give it <Var>{tokenAccess}</Var>.
+            </T>
+          ) : (
+            <T>
+              A token saved here is used before{" "}
+              <code className="rounded bg-muted px-1 py-px text-2xs">
+                <Var>{credentials.tokenEnvVar}</Var>
+              </code>
+              . Give it <Var>{tokenAccess}</Var>.
+            </T>
+          )}{" "}
           {normalizedHost || defaultHost ? (
             <InlineButton
               render={
@@ -157,7 +170,9 @@ export function SourceControlTokenSettings({
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
             {savedHosts.length === 0
-              ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+              ? hasCli
+                ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+                : gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }}.`
               : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
           </p>
           <div className="flex shrink-0 gap-2">

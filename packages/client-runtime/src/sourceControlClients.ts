@@ -45,7 +45,9 @@ export function pullRequestAuthenticationSettingsProvider(
   if (
     !isPullRequestUnavailable(failure) ||
     failure.reason !== "cli-unauthenticated" ||
-    (failure.provider !== "bitbucket" && failure.provider !== "bitbucket-data-center")
+    (failure.provider !== "bitbucket" &&
+      failure.provider !== "bitbucket-data-center" &&
+      failure.provider !== "gitee")
   ) {
     return undefined;
   }

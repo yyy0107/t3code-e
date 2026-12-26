@@ -7944,5 +7944,9 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "e362bf213e5f3d75": "read and write access to repositories, pull requests, and issues",
+  "e3ff5f3872d52551": ["A token saved here is used before ", ["envVar"], ". Give it ", ["access"], "."],
+  "b2c09ffc77045e99": ["No token saved; the server uses ", ["envVar"], "."],
+  "f4108a151f5756a0": ["Save a Gitee token in Settings → Source control & issues, or set ", ["variable"], " on the server."]
 }

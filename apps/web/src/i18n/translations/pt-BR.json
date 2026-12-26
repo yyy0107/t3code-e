@@ -13267,5 +13267,9 @@
   "d0af62ead12b34ba": "Sign in to view bound devices.",
   "d683ca2537513baa": "Loading bound devices…",
   "68a89ab9dbd1a5f7": "Could not load bound devices",
-  "3de4d089bb0d7247": "Manage devices"
+  "3de4d089bb0d7247": "Manage devices",
+  "f4108a151f5756a0": ["Salve um token do Gitee em Configurações → Controle de versão e issues ou defina ", ["variable"], " no servidor."],
+  "e362bf213e5f3d75": "acesso de leitura e gravação a repositórios, pull requests e issues",
+  "b2c09ffc77045e99": ["Nenhum token salvo; o servidor usa ", ["envVar"], "."],
+  "2875b76a8a1996da": ["Um token salvo aqui é usado antes de ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, ". Conceda ", { "i": 3, "v": "v" }, "."]
 }

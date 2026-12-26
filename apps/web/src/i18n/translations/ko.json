@@ -12547,5 +12547,9 @@
   "d0af62ead12b34ba": "Sign in to view bound devices.",
   "d683ca2537513baa": "Loading bound devices…",
   "68a89ab9dbd1a5f7": "Could not load bound devices",
-  "3de4d089bb0d7247": "Manage devices"
+  "3de4d089bb0d7247": "Manage devices",
+  "f4108a151f5756a0": ["설정 → 소스 제어 및 이슈에 Gitee 토큰을 저장하거나 서버에 ", ["variable"], " 을(를) 설정하세요."],
+  "e362bf213e5f3d75": "리포지토리, 풀 리퀘스트, 이슈에 대한 읽기 및 쓰기 권한",
+  "b2c09ffc77045e99": ["저장된 토큰이 없습니다. 서버는 ", ["envVar"], " 을(를) 사용합니다."],
+  "2875b76a8a1996da": ["여기에 저장한 토큰은 ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " 보다 먼저 사용됩니다. ", { "i": 3, "v": "v" }, " 권한을 부여하세요."]
 }

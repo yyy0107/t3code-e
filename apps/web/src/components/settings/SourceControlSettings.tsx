@@ -539,12 +539,18 @@ export function SourceControlSettingsPanel() {
               credentials={credentials}
               onSaved={handleScan}
             />
-            {item.status === "available" ? (
+            {credentials.cliName !== undefined &&
+            credentials.loginCommand !== undefined &&
+            item.status === "available" ? (
               <SourceControlAccountSettings
                 key={environmentId}
                 environmentId={environmentId}
                 definition={definition}
-                credentials={credentials}
+                credentials={{
+                  ...credentials,
+                  cliName: credentials.cliName,
+                  loginCommand: credentials.loginCommand,
+                }}
                 auth={item.auth}
                 onSaved={handleScan}
               />

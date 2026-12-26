@@ -201,11 +201,11 @@ export function isMonochromeSourceControlIcon(icon: SourceControlIcon): boolean 
  * instead of the generic settings form.
  */
 export interface SourceControlHostCredentials {
-  /** The command name, as `gh`. */
-  readonly cliName: string;
-  /** The CLI's product name, as `GitHub CLI`. */
-  readonly cliLabel: string;
-  readonly loginCommand: string;
+  /** The command name, as `gh`. Absent for token-only hosts with no CLI. */
+  readonly cliName?: string;
+  /** The CLI's product name, as `GitHub CLI`. Absent for token-only hosts with no CLI. */
+  readonly cliLabel?: string;
+  readonly loginCommand?: string;
   /** The variable the server reads a token from, which a saved token takes precedence over. */
   readonly tokenEnvVar: string;
   /** What a token must be granted, completing "Give it …". */

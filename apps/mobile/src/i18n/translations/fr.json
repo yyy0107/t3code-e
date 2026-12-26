@@ -8456,5 +8456,9 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "e362bf213e5f3d75": "accès en lecture et écriture aux dépôts, pull requests et tickets",
+  "e3ff5f3872d52551": ["Un jeton enregistré ici est utilisé avant ", ["envVar"], ". Accordez-lui ", ["access"], "."],
+  "b2c09ffc77045e99": ["Aucun jeton enregistré ; le serveur utilise ", ["envVar"], "."],
+  "f4108a151f5756a0": ["Enregistrez un jeton Gitee dans Paramètres → Gestion de code source et tickets, ou définissez ", ["variable"], " sur le serveur."]
 }

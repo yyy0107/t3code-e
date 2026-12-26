@@ -8596,5 +8596,9 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "e362bf213e5f3d75": "Lese- und Schreibzugriff auf Repositorys, Pull Requests und Issues",
+  "e3ff5f3872d52551": ["Ein hier gespeichertes Token wird vor ", ["envVar"], " verwendet. Gib ihm ", ["access"], "."],
+  "b2c09ffc77045e99": ["Kein Token gespeichert; der Server verwendet ", ["envVar"], "."],
+  "f4108a151f5756a0": ["Speichere ein Gitee-Token unter Einstellungen → Quellcodeverwaltung & Issues oder setze ", ["variable"], " auf dem Server."]
 }

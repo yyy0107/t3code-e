@@ -636,7 +636,10 @@ function SourceControlTokenForm(props: {
   const tokenAccess =
     definition.kind === "github"
       ? m(msg("read and write access to pull requests and contents"))
-      : credentials.tokenAccess;
+      : definition.kind === "gitee"
+        ? m(msg("read and write access to repositories, pull requests, and issues"))
+        : credentials.tokenAccess;
+  const hasCli = credentials.cliName !== undefined && credentials.cliLabel !== undefined;
   const { tokens } = readHostCredentialSettings(
     props.environment.serverConfig.settings,
     definition.kind,
@@ -682,9 +685,13 @@ function SourceControlTokenForm(props: {
       <GroupedSection title={props.title}>
         <TextBlock
           lines={[
-            m(
-              msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
-            ),
+            hasCli
+              ? m(
+                  msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
+                )
+              : m(
+                  msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }}. Give it ${{ access: tokenAccess }}.`,
+                ),
           ]}
         />
         <LabeledField
@@ -722,9 +729,11 @@ function SourceControlTokenForm(props: {
         {saving
           ? m(msg("Saving…"))
           : savedHosts.length === 0
-            ? m(
-                msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
-              )
+            ? hasCli
+              ? m(
+                  msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
+                )
+              : m(msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }}.`)
             : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`)}
       </Note>
       {failure ? <Note tone="danger">{failure}</Note> : null}

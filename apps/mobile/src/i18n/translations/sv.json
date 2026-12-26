@@ -8196,5 +8196,9 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "e362bf213e5f3d75": "läs- och skrivåtkomst till repositorier, pull requests och ärenden",
+  "e3ff5f3872d52551": ["En token som sparas här används före ", ["envVar"], ". Ge den ", ["access"], "."],
+  "b2c09ffc77045e99": ["Ingen token sparad; servern använder ", ["envVar"], "."],
+  "f4108a151f5756a0": ["Spara en Gitee-token i Inställningar → Versionshantering och ärenden, eller ange ", ["variable"], " på servern."]
 }

@@ -157,7 +157,10 @@ export function SourceControlTokenForm(props: {
   const tokenAccess =
     definition.kind === "github"
       ? gt`read and write access to pull requests and contents`
-      : credentials.tokenAccess;
+      : definition.kind === "gitee"
+        ? gt`read and write access to repositories, pull requests, and issues`
+        : credentials.tokenAccess;
+  const hasCli = credentials.cliName !== undefined && credentials.cliLabel !== undefined;
   const { tokens } = readHostCredentialSettings(
     props.environment.serverConfig.settings,
     definition.kind,
@@ -201,7 +204,9 @@ export function SourceControlTokenForm(props: {
   return (
     <View className="gap-3 p-4">
       <Text className="text-xs leading-relaxed text-foreground-muted">
-        {gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`}
+        {hasCli
+          ? gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`
+          : gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }}. Give it ${{ access: tokenAccess }}.`}
       </Text>
       <ConnectionFormField
         label={gt({ context: "source control host name field" })`Host`}
@@ -229,7 +234,9 @@ export function SourceControlTokenForm(props: {
       />
       <Text className="text-xs text-foreground-muted">
         {savedHosts.length === 0
-          ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+          ? hasCli
+            ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+            : gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }}.`
           : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
       </Text>
       {failure ? (

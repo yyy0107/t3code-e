@@ -33,6 +33,7 @@ const LINK_ICON_KINDS = new Set([
   "cursor-origin",
   "forgejo",
   "gitcafe",
+  "gitee",
   "github",
   "gitlab",
 ]);
