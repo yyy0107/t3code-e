@@ -14,6 +14,7 @@ services:
       HOST: "0.0.0.0"
       PORT: "8787"
       DB_PATH: "/data/relay.sqlite"
+      RELEASES_DIR: "/releases"
       TZ: "${TZ:-Asia/Shanghai}"
       RELAY_PUBLIC_URL: "${RELAY_PUBLIC_URL:-}"
       INIT_USERNAME: "${INIT_USERNAME:-}"
@@ -21,6 +22,7 @@ services:
       INIT_DISPLAY_NAME: "${INIT_DISPLAY_NAME:-}"
     volumes:
       - "${RELAY_DATA_DIR:-./data}:/data"
+      - "${RELEASES_DIR:-./releases}:/releases:ro"
     healthcheck:
       test:
         [

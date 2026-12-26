@@ -1,4 +1,5 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -97,6 +98,30 @@ function clientIp(req) {
   return raw.replace(/^::ffff:/u, "") || "unknown";
 }
 
+function contentTypeForFile(filename) {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".html")) return "text/html; charset=utf-8";
+  if (lower.endsWith(".json")) return "application/json; charset=utf-8";
+  if (lower.endsWith(".yml") || lower.endsWith(".yaml")) return "text/yaml; charset=utf-8";
+  if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
+  if (lower.endsWith(".dmg")) return "application/x-apple-diskimage";
+  if (lower.endsWith(".zip")) return "application/zip";
+  if (lower.endsWith(".exe")) return "application/vnd.microsoft.portable-executable";
+  if (lower.endsWith(".gz") || lower.endsWith(".tgz")) return "application/gzip";
+  return "application/octet-stream";
+}
+
+function classifyReleasePath(filename) {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".yml") || lower.endsWith(".yaml") || lower.endsWith(".json")) {
+    return { category: "update", event: "check" };
+  }
+  if (lower === "index.html") {
+    return { category: "download", event: "page" };
+  }
+  return { category: "download", event: "file" };
+}
+
 function parseBearer(req) {
   const header = String(req.headers.authorization || "").trim();
   const match = /^Bearer\s+(.+)$/iu.exec(header);
@@ -119,6 +144,7 @@ function classifyEndpointError(err) {
 
 export function createSelfHostedRelayServer(options = {}) {
   const dbPath = options.dbPath ?? NodePath.resolve(process.cwd(), "data/relay.sqlite");
+  const releasesDir = options.releasesDir ? NodePath.resolve(options.releasesDir) : null;
   const configuredIssuer = options.issuer ? options.issuer.replace(/\/+$/u, "") : null;
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const store = new RelayStore(dbPath);
@@ -329,6 +355,116 @@ export function createSelfHostedRelayServer(options = {}) {
 
       if (req.method === "GET" && pathname === "/health") {
         sendJson(res, 200, { ok: true, service: "relay" });
+        return;
+      }
+
+      // ─── Self-hosted Releases & Update Feed (with update/download audit logs) ───
+      if (releasesDir && (req.method === "GET" || req.method === "HEAD") && (pathname === "/releases" || pathname.startsWith("/releases/"))) {
+        if (pathname === "/releases") {
+          res.writeHead(308, { Location: "/releases/" });
+          res.end();
+          return;
+        }
+        let relName;
+        try {
+          relName = decodeURIComponent(pathname.slice("/releases/".length));
+        } catch {
+          sendJson(res, 400, { code: "bad_request", message: "Invalid path encoding." });
+          return;
+        }
+        if (!relName || relName.endsWith("/")) relName = `${relName}index.html`;
+        if (relName.includes("\0") || relName.includes("..")) {
+          sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+          return;
+        }
+        let rootReal;
+        let fileReal;
+        try {
+          rootReal = NodeFS.realpathSync(releasesDir);
+          const candidate = NodePath.resolve(rootReal, relName);
+          if (candidate !== rootReal && !candidate.startsWith(`${rootReal}${NodePath.sep}`)) {
+            sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+            return;
+          }
+          fileReal = NodeFS.realpathSync(candidate);
+          if (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}${NodePath.sep}`)) {
+            sendJson(res, 403, { code: "forbidden", message: "Forbidden path." });
+            return;
+          }
+        } catch {
+          sendJson(res, 404, { code: "not_found", message: `Not found: ${pathname}` });
+          return;
+        }
+        const stat = NodeFS.statSync(fileReal);
+        if (!stat.isFile()) {
+          sendJson(res, 404, { code: "not_found", message: `Not found: ${pathname}` });
+          return;
+        }
+        const totalSize = stat.size;
+        const resolvedName = NodePath.basename(fileReal);
+        const requestedName = NodePath.basename(relName);
+        const ua = String(req.headers["user-agent"] || "").slice(0, 120);
+        const { category, event } = classifyReleasePath(requestedName);
+        const rangeHeader = String(req.headers.range || "").trim();
+        let start = 0;
+        let end = totalSize - 1;
+        let statusCode = 200;
+        if (rangeHeader.startsWith("bytes=") && totalSize > 0) {
+          const [rawStart, rawEnd] = rangeHeader.slice(6).split("-").map((s) => s.trim());
+          const parsedStart = rawStart === "" ? totalSize - Number(rawEnd) : Number(rawStart);
+          const parsedEnd = rawEnd === "" ? totalSize - 1 : Number(rawEnd);
+          if (
+            Number.isFinite(parsedStart) &&
+            Number.isFinite(parsedEnd) &&
+            parsedStart >= 0 &&
+            parsedEnd >= parsedStart &&
+            parsedStart < totalSize
+          ) {
+            start = parsedStart;
+            end = Math.min(parsedEnd, totalSize - 1);
+            statusCode = 206;
+          } else {
+            res.writeHead(416, { "Content-Range": `bytes */${totalSize}` });
+            res.end();
+            return;
+          }
+        }
+        const chunkLength = totalSize === 0 ? 0 : end - start + 1;
+        const headers = {
+          "Content-Type": contentTypeForFile(resolvedName),
+          "Content-Length": String(chunkLength),
+          "Accept-Ranges": "bytes",
+          "Last-Modified": stat.mtime.toUTCString(),
+          "Cache-Control": category === "update" ? "no-cache" : "public, max-age=300",
+          ...(statusCode === 206 ? { "Content-Range": `bytes ${start}-${end}/${totalSize}` } : {}),
+        };
+        if (req.method === "GET") {
+          const detailParts = [
+            resolvedName !== requestedName ? `file=${resolvedName}` : null,
+            statusCode === 206 ? `range=${start}-${end}/${totalSize}` : `size=${totalSize}`,
+            ua ? `ua=${ua}` : null,
+          ].filter(Boolean);
+          recordAudit({
+            category,
+            event,
+            outcome: "ok",
+            ip,
+            target: requestedName,
+            detail: detailParts.join(" "),
+          });
+        }
+        res.writeHead(statusCode, headers);
+        if (req.method === "HEAD" || chunkLength === 0) {
+          res.end();
+          return;
+        }
+        await new Promise((resolve, reject) => {
+          const stream = NodeFS.createReadStream(fileReal, { start, end });
+          stream.on("error", reject);
+          res.on("close", resolve);
+          stream.on("end", resolve);
+          stream.pipe(res);
+        });
         return;
       }
 
@@ -1250,9 +1386,11 @@ if (isMain) {
   const host = process.env.HOST || "0.0.0.0";
   const port = Number(process.env.PORT || "8787");
   const dbPath = process.env.DB_PATH || NodePath.resolve(process.cwd(), "data/relay.sqlite");
+  const releasesDir = process.env.RELEASES_DIR || undefined;
   const issuer = process.env.RELAY_PUBLIC_URL || undefined;
   const instance = createSelfHostedRelayServer({
     dbPath,
+    releasesDir,
     issuer,
     initUsername: process.env.INIT_USERNAME,
     initPassword: process.env.INIT_PASSWORD,
@@ -1261,6 +1399,7 @@ if (isMain) {
   instance.server.listen(port, host, () => {
     console.log(`[self-hosted-relay] listening on http://${host}:${port}`);
     console.log(`[self-hosted-relay] db: ${dbPath}`);
+    if (releasesDir) console.log(`[self-hosted-relay] releases: ${releasesDir}`);
     console.log(`[self-hosted-relay] mint kid: ${instance.mintKeys.kid}`);
     if (issuer) console.log(`[self-hosted-relay] public issuer: ${issuer}`);
   });

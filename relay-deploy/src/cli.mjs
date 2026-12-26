@@ -12,7 +12,7 @@ function usage() {
   node src/cli.mjs user rm <username>
   node src/cli.mjs user list
   node src/cli.mjs env list
-  node src/cli.mjs logs [all|auth|connect|env|device] [limit]`);
+  node src/cli.mjs logs [all|auth|connect|update|download|env|device] [limit]`);
 }
 
 if (!group) {
