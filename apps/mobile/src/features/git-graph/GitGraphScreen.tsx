@@ -9,6 +9,7 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   GitGraphCommit,
+  GitGraphLogResult,
   GitGraphRef,
   GitGraphWorkingTreeSummary,
   GitGraphWorktree,
@@ -365,6 +366,10 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
   const [extraPages, setExtraPages] = useState<PaginatedExtraState | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [worktreeTreeExpanded, setWorktreeTreeExpanded] = useState(false);
+  const [retainedLog, setRetainedLog] = useState<{
+    readonly projectKey: string;
+    readonly data: GitGraphLogResult;
+  } | null>(null);
 
   const activeExtra = extraPages?.queryKey === queryKey ? extraPages : null;
 
@@ -401,7 +406,19 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
     [environmentLabels, projects],
   );
 
-  const logResult = logQuery.data;
+  if (
+    activeProjectKey !== null &&
+    logQuery.data != null &&
+    (retainedLog?.projectKey !== activeProjectKey || retainedLog.data !== logQuery.data)
+  ) {
+    setRetainedLog({ projectKey: activeProjectKey, data: logQuery.data });
+  }
+
+  const logResult =
+    logQuery.data ??
+    (activeProjectKey !== null && retainedLog?.projectKey === activeProjectKey
+      ? retainedLog.data
+      : null);
   const allCommits = useMemo(
     () => (logResult ? mergePaginatedCommits(logResult.commits, activeExtra?.commits ?? []) : []),
     [activeExtra?.commits, logResult],

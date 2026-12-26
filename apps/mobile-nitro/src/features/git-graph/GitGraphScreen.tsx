@@ -453,6 +453,10 @@ export function GitGraphScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [worktreeTreeExpanded, setWorktreeTreeExpanded] = useState(false);
+  const [retainedFirstPage, setRetainedFirstPage] = useState<{
+    readonly projectKey: string;
+    readonly data: GitGraphLogResult;
+  } | null>(null);
 
   const activeCwd = selectedWorktreePath ?? selectedProject?.workspaceRoot ?? null;
   const activeEnvironmentId = selectedProject?.environmentId ?? null;
@@ -507,8 +511,21 @@ export function GitGraphScreen() {
   );
 
   const firstPageResult = pageResults[0] ?? null;
-  const firstPage = loadedPages[0] ?? null;
-  const lastPage = loadedPages.at(-1) ?? null;
+  const liveFirstPage = loadedPages[0] ?? null;
+  const activeProjectKey = selectedProject?.key ?? null;
+  if (
+    activeProjectKey !== null &&
+    liveFirstPage !== null &&
+    (retainedFirstPage?.projectKey !== activeProjectKey || retainedFirstPage.data !== liveFirstPage)
+  ) {
+    setRetainedFirstPage({ projectKey: activeProjectKey, data: liveFirstPage });
+  }
+  const firstPage =
+    liveFirstPage ??
+    (activeProjectKey !== null && retainedFirstPage?.projectKey === activeProjectKey
+      ? retainedFirstPage.data
+      : null);
+  const lastPage = loadedPages.at(-1) ?? firstPage;
   const lastPageResult = pageResults.at(-1) ?? null;
 
   const loadingFirst =
@@ -525,7 +542,15 @@ export function GitGraphScreen() {
       ? formatQueryError(lastPageResult.cause, m)
       : null;
 
-  const commits = useMemo(() => mergeGitGraphCommits(loadedPages), [loadedPages]);
+  const commits = useMemo(
+    () =>
+      loadedPages.length > 0
+        ? mergeGitGraphCommits(loadedPages)
+        : firstPage !== null
+          ? firstPage.commits
+          : [],
+    [firstPage, loadedPages],
+  );
   const worktrees: ReadonlyArray<GitGraphWorktree> = firstPage?.worktrees ?? [];
   const refs: ReadonlyArray<GitGraphRef> = firstPage?.refs ?? [];
   const workingTreeSummary = firstPage?.workingTreeSummary ?? null;

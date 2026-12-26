@@ -12,6 +12,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   GitGraphCommit,
   GitGraphLogInput,
+  GitGraphLogResult,
   GitGraphWorktree,
 } from "@t3tools/contracts/gitGraph";
 import { useAtomValue } from "@effect/atom-react";
@@ -101,6 +102,10 @@ export function GitGraphPage() {
   const [isCreatingWorktree, setIsCreatingWorktree] = useState(false);
   const [removeWorktreeTarget, setRemoveWorktreeTarget] = useState<GitGraphWorktree | null>(null);
   const [isRemovingWorktree, setIsRemovingWorktree] = useState(false);
+  const [retainedLog, setRetainedLog] = useState<{
+    readonly projectKey: string;
+    readonly data: GitGraphLogResult;
+  } | null>(null);
 
   const activeProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
@@ -200,7 +205,21 @@ export function GitGraphPage() {
     vcsEnvironment.removeWorktree.permissionAtom(selectedEnvironmentId),
   );
 
-  const logData = logQuery.data;
+  const selectedProjectKey =
+    selectedProject !== null ? `${selectedProject.environmentId}:${selectedProject.id}` : null;
+  if (
+    selectedProjectKey !== null &&
+    logQuery.data != null &&
+    (retainedLog?.projectKey !== selectedProjectKey || retainedLog.data !== logQuery.data)
+  ) {
+    setRetainedLog({ projectKey: selectedProjectKey, data: logQuery.data });
+  }
+
+  const logData =
+    logQuery.data ??
+    (selectedProjectKey !== null && retainedLog?.projectKey === selectedProjectKey
+      ? retainedLog.data
+      : null);
   const worktrees = logData?.worktrees ?? [];
   const effectiveCwd = resolveEffectiveCwd(selectedProject, worktrees, search.cwd);
 
