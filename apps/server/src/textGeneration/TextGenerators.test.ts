@@ -281,3 +281,51 @@ it.effect.each([
     expect(sentModel).toBe(expected);
   }),
 );
+
+it.effect.each([
+  {
+    kind: "openaiCompatible",
+    reply: { choices: [{ message: { content: "你好，这是纯文本译文。" } }] },
+    assertBody: (body: Record<string, unknown>) => {
+      expect(body.temperature).toBe(0.1);
+      expect(body.messages).toEqual([
+        { role: "system", content: "Translate to Chinese." },
+        { role: "user", content: "Hello, this is plain text." },
+      ]);
+    },
+  },
+  {
+    kind: "anthropic",
+    reply: { content: [{ type: "text", text: "你好，这是纯文本译文。" }] },
+    assertBody: (body: Record<string, unknown>) => {
+      expect(body.system).toBe("Translate to Chinese.");
+      expect(body.temperature).toBe(0.1);
+      expect(body.messages).toEqual([{ role: "user", content: "Hello, this is plain text." }]);
+    },
+  },
+] as const)("$kind generatePlainText returns plain text without JSON schema wrapping", (api) =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+      api.assertBody(JSON.parse(String(init?.body)));
+      return Response.json(api.reply);
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ kind: api.kind, apiKey: "secret" })),
+    );
+    const result = yield* generators
+      .generatePlainText({
+        modelSelection: { instanceId: ID, model: "some/model" },
+        system: "Translate to Chinese.",
+        prompt: "Hello, this is plain text.",
+        temperature: 0.1,
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(result).toBe("你好，这是纯文本译文。");
+    expect(
+      yield* generators.generatePlainText({
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        prompt: "Hello",
+      }),
+    ).toBeUndefined();
+  }),
+);
