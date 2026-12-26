@@ -239,10 +239,17 @@ export function gitGraphCommandError(
   };
 }
 
-/** Formats branch filter options from log refs, keeping local branches before remote branches. */
+const MAX_BRANCH_FILTER_LOCALS = 60;
+const MAX_BRANCH_FILTER_REMOTES = 60;
+
+/**
+ * Formats bounded branch filter options from log refs, keeping local branches before remote
+ * branches so native popup menus stay responsive even on repositories with thousands of refs.
+ */
 export function buildBranchFilterOptions(input: {
   readonly refs: ReadonlyArray<GitGraphRef>;
   readonly includeRemotes: boolean;
+  readonly activeRefFilter?: string | null;
 }): ReadonlyArray<{
   readonly refName: string;
   readonly label: string;
@@ -263,10 +270,20 @@ export function buildBranchFilterOptions(input: {
   for (const ref of input.refs) {
     if (ref.kind === "local") {
       if (seen.has(`l:${ref.name}`)) continue;
+      if (
+        locals.length >= MAX_BRANCH_FILTER_LOCALS &&
+        !ref.isCurrent &&
+        ref.name !== input.activeRefFilter
+      ) {
+        continue;
+      }
       seen.add(`l:${ref.name}`);
       locals.push({ refName: ref.name, label: ref.name, isRemote: false });
     } else if (ref.kind === "remote" && input.includeRemotes) {
       if (seen.has(`r:${ref.name}`)) continue;
+      if (remotes.length >= MAX_BRANCH_FILTER_REMOTES && ref.name !== input.activeRefFilter) {
+        continue;
+      }
       seen.add(`r:${ref.name}`);
       remotes.push({ refName: ref.name, label: ref.name, isRemote: true });
     }

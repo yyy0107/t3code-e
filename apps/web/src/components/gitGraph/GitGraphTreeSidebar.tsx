@@ -54,7 +54,7 @@ export function GitGraphTreeSidebar(props: GitGraphTreeSidebarProps) {
 
   const mainWorktree = props.worktrees.find((wt) => wt.isMain) ?? null;
   const linkedWorktrees = props.worktrees.filter((wt) => !wt.isMain);
-  const localRefs = props.refs.filter((ref) => ref.kind === "local");
+  const localRefs = props.refs.filter((ref) => ref.kind === "local").slice(0, 150);
   const tagRefs = props.refs.filter((ref) => ref.kind === "tag").slice(0, 100);
 
   const renderWorktreeRow = (worktree: GitGraphWorktree, isNested: boolean) => {

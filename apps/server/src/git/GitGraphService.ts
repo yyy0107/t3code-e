@@ -35,6 +35,9 @@ import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
 
 const DEFAULT_LOG_LIMIT = 150;
+const MAX_RESULT_LOCAL_REFS = 200;
+const MAX_RESULT_REMOTE_REFS = 100;
+const MAX_RESULT_TAG_REFS = 100;
 const MAX_DIFF_BYTES = 512_000;
 const MAX_FILE_CONTENT_BYTES = 262_144;
 const FIELD_SEP = "\x1f";
@@ -219,6 +222,52 @@ function parseRefsOutput(
     }
   }
   return refs;
+}
+
+/**
+ * Bounds top-level refs returned over the wire so huge repositories (10k+ remote refs/tags)
+ * never send multi-megabyte payloads or freeze native dropdown menus, while prioritizing active
+ * branches, worktrees, and the active ref filter. Per-commit `commit.refs` are still populated
+ * from the full server-side ref map.
+ */
+function boundLogRefs(
+  refs: ReadonlyArray<GitGraphRef>,
+  activeRefFilter: string | undefined,
+): GitGraphRef[] {
+  const priority: GitGraphRef[] = [];
+  const locals: GitGraphRef[] = [];
+  const remotes: GitGraphRef[] = [];
+  const tags: GitGraphRef[] = [];
+  const seen = new Set<string>();
+
+  for (const ref of refs) {
+    const isPriority =
+      ref.isCurrent ||
+      ref.worktreePath !== null ||
+      (activeRefFilter !== undefined &&
+        (ref.name === activeRefFilter || ref.fullName === activeRefFilter));
+    if (isPriority) {
+      if (!seen.has(ref.fullName)) {
+        seen.add(ref.fullName);
+        priority.push(ref);
+      }
+      continue;
+    }
+    if (ref.kind === "local") {
+      if (locals.length < MAX_RESULT_LOCAL_REFS) locals.push(ref);
+    } else if (ref.kind === "remote") {
+      if (remotes.length < MAX_RESULT_REMOTE_REFS) remotes.push(ref);
+    } else if (ref.kind === "tag") {
+      if (tags.length < MAX_RESULT_TAG_REFS) tags.push(ref);
+    }
+  }
+
+  return [
+    ...priority,
+    ...locals.filter((ref) => !seen.has(ref.fullName)),
+    ...remotes.filter((ref) => !seen.has(ref.fullName)),
+    ...tags.filter((ref) => !seen.has(ref.fullName)),
+  ];
 }
 
 function parseLogRecords(
@@ -712,12 +761,13 @@ const make = Effect.gen(function* () {
             input.cwd,
             [
               "for-each-ref",
+              "--sort=-committerdate",
               `--format=%(refname)${FIELD_SEP}%(refname:short)${FIELD_SEP}%(objectname)${FIELD_SEP}%(*objectname)`,
               "refs/heads",
               ...(includeRemotes ? ["refs/remotes"] : []),
               ...(includeTags ? ["refs/tags"] : []),
             ],
-            { allowNonZeroExit: true },
+            { allowNonZeroExit: true, maxOutputBytes: 8_000_000 },
           ),
           runGit("GitGraphService.getLog", input.cwd, ["remote"], { allowNonZeroExit: true }),
           readWorkingTreeEntries("GitGraphService.getLog", input.cwd),
@@ -838,7 +888,7 @@ const make = Effect.gen(function* () {
       isDetachedHead: headState.isDetachedHead,
       hasRemotes,
       commits,
-      refs: parsedRefs,
+      refs: boundLogRefs(parsedRefs, input.refFilter),
       worktrees,
       workingTreeSummary,
       nextSkip: hasMore ? skip + commits.length : null,
@@ -909,6 +959,7 @@ const make = Effect.gen(function* () {
             input.cwd,
             [
               "for-each-ref",
+              `--points-at=${input.sha}`,
               `--format=%(refname)${FIELD_SEP}%(refname:short)${FIELD_SEP}%(objectname)${FIELD_SEP}%(*objectname)`,
               "refs/heads",
               "refs/remotes",

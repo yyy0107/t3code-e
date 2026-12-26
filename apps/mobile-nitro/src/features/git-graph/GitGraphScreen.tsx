@@ -30,9 +30,19 @@ import {
   useState,
 } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { List, ListDataSource, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import {
+  List,
+  ListDataSource,
+  type ListDataSourceConfig,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useAtomValueWhileVisible } from "../../lib/useAtomValueWhileVisible.ts";
 import {
   activeNavigationRouteAtom,
   openAppLink,
@@ -61,7 +71,15 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, confirm, hideToast, prompt, showToast } from "../../ui/uikit.ts";
+import {
+  alert,
+  confirm,
+  hideToast,
+  isListScrolling,
+  prompt,
+  showToast,
+  waitForScrollIdle,
+} from "../../ui/uikit.ts";
 import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
@@ -81,9 +99,10 @@ import {
 
 const NO_THREAD = Atom.make(null);
 const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<GitGraphLogResult, unknown>>>([]);
+const INITIAL_SKIPS: ReadonlyArray<number> = [0];
 
 type Rows = {
-  filters: { readonly node: ReactNode };
+  filters: Record<string, never>;
   workingTree: {
     readonly row: GitGraphLayoutRow;
     readonly summary: GitGraphWorkingTreeSummary;
@@ -107,6 +126,51 @@ type Rows = {
   };
   more: { readonly loading: boolean; readonly failure: string | null };
 };
+
+const EMPTY_FILTERS_DATA: Rows["filters"] = {};
+const FiltersBarContext = createContext<ReactNode>(null);
+
+function FiltersRow() {
+  return <>{useContext(FiltersBarContext)}</>;
+}
+
+const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
+  filters: () => true,
+  commit: (left, right) =>
+    left.data.selected === right.data.selected &&
+    left.data.surfaceColor === right.data.surfaceColor &&
+    left.data.row === right.data.row &&
+    left.data.threads.length === right.data.threads.length,
+  workingTree: (left, right) =>
+    left.data.selected === right.data.selected &&
+    left.data.surfaceColor === right.data.surfaceColor &&
+    left.data.row === right.data.row &&
+    left.data.branch === right.data.branch &&
+    left.data.summary.totalCount === right.data.summary.totalCount &&
+    left.data.summary.insertions === right.data.summary.insertions &&
+    left.data.summary.deletions === right.data.summary.deletions,
+  skeleton: (left, right) => left.data.index === right.data.index,
+  message: (left, right) =>
+    left.data.icon === right.data.icon &&
+    left.data.title === right.data.title &&
+    left.data.detail === right.data.detail &&
+    left.data.actionLabel === right.data.actionLabel,
+  more: (left, right) =>
+    left.data.loading === right.data.loading && left.data.failure === right.data.failure,
+};
+
+function sameListItem<Key extends keyof Rows & string>(
+  previous: ListItem<Rows, Key>,
+  next: ListItem<Rows, Key>,
+): boolean {
+  return (
+    previous.type === next.type &&
+    previous.key === next.key &&
+    previous.width === next.width &&
+    previous.height === next.height &&
+    rowContent[next.type]?.(previous, next) === true
+  );
+}
 
 interface GitGraphRowHandlers {
   readonly openCommit: (row: GitGraphLayoutRow) => void;
@@ -369,7 +433,7 @@ function MoreRowView(props: Rows["more"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
-  filters: ({ item }) => item.data.node,
+  filters: () => <FiltersRow />,
   workingTree: ({ item }) => <WorkingTreeRowView {...item.data} />,
   commit: ({ item }) => <CommitRowView {...item.data} />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
@@ -396,17 +460,22 @@ export function GitGraphScreen() {
   const surfaceColor = inSidebar ? theme.drawer : theme.screen;
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(24);
+  const focused = useIsFocused();
 
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const projects = useAtomValue(environmentProjects.projectsAtom);
-  const allThreads = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const catalog = useAtomValueWhileVisible(environmentCatalog.catalogValueAtom, focused);
+  const presentations = useAtomValueWhileVisible(
+    environmentPresentations.presentationsAtom,
+    focused,
+  );
+  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
+  const allThreads = useAtomValueWhileVisible(environmentThreadShells.threadShellsAtom, focused);
   const lastThreadProject = useAtomValue(preferencesAtom, (prefs) => prefs.lastThreadProject);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
-  const activeThread = useAtomValue(
+  const activeThread = useAtomValueWhileVisible(
     activeRoute.threadRef
       ? environmentThreadShells.threadShellAtom(activeRoute.threadRef)
       : NO_THREAD,
+    focused,
   );
   const refreshRevision = useAtomValue(gitGraphRefreshRevisionAtom);
 
@@ -433,20 +502,27 @@ export function GitGraphScreen() {
   );
 
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
-  const activeProject =
-    activeThread !== null
-      ? { environmentId: activeThread.environmentId, projectId: activeThread.projectId }
-      : null;
+  const activeThreadEnvId = activeThread?.environmentId ?? null;
+  const activeThreadProjectId = activeThread?.projectId ?? null;
 
   const selectedProject = useMemo(
     () =>
       resolveGitGraphProject({
         options: projectOptions,
         selectedKey: selectedProjectKey,
-        activeProject,
+        activeProject:
+          activeThreadEnvId !== null && activeThreadProjectId !== null
+            ? { environmentId: activeThreadEnvId, projectId: activeThreadProjectId }
+            : null,
         lastProject: lastThreadProject,
       }),
-    [activeProject, lastThreadProject, projectOptions, selectedProjectKey],
+    [
+      activeThreadEnvId,
+      activeThreadProjectId,
+      lastThreadProject,
+      projectOptions,
+      selectedProjectKey,
+    ],
   );
 
   const [selectedWorktreePath, setSelectedWorktreePath] = useState<string | null>(null);
@@ -454,7 +530,9 @@ export function GitGraphScreen() {
   const [refFilter, setRefFilter] = useState<string | null>(null);
   const [includeRemotes, setIncludeRemotes] = useState(true);
   const [includeTags, setIncludeTags] = useState(true);
-  const [skips, setSkips] = useState<ReadonlyArray<number>>([0]);
+  const [skips, setSkips] = useState<ReadonlyArray<number>>(INITIAL_SKIPS);
+  const resetSkips = () =>
+    setSkips((current) => (current.length === 1 && current[0] === 0 ? current : INITIAL_SKIPS));
   const [refreshing, setRefreshing] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [worktreeTreeExpanded, setWorktreeTreeExpanded] = useState(false);
@@ -494,7 +572,7 @@ export function GitGraphScreen() {
     [pageAtoms],
   );
 
-  const pageResults = useAtomValue(pagesAtom);
+  const pageResults = useAtomValueWhileVisible(pagesAtom, focused);
 
   // Refresh loaded pages when a detail screen performs a branch mutation (checkout/create).
   const lastSeenRevision = useRef(refreshRevision);
@@ -603,21 +681,21 @@ export function GitGraphScreen() {
   }, [allThreads, isRepo, m, refs, selectedProject, worktrees]);
 
   const branchOptions = useMemo(
-    () => buildBranchFilterOptions({ refs, includeRemotes }),
-    [includeRemotes, refs],
+    () => buildBranchFilterOptions({ refs, includeRemotes, activeRefFilter: refFilter }),
+    [includeRemotes, refFilter, refs],
   );
 
   const selectProject = (key: string) => {
     setSelectedProjectKey(key);
     setSelectedWorktreePath(null);
     setRefFilter(null);
-    setSkips([0]);
+    resetSkips();
   };
 
   const selectWorktree = (path: string) => {
     setSelectedWorktreePath(path);
     setRefFilter(null);
-    setSkips([0]);
+    resetSkips();
   };
 
   const resetFilters = () => {
@@ -625,14 +703,14 @@ export function GitGraphScreen() {
     setRefFilter(null);
     setIncludeRemotes(true);
     setIncludeTags(true);
-    setSkips([0]);
+    resetSkips();
   };
 
   const refresh = () => {
     const headAtom = pageAtoms[0];
     if (!headAtom) return;
     setRefreshing(true);
-    setSkips([0]);
+    resetSkips();
     appAtomRegistry.refresh(headAtom);
     setTimeout(() => setRefreshing(false), 350);
   };
@@ -663,7 +741,7 @@ export function GitGraphScreen() {
     bumpGitGraphRefresh();
     const headAtom = pageAtoms[0];
     if (headAtom) {
-      setSkips([0]);
+      resetSkips();
       appAtomRegistry.refresh(headAtom);
     }
     showToast({
@@ -713,7 +791,7 @@ export function GitGraphScreen() {
     bumpGitGraphRefresh();
     const headAtom = pageAtoms[0];
     if (headAtom) {
-      setSkips([0]);
+      resetSkips();
       appAtomRegistry.refresh(headAtom);
     }
     showToast({
@@ -758,7 +836,7 @@ export function GitGraphScreen() {
     bumpGitGraphRefresh();
     const headAtom = pageAtoms[0];
     if (headAtom) {
-      setSkips([0]);
+      resetSkips();
       appAtomRegistry.refresh(headAtom);
     }
     showToast({
@@ -934,7 +1012,7 @@ export function GitGraphScreen() {
             ]}
             onSelect={(id) => {
               setRefFilter(id === "__all__" ? null : id);
-              setSkips([0]);
+              resetSkips();
             }}
           />
         ) : null}
@@ -948,7 +1026,7 @@ export function GitGraphScreen() {
               active: includeRemotes,
               onPress: () => {
                 setIncludeRemotes((current) => !current);
-                setSkips([0]);
+                resetSkips();
               },
             }}
           />
@@ -963,7 +1041,7 @@ export function GitGraphScreen() {
               active: includeTags,
               onPress: () => {
                 setIncludeTags((current) => !current);
-                setSkips([0]);
+                resetSkips();
               },
             }}
           />
@@ -1096,35 +1174,19 @@ export function GitGraphScreen() {
     </View>
   );
 
-  const [rows] = useState(
-    () =>
-      new ListDataSource<Rows>({
-        isContentEqualByType: {
-          commit: (left, right) =>
-            left.data.selected === right.data.selected &&
-            left.data.surfaceColor === right.data.surfaceColor &&
-            left.data.row === right.data.row &&
-            left.data.threads.length === right.data.threads.length,
-          workingTree: (left, right) =>
-            left.data.selected === right.data.selected &&
-            left.data.surfaceColor === right.data.surfaceColor &&
-            left.data.row === right.data.row &&
-            left.data.summary.totalCount === right.data.summary.totalCount &&
-            left.data.summary.insertions === right.data.summary.insertions &&
-            left.data.summary.deletions === right.data.summary.deletions,
-        },
-      }),
-  );
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
+
+  const refreshRef = useRef(refresh);
+  const resetFiltersRef = useRef(resetFilters);
+  useLayoutEffect(() => {
+    refreshRef.current = refresh;
+    resetFiltersRef.current = resetFilters;
+  });
 
   useEffect(() => {
-    const items: Array<
-      | { readonly type: "filters"; readonly key: string; readonly data: Rows["filters"] }
-      | { readonly type: "workingTree"; readonly key: string; readonly data: Rows["workingTree"] }
-      | { readonly type: "commit"; readonly key: string; readonly data: Rows["commit"] }
-      | { readonly type: "skeleton"; readonly key: string; readonly data: Rows["skeleton"] }
-      | { readonly type: "message"; readonly key: string; readonly data: Rows["message"] }
-      | { readonly type: "more"; readonly key: string; readonly data: Rows["more"] }
-    > = [{ type: "filters", key: "filters", data: { node: filtersNode } }];
+    const items: Array<ListItem<Rows>> = [
+      { type: "filters", key: "filters", data: EMPTY_FILTERS_DATA },
+    ];
 
     if (selectedProject === null) {
       items.push({
@@ -1165,7 +1227,7 @@ export function GitGraphScreen() {
           title: m(msg("Couldn't load Git graph")),
           detail: firstError,
           actionLabel: m(msg("Try again")),
-          onAction: refresh,
+          onAction: () => refreshRef.current(),
         },
       });
     } else if (!isRepo) {
@@ -1191,7 +1253,9 @@ export function GitGraphScreen() {
           detail: filtered
             ? m(msg("Try clearing your search or branch filter."))
             : m(msg("Commits in this repository will appear here.")),
-          ...(filtered ? { actionLabel: m(msg("Clear filters")), onAction: resetFilters } : {}),
+          ...(filtered
+            ? { actionLabel: m(msg("Clear filters")), onAction: () => resetFiltersRef.current() }
+            : {}),
         },
       });
     } else {
@@ -1230,8 +1294,44 @@ export function GitGraphScreen() {
       }
     }
 
+    const changed =
+      rows.itemCount !== items.length ||
+      items.some((item, index) => !sameListItem(rows.getItem(index), item));
+    if (!changed) return;
+    if (rows.itemCount > 0 && isListScrolling()) {
+      let cancelled = false;
+      void waitForScrollIdle().then(() => {
+        if (!cancelled) rows.replaceData(items);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     rows.replaceData(items);
-  });
+  }, [
+    activeCwd,
+    commits.length,
+    environments.length,
+    firstError,
+    firstPage,
+    hasMore,
+    isRepo,
+    layout.rows,
+    loadingFirst,
+    loadingMore,
+    m,
+    moreError,
+    nextSkip,
+    refFilter,
+    rows,
+    searchQuery,
+    selectedCommitSha,
+    selectedProject,
+    selectedWorkingTree,
+    surfaceColor,
+    threadsByCommit,
+    workingTreeSummary,
+  ]);
 
   const subtitle =
     selectedProject !== null
@@ -1242,58 +1342,63 @@ export function GitGraphScreen() {
 
   return (
     <RowHandlersContext.Provider value={handlersRef}>
-      <View layout={{ flex: 1 }} style={{ background: surfaceColor }}>
-        <NavigationBar
-          title={{
-            text: m(msg("Git graph")),
-            ...(subtitle === undefined ? {} : { subtitle }),
-          }}
-          railCompose
-          search={{
-            debounceMs: 300,
-            placeholder: m(msg("Search commits")),
-            onChange: (text) => {
-              setSearchQuery(text);
-              setSkips([0]);
-            },
-          }}
-          actions={{
-            items: [
-              ...(isRepo && hasRemotes && canWrite
-                ? [
-                    {
-                      id: "fetch",
-                      title: fetching ? m(msg("Fetching…")) : m(msg("Fetch")),
-                      systemImage: "arrow.down.circle",
-                    },
-                  ]
-                : []),
-              {
-                id: "refresh",
-                title: m(msg("Refresh")),
-                systemImage: "arrow.clockwise",
+      <FiltersBarContext.Provider value={filtersNode}>
+        <View layout={{ flex: 1 }} style={{ background: surfaceColor }}>
+          <NavigationBar
+            title={{
+              text: m(msg("Git graph")),
+              ...(subtitle === undefined ? {} : { subtitle }),
+            }}
+            railCompose
+            search={{
+              debounceMs: 300,
+              placeholder: m(msg("Search commits")),
+              onChange: (text) => {
+                setSearchQuery((current) => {
+                  if (current === text) return current;
+                  resetSkips();
+                  return text;
+                });
               },
-            ],
-            onSelect: (id) => {
-              if (id === "fetch") void handleFetch();
-              else if (id === "refresh") refresh();
-            },
-          }}
-        />
-        <List
-          dataSource={rows}
-          renderers={renderers}
-          estimatedItemSize={48}
-          contentPadding={{
-            left: insets.left,
-            right: insets.right,
-            top: 0,
-            bottom: listBottomPadding,
-          }}
-          refreshControl={{ refreshing, onRefresh: refresh }}
-          layout={{ flex: 1 }}
-        />
-      </View>
+            }}
+            actions={{
+              items: [
+                ...(isRepo && hasRemotes && canWrite
+                  ? [
+                      {
+                        id: "fetch",
+                        title: fetching ? m(msg("Fetching…")) : m(msg("Fetch")),
+                        systemImage: "arrow.down.circle",
+                      },
+                    ]
+                  : []),
+                {
+                  id: "refresh",
+                  title: m(msg("Refresh")),
+                  systemImage: "arrow.clockwise",
+                },
+              ],
+              onSelect: (id) => {
+                if (id === "fetch") void handleFetch();
+                else if (id === "refresh") refresh();
+              },
+            }}
+          />
+          <List
+            dataSource={rows}
+            renderers={renderers}
+            estimatedItemSize={48}
+            contentPadding={{
+              left: insets.left,
+              right: insets.right,
+              top: 0,
+              bottom: listBottomPadding,
+            }}
+            refreshControl={{ refreshing, onRefresh: refresh }}
+            layout={{ flex: 1 }}
+          />
+        </View>
+      </FiltersBarContext.Provider>
     </RowHandlersContext.Provider>
   );
 }

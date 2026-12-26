@@ -677,11 +677,13 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
         state: refFilter === null ? "on" : "off",
       },
     ];
+    const maxActions = 120;
     for (const ref of refs) {
       if (ref.kind === "head") continue;
       if (ref.kind === "remote" && !includeRemotes) continue;
       if (ref.kind === "tag" && !includeTags) continue;
       if (seen.has(ref.name)) continue;
+      if (choices.length >= maxActions && ref.name !== refFilter && !ref.isCurrent) continue;
       seen.add(ref.name);
       choices.push({
         id: ref.name,
