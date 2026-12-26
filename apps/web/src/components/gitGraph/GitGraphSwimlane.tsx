@@ -5,21 +5,21 @@ import {
 import { memo } from "react";
 
 export const GIT_GRAPH_ROW_HEIGHT = 34;
-const LANE_WIDTH = 16;
-const PADDING_X = 10;
+const LANE_WIDTH = 12;
+const PADDING_X = 8;
 const STROKE_WIDTH = 1.75;
-const NODE_RADIUS = 3.5;
-const MERGE_OUTER_RADIUS = 5;
-const HEAD_HALO_RADIUS = 7.5;
-const HEAD_RING_RADIUS = 5;
+const NODE_RADIUS = 3.25;
+const MERGE_OUTER_RADIUS = 4.75;
+const HEAD_HALO_RADIUS = 7;
+const HEAD_RING_RADIUS = 4.75;
 
 function laneCenterX(lane: number): number {
   return PADDING_X + lane * LANE_WIDTH + LANE_WIDTH / 2;
 }
 
 function gitGraphSwimlaneWidth(maxLanes: number): number {
-  const clamped = Math.max(1, Math.min(maxLanes, 12));
-  return PADDING_X * 2 + clamped * LANE_WIDTH;
+  const clamped = Math.max(1, Math.min(maxLanes, 10));
+  return PADDING_X * 2 + clamped * LANE_WIDTH + 4;
 }
 
 function incomingPath(fromLane: number, toLane: number, midY: number): string {

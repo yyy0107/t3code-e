@@ -218,8 +218,7 @@ export function resolveEffectiveCwd(
       return project.workspaceRoot;
     }
   }
-  const mainWorktree = worktrees.find((worktree) => worktree.isMain);
-  return mainWorktree?.path ?? project.workspaceRoot;
+  return project.workspaceRoot;
 }
 
 export function formatWorktreeLabel(

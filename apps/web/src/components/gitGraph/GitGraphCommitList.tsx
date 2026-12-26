@@ -267,7 +267,7 @@ const CommitRow = memo(function CommitRow({
 export function GitGraphCommitList(props: GitGraphCommitListProps) {
   const gt = useGT();
   const nowMinute = useNowMinute();
-  const nowMs = Date.parse(nowMinute);
+  const nowMs = Date.parse(nowMinute.endsWith("Z") ? nowMinute : `${nowMinute}:00Z`);
   const listRef = useRef<LegendListRef | null>(null);
 
   const onSelectWorkingTree = useStableCallback(props.onSelectWorkingTree);

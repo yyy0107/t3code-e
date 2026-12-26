@@ -725,8 +725,17 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
 
-    const worktrees =
+    const rawWorktrees =
       worktreesResult.exitCode === 0 ? parseWorktreeListPorcelain(worktreesResult.stdout) : [];
+    const worktrees = yield* Effect.filter(
+      rawWorktrees,
+      (wt) =>
+        knownWorkspaces.assertContains(wt.path).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: "unbounded" },
+    );
     const parsedRefs =
       refsResult.exitCode === 0
         ? parseRefsOutput(refsResult.stdout, headState.currentBranch, worktrees)
@@ -911,8 +920,17 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
 
-    const worktrees =
+    const rawWorktrees =
       worktreesResult.exitCode === 0 ? parseWorktreeListPorcelain(worktreesResult.stdout) : [];
+    const worktrees = yield* Effect.filter(
+      rawWorktrees,
+      (wt) =>
+        knownWorkspaces.assertContains(wt.path).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: "unbounded" },
+    );
     const parsedRefs =
       refsResult.exitCode === 0
         ? parseRefsOutput(refsResult.stdout, headState.currentBranch, worktrees)
