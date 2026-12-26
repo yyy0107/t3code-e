@@ -191,6 +191,23 @@ import {
   VcsStatusStreamEvent,
 } from "./git.ts";
 import {
+  GitGraphCheckoutBranchInput,
+  GitGraphCheckoutBranchResult,
+  GitGraphCommitDetailInput,
+  GitGraphCommitDetailResult,
+  GitGraphCreateBranchInput,
+  GitGraphCreateBranchResult,
+  GitGraphFetchInput,
+  GitGraphFetchResult,
+  GitGraphFileDiffInput,
+  GitGraphFileDiffResult,
+  GitGraphLogInput,
+  GitGraphLogResult,
+  GitGraphRpcError,
+  GitGraphWorkingTreeInput,
+  GitGraphWorkingTreeResult,
+} from "./gitGraph.ts";
+import {
   ReviewBranchCommitsInput,
   ReviewBranchCommitsResult,
   ReviewDiffFileContentsInput,
@@ -614,6 +631,13 @@ export const WS_METHODS = {
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
   gitPreparePullRequestThread: "git.preparePullRequestThread",
+  gitGraphLog: "gitGraph.log",
+  gitGraphCommitDetail: "gitGraph.commitDetail",
+  gitGraphWorkingTree: "gitGraph.workingTree",
+  gitGraphFileDiff: "gitGraph.fileDiff",
+  gitGraphFetch: "gitGraph.fetch",
+  gitGraphCreateBranch: "gitGraph.createBranch",
+  gitGraphCheckoutBranch: "gitGraph.checkoutBranch",
 
   reviewGetBranchCommits: "review.getBranchCommits",
   reviewGetDiffPreview: "review.getDiffPreview",
@@ -2188,6 +2212,48 @@ const WsVcsInitRpc = Rpc.make(WS_METHODS.vcsInit, {
   error: Schema.Union([VcsError, EnvironmentAuthorizationError]),
 });
 
+const WsGitGraphLogRpc = Rpc.make(WS_METHODS.gitGraphLog, {
+  payload: GitGraphLogInput,
+  success: GitGraphLogResult,
+  error: GitGraphRpcError,
+});
+
+const WsGitGraphCommitDetailRpc = Rpc.make(WS_METHODS.gitGraphCommitDetail, {
+  payload: GitGraphCommitDetailInput,
+  success: GitGraphCommitDetailResult,
+  error: GitGraphRpcError,
+});
+
+const WsGitGraphWorkingTreeRpc = Rpc.make(WS_METHODS.gitGraphWorkingTree, {
+  payload: GitGraphWorkingTreeInput,
+  success: GitGraphWorkingTreeResult,
+  error: GitGraphRpcError,
+});
+
+const WsGitGraphFileDiffRpc = Rpc.make(WS_METHODS.gitGraphFileDiff, {
+  payload: GitGraphFileDiffInput,
+  success: GitGraphFileDiffResult,
+  error: GitGraphRpcError,
+});
+
+const WsGitGraphFetchRpc = Rpc.make(WS_METHODS.gitGraphFetch, {
+  payload: GitGraphFetchInput,
+  success: GitGraphFetchResult,
+  error: GitGraphRpcError,
+});
+
+const WsGitGraphCreateBranchRpc = Rpc.make(WS_METHODS.gitGraphCreateBranch, {
+  payload: GitGraphCreateBranchInput,
+  success: GitGraphCreateBranchResult,
+  error: GitGraphRpcError,
+});
+
+const WsGitGraphCheckoutBranchRpc = Rpc.make(WS_METHODS.gitGraphCheckoutBranch, {
+  payload: GitGraphCheckoutBranchInput,
+  success: GitGraphCheckoutBranchResult,
+  error: GitGraphRpcError,
+});
+
 const WsReviewGetBranchCommitsRpc = Rpc.make(WS_METHODS.reviewGetBranchCommits, {
   payload: ReviewBranchCommitsInput,
   success: ReviewBranchCommitsResult,
@@ -3027,6 +3093,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsCreateRefRpc,
   WsVcsSwitchRefRpc,
   WsVcsInitRpc,
+  WsGitGraphLogRpc,
+  WsGitGraphCommitDetailRpc,
+  WsGitGraphWorkingTreeRpc,
+  WsGitGraphFileDiffRpc,
+  WsGitGraphFetchRpc,
+  WsGitGraphCreateBranchRpc,
+  WsGitGraphCheckoutBranchRpc,
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,

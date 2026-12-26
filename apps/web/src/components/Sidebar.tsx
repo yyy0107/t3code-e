@@ -1441,6 +1441,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
+              { id: "open-git-graph", label: gt`Open in Git graph` },
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
                 ? [
@@ -1460,6 +1461,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "new-thread":
             startThreadInProjectFolder(group);
             return;
+          case "open-git-graph": {
+            if (isMobile) setOpenMobile(false);
+            void router.navigate({
+              to: "/git-graph",
+              search: {
+                environmentId: group.environmentId,
+                projectId: group.id,
+              },
+            });
+            return;
+          }
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
             return;

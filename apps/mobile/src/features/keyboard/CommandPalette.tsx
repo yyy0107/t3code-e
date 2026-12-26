@@ -109,6 +109,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   appearance: "paintbrush",
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
+  gitGraph: "arrow.triangle.branch",
   usage: "chart.bar.xaxis",
   wrapped: "star",
   archive: "archivebox",
@@ -407,6 +408,13 @@ export function CommandPalette(props: {
         title: gt`Open Wrapped 2026`,
         searchTerms: ["wrapped", "year", "recap", "review", "stats", "share"],
         run: () => navigation.navigate("Wrapped"),
+      },
+      {
+        key: "gitGraph",
+        kind: "action",
+        title: gt`Git graph`,
+        searchTerms: ["git", "graph", "commits", "branches", "history", "log"],
+        run: () => selectTab("gitGraph"),
       },
       {
         key: "usage",

@@ -97,6 +97,15 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      // Git-registered sibling worktrees (including the main checkout when a project is a linked worktree).
+      for (const project of projects) {
+        const matched = yield* git.findWorktreePath(project.workspaceRoot, realPath).pipe(
+          Effect.map((registered) => registered !== null),
+          Effect.orElseSucceed(() => false),
+        );
+        if (matched) return true;
+      }
+
       const threads = yield* sql<{ readonly worktreePath: string; readonly projectId: string }>`
         SELECT DISTINCT
           CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS "worktreePath",

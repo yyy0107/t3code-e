@@ -38,6 +38,7 @@ import {
   FileDiffIcon,
   GitBranchPlusIcon,
   GitCommitIcon,
+  GitGraphIcon,
   InfoIcon,
   LockIcon,
   GlobeIcon,
@@ -1034,6 +1035,7 @@ function CheckoutGitActionsControl({
   workspaceMutationId = null,
 }: GitActionsControlProps) {
   const gt = useGT();
+  const navigate = useNavigate();
   const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const formatDiffTotal = useDiffTotalFormat();
   const messages = useMessages();
@@ -1574,6 +1576,7 @@ function CheckoutGitActionsControl({
     !gitStatusForActions.hasWorkingTreeChanges &&
     gitStatusForActions.behindCount > 0 &&
     gitStatusForActions.aheadCount === 0;
+  const canOpenGitGraph = isRepo && activeEnvironmentId !== null && gitCwd !== null;
   const hasGitMenuContent = hasUsableGitMenuContent({
     menuItems: gitActionMenuItems,
     canWriteSourceControl,
@@ -1657,6 +1660,25 @@ function CheckoutGitActionsControl({
           <CloudUploadIcon />
           <MenuItemLabel>
             <T>Publish repository...</T>
+          </MenuItemLabel>
+        </MenuItem>
+      ) : null}
+      {canOpenGitGraph ? (
+        <MenuItem
+          onClick={() => {
+            void navigate({
+              to: "/git-graph",
+              search: {
+                environmentId: activeEnvironmentId,
+                ...(owner?.projectId ? { projectId: owner.projectId } : {}),
+                cwd: gitCwd,
+              },
+            });
+          }}
+        >
+          <GitGraphIcon />
+          <MenuItemLabel>
+            <T>Open in Git graph</T>
           </MenuItemLabel>
         </MenuItem>
       ) : null}
@@ -1829,7 +1851,7 @@ function CheckoutGitActionsControl({
                           panel
                         />
                       }
-                      disabled={isGitActionRunning || !hasGitMenuContent}
+                      disabled={isGitActionRunning || (!hasGitMenuContent && !canOpenGitGraph)}
                     />
                   }
                   label={
@@ -2368,7 +2390,9 @@ export default function ThreadGitActionsControl({
       target={gitCwd === null ? null : { key: gitCwd, cwd: gitCwd, name }}
       threadRef={activeThreadRef}
       owner={{
-        ...(activeServerThread ? { threadId: activeServerThread.id } : {}),
+        ...(activeServerThread
+          ? { threadId: activeServerThread.id, projectId: activeServerThread.projectId }
+          : {}),
         ...(activeDraftThread ? { projectId: activeDraftThread.projectId } : {}),
       }}
       branchFollower={{

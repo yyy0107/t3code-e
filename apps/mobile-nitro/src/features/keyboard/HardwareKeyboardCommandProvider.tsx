@@ -10,6 +10,7 @@ import {
   canToggleActiveInspector,
   canToggleActiveSidebar,
   goBackInActiveStack,
+  openAppLink,
   openNewChatWithDraft,
   openTabDetail,
   toggleActiveInspector,
@@ -83,6 +84,7 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
+    commands.add("gitGraph.open");
     if (
       activeRoute.name !== "Chats" &&
       activeRoute.name !== "OverflowChats" &&
@@ -135,6 +137,11 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "newTask") {
         beginNewChat();
         openNewChatWithDraft();
+        return;
+      }
+
+      if (command === "gitGraph.open") {
+        openAppLink({ kind: "git-graph" });
         return;
       }
 

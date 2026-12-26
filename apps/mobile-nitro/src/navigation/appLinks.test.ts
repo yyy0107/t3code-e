@@ -45,6 +45,8 @@ describe("parseAppLink", () => {
       screen: { name: "Environment", environmentId: "env" },
     });
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
+    expect(parseAppLink("t3nitro://git-graph")).toEqual({ kind: "git-graph" });
+    expect(parseAppLink("https://app.t3.codes/git-graph")).toEqual({ kind: "git-graph" });
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
       kind: "workflow-run",
       environmentId: "env",

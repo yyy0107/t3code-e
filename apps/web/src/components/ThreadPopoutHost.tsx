@@ -74,6 +74,7 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.new",
   "chat.newLocal",
   "chat.newWithoutProject",
+  "gitGraph.open",
   "usage.open",
 ] as const satisfies ReadonlyArray<KeybindingCommand>;
 

@@ -69,6 +69,8 @@ import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
 import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
+import { GitGraphCreateBranchSheet } from "./features/git-graph/GitGraphCreateBranchSheet";
+import { GitGraphDetailScreen } from "./features/git-graph/GitGraphDetailScreen";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
@@ -256,6 +258,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
+  GitGraphDetail: msg("Commit"),
+  GitGraphCreateBranch: msg("New branch"),
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -906,6 +910,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
+    }),
+    GitGraphDetail: createNativeStackScreen({
+      screen: GitGraphDetailScreen,
+      options: pageRoute(),
+    }),
+    GitGraphCreateBranch: createNativeStackScreen({
+      screen: GitGraphCreateBranchSheet,
+      options: sheetRoute({ detent: 0.5, androidFit: true }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
       screen: ThreadBackgroundWorkSheet,

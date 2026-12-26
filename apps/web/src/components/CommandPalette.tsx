@@ -73,6 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  GitGraphIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -2046,6 +2047,26 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:git-graph",
+    searchTerms: ["git", "graph", "commits", "history", "branches", "log", "tree", "worktree"],
+    title: gt`Open Git graph`,
+    icon: <GitGraphIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "gitGraph.open",
+    run: async () => {
+      await navigate({
+        to: "/git-graph",
+        search: contextualProjectRef
+          ? {
+              environmentId: contextualProjectRef.environmentId,
+              projectId: contextualProjectRef.projectId,
+            }
+          : {},
+      });
+    },
+  });
 
   actionItems.push({
     kind: "action",

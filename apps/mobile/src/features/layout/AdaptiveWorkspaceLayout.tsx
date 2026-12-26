@@ -684,6 +684,13 @@ function AdaptiveWorkspaceLayoutContent(
     return true;
   });
 
+  useHardwareKeyboardCommand("gitGraph.open", () => {
+    Keyboard.dismiss();
+    openWorkspaceTab("gitGraph");
+    workspace?.dispatch({ type: "select", tab: "gitGraph" });
+    return true;
+  });
+
   const inspectorColumnTargetWidth = panes.auxiliaryPaneVisible
     ? (panes.auxiliaryPaneWidth ?? 0)
     : 0;

@@ -10,6 +10,7 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { GitGraphCommitSha, GitGraphFileDiffTarget } from "@t3tools/contracts/gitGraph";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -248,6 +249,33 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly confirmAction: DefaultBranchConfirmableAction;
   };
+  /** Git Graph commit detail: full message, refs, linked threads, actions, and changed files. */
+  GitGraphCommitDetail: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly projectTitle: string;
+    readonly cwd: string;
+    readonly sha: GitGraphCommitSha;
+    readonly shortSha: string;
+    readonly subject?: string;
+    readonly worktreePaths?: ReadonlyArray<string>;
+  };
+  /** Git Graph read-only uncommitted changes grouped into staged, unstaged, and untracked. */
+  GitGraphWorkingTreeDetail: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly projectTitle: string;
+    readonly cwd: string;
+  };
+  /** Lazy unified diff for a file in a Git Graph commit or working-tree section. */
+  GitGraphFileDiff: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly target: GitGraphFileDiffTarget;
+    readonly path: string;
+    readonly previousPath?: string | null;
+    readonly title?: string;
+  };
   /** apps/mobile's thread sheets, pushed: this turn's agents, background work, linked PRs, guest link. */
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -433,6 +461,7 @@ export type SettingsRoutes = {
   OverflowPullRequests: undefined;
   OverflowIssues: undefined;
   OverflowUsage: undefined;
+  OverflowGitGraph: undefined;
 };
 
 export type UsageRoutes = {
@@ -446,11 +475,12 @@ export type UsageRoutes = {
   Wrapped: undefined;
 };
 
-/** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */
+/** The Chats, PRs, Issues, and Git Graph tabs' stacks: their root screen, then the details they push. */
 export type TabStackRoutes = {
   Chats: undefined;
   PullRequestList: undefined;
   IssueList: undefined;
+  GitGraphList: undefined;
 } & DetailRoutes;
 
 export type TabRoutes = {
@@ -458,5 +488,6 @@ export type TabRoutes = {
   PullRequests: undefined;
   IssuesTab: undefined;
   UsageTab: undefined;
+  GitGraphTab: undefined;
   SettingsTab: undefined;
 };
