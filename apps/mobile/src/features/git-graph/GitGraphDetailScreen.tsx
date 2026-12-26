@@ -47,6 +47,8 @@ import {
   gitGraphFileStatusBadge,
 } from "./gitGraphHelpers";
 
+const MAX_DETAIL_REF_PILLS = 24;
+
 export type GitGraphDetailParams =
   | {
       readonly kind: "commit";
@@ -406,9 +408,16 @@ function CommitDetailContent(props: {
 
                 {commit.refs.length > 0 ? (
                   <View className="flex-row flex-wrap gap-1.5">
-                    {commit.refs.map((ref) => (
+                    {commit.refs.slice(0, MAX_DETAIL_REF_PILLS).map((ref) => (
                       <RefPill key={ref.fullName} gitRef={ref} />
                     ))}
+                    {commit.refs.length > MAX_DETAIL_REF_PILLS ? (
+                      <View className="rounded-md bg-surface-muted px-2 py-0.5">
+                        <Text className="text-xs font-t3-medium text-foreground-secondary">
+                          {`+${commit.refs.length - MAX_DETAIL_REF_PILLS}`}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                 ) : null}
 

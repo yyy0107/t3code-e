@@ -8,8 +8,9 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
@@ -20,6 +21,7 @@ import { GroupedSection } from "../../../ui/Grouped.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
+import { rem, useTextRoles } from "../../../ui/typography.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { ChoiceRow, FieldRow } from "../../settings/controls.tsx";
 import {
@@ -36,6 +38,7 @@ const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknow
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
   const theme = useTheme();
+  const size = useTextRoles();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["GitBranches"];
@@ -110,11 +113,13 @@ export function GitBranchesScreen() {
     if (result !== null) returnToThread(navigation, threadRef);
   };
 
+  const cardRadius = Platform.OS === "android" ? 28 : 24;
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Branches & worktrees")) }} />
-      <ScrollPage lazy gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-        <View key="branch" layout={{ gap: 12 }}>
+      <ScrollPage lazy gap={0} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        <View key="branch" layout={{ gap: 12, paddingBottom: 24 }}>
           <GroupedSection title={m(msg("New branch"))}>
             <FieldRow
               verbatim
@@ -137,7 +142,7 @@ export function GitBranchesScreen() {
             }}
           />
         </View>
-        <View key="worktree" layout={{ gap: 12 }}>
+        <View key="worktree" layout={{ gap: 12, paddingBottom: 24 }}>
           <GroupedSection title={m(msg("New worktree"))}>
             <FieldRow
               key={defaultBaseBranch}
@@ -169,20 +174,53 @@ export function GitBranchesScreen() {
             }}
           />
         </View>
-        <GroupedSection
-          key="existing"
-          title={m(msg("Existing branches"))}
-          {...(loading
-            ? { footer: m(msg("Loading branches...")) }
-            : branches.length === 0
-              ? { footer: m(msg("No local branches found.")) }
-              : {})}
-        >
-          {branches.map((branch) => {
-            const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
-            return (
+        {loading || branches.length === 0 ? (
+          <GroupedSection
+            key="existing-empty"
+            title={m(msg("Existing branches"))}
+            footer={loading ? m(msg("Loading branches...")) : m(msg("No local branches found."))}
+          >
+            {null}
+          </GroupedSection>
+        ) : (
+          <Text
+            key="existing-title"
+            fontSize={size("footnote")}
+            fontWeight="medium"
+            color={theme.muted}
+            layout={{
+              paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
+              paddingBottom: rem(0.5),
+            }}
+          >
+            {m(msg("Existing branches"))}
+          </Text>
+        )}
+        {/* One List cell per branch so long branch lists stay virtualized on scroll. */}
+        {branches.map((branch, index) => {
+          const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
+          const first = index === 0;
+          const last = index === branches.length - 1;
+          return (
+            <View
+              key={`branch:${branch.name}`}
+              layout={{ overflow: "hidden" }}
+              style={{
+                background: theme.groupedCard,
+                cornerRadius: first || last ? cardRadius : 0,
+                maskedCorners: [
+                  ...(first ? (["topLeft", "topRight"] as const) : []),
+                  ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
+                ],
+              }}
+            >
+              {first ? null : (
+                <View
+                  layout={{ height: 1, marginLeft: 18 }}
+                  style={{ background: theme.separator }}
+                />
+              )}
               <ChoiceRow
-                key={branch.name}
                 title={branch.name}
                 description={
                   branch.worktreePath
@@ -200,17 +238,18 @@ export function GitBranchesScreen() {
                   void checkoutThreadBranch(target, branch.name).then(finish);
                 }}
               />
-            );
-          })}
-        </GroupedSection>
+            </View>
+          );
+        })}
         {nextCursor === null ? null : (
-          <Button
-            key="more"
-            label={m(msg("Load more"))}
-            icon="arrow.down.circle"
-            fullWidth
-            onPress={() => setCursors((current) => [...current, nextCursor])}
-          />
+          <View key="more" layout={{ paddingTop: 24 }}>
+            <Button
+              label={m(msg("Load more"))}
+              icon="arrow.down.circle"
+              fullWidth
+              onPress={() => setCursors((current) => [...current, nextCursor])}
+            />
+          </View>
         )}
       </ScrollPage>
     </View>

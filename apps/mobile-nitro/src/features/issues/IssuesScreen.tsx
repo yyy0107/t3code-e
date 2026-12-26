@@ -34,7 +34,14 @@ import {
   useState,
 } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import {
+  ListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
@@ -55,6 +62,7 @@ import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
@@ -72,7 +80,7 @@ import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
-  filters: { readonly node: ReactNode };
+  filters: Record<string, never>;
   issue: {
     readonly entry: EnvironmentIssueEntry;
     readonly selected: boolean;
@@ -82,6 +90,52 @@ type Rows = {
   message: { readonly icon: string; readonly title: string; readonly detail: string };
   more: { readonly loading: boolean; readonly failure: string | null };
 };
+
+const NO_DATA: Record<string, never> = {};
+
+const FiltersBarContext = createContext<ReactNode>(null);
+
+function FiltersBarRow() {
+  return useContext(FiltersBarContext);
+}
+
+const sameIssueRow = (
+  left: { readonly data: Rows["issue"] },
+  right: { readonly data: Rows["issue"] },
+) =>
+  left.data.selected === right.data.selected &&
+  left.data.entry.url === right.data.entry.url &&
+  left.data.entry.updatedAt === right.data.entry.updatedAt &&
+  left.data.entry.state.name === right.data.entry.state.name &&
+  left.data.entry.title === right.data.entry.title &&
+  left.data.entry.commentCount === right.data.entry.commentCount &&
+  left.data.entry.labels.length === right.data.entry.labels.length;
+
+function sameIssueListItem(left: ListItem<Rows> | undefined, right: ListItem<Rows>): boolean {
+  if (left === undefined || left.type !== right.type || left.key !== right.key) return false;
+  switch (right.type) {
+    case "filters":
+      return true;
+    case "issue":
+      return sameIssueRow(left as ListItem<Rows, "issue">, right);
+    case "skeleton":
+      return (left as ListItem<Rows, "skeleton">).data.index === right.data.index;
+    case "notice":
+      return (left as ListItem<Rows, "notice">).data.message === right.data.message;
+    case "message": {
+      const prev = (left as ListItem<Rows, "message">).data;
+      return (
+        prev.icon === right.data.icon &&
+        prev.title === right.data.title &&
+        prev.detail === right.data.detail
+      );
+    }
+    case "more": {
+      const prev = (left as ListItem<Rows, "more">).data;
+      return prev.loading === right.data.loading && prev.failure === right.data.failure;
+    }
+  }
+}
 
 const STATES: ReadonlyArray<{ value: IssueListState; label: string | Msg }> = [
   { value: "open", label: msg({ context: "issue state" })`Open` },
@@ -172,7 +226,7 @@ function MoreRow(props: Rows["more"]) {
 }
 
 const renderers: ListRenderers<Rows> = {
-  filters: ({ item }) => item.data.node,
+  filters: () => <FiltersBarRow />,
   issue: ({ item }) => <IssueRow entry={item.data.entry} selected={item.data.selected} />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
@@ -581,14 +635,16 @@ export function IssuesScreen() {
     () =>
       new ListDataSource<Rows>({
         isContentEqualByType: {
-          issue: (left, right) =>
-            left.data.selected === right.data.selected &&
-            left.data.entry.url === right.data.entry.url &&
-            left.data.entry.updatedAt === right.data.entry.updatedAt &&
-            left.data.entry.state.name === right.data.entry.state.name &&
-            left.data.entry.title === right.data.entry.title &&
-            left.data.entry.commentCount === right.data.entry.commentCount &&
-            left.data.entry.labels.length === right.data.entry.labels.length,
+          filters: () => true,
+          issue: sameIssueRow,
+          skeleton: (left, right) => left.data.index === right.data.index,
+          notice: (left, right) => left.data.message === right.data.message,
+          message: (left, right) =>
+            left.data.icon === right.data.icon &&
+            left.data.title === right.data.title &&
+            left.data.detail === right.data.detail,
+          more: (left, right) =>
+            left.data.loading === right.data.loading && left.data.failure === right.data.failure,
         },
       }),
   );
@@ -607,10 +663,10 @@ export function IssuesScreen() {
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.scope}:${selectedSplitDetail.params.issueKey}`
       : null;
 
-  // The native List owns its rows outside React.
+  // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    rows.replaceData([
-      { type: "filters" as const, key: "filters", data: { node: filtersNode } },
+    const next: Array<ListItem<Rows>> = [
+      { type: "filters" as const, key: "filters", data: NO_DATA },
       ...model.notices.map((message) => ({
         type: "notice" as const,
         key: `notice:${message}`,
@@ -638,7 +694,21 @@ export function IssuesScreen() {
             },
           ]
         : []),
-    ]);
+    ];
+    const changed =
+      rows.itemCount !== next.length ||
+      next.some((item, index) => !sameIssueListItem(rows.getItem(index), item));
+    if (!changed) return;
+    if (rows.itemCount > 0 && isListScrolling()) {
+      let cancelled = false;
+      void waitForScrollIdle().then(() => {
+        if (!cancelled) rows.replaceData(next);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    rows.replaceData(next);
   });
 
   const refresh = () => {
@@ -652,34 +722,36 @@ export function IssuesScreen() {
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
   return (
-    <LoadMoreContext.Provider value={loadMore}>
-      <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
-        <NavigationBar
-          title={forgeTitle}
-          railCompose
-          search={{
-            debounceMs: 300,
-            placeholder: m(msg("Search issues")),
-            onChange: (text) => {
-              setQuery(text.trim());
-              resetPages();
-            },
-          }}
-        />
-        <List
-          dataSource={rows}
-          renderers={renderers}
-          estimatedItemSize={86}
-          contentPadding={{
-            left: insets.left,
-            right: insets.right,
-            top: 0,
-            bottom: listBottomPadding,
-          }}
-          refreshControl={{ refreshing: pulled, onRefresh: refresh }}
-          layout={{ flex: 1 }}
-        />
-      </View>
-    </LoadMoreContext.Provider>
+    <FiltersBarContext.Provider value={filtersNode}>
+      <LoadMoreContext.Provider value={loadMore}>
+        <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
+          <NavigationBar
+            title={forgeTitle}
+            railCompose
+            search={{
+              debounceMs: 300,
+              placeholder: m(msg("Search issues")),
+              onChange: (text) => {
+                setQuery(text.trim());
+                resetPages();
+              },
+            }}
+          />
+          <List
+            dataSource={rows}
+            renderers={renderers}
+            estimatedItemSize={86}
+            contentPadding={{
+              left: insets.left,
+              right: insets.right,
+              top: 0,
+              bottom: listBottomPadding,
+            }}
+            refreshControl={{ refreshing: pulled, onRefresh: refresh }}
+            layout={{ flex: 1 }}
+          />
+        </View>
+      </LoadMoreContext.Provider>
+    </FiltersBarContext.Provider>
   );
 }

@@ -120,6 +120,9 @@ export class WorkspaceEntries extends Context.Service<
 /** Ignored files offered for copying; more than this is a build folder, not config. */
 const IGNORED_FILES_LIMIT = 200;
 
+/** Subdirectories returned by one filesystem browse call so huge folders cannot flood mobile clients. */
+const BROWSE_ENTRIES_LIMIT = 500;
+
 /** Paths sent to one `git check-ignore` call when labelling a folder's children. */
 const IGNORE_CHECK_CHUNK_SIZE = 1000;
 
@@ -355,7 +358,7 @@ export const make = Effect.gen(function* () {
       }
       if (symlinkCandidates.length > 0) {
         const resolvedSymlinks = yield* Effect.forEach(
-          symlinkCandidates,
+          symlinkCandidates.slice(0, BROWSE_ENTRIES_LIMIT),
           (candidate) =>
             Effect.promise(() => statSymlinkTarget(candidate)).pipe(
               Effect.timeoutOption(SYMLINK_TARGET_STAT_TIMEOUT),
@@ -371,7 +374,9 @@ export const make = Effect.gen(function* () {
       const compare = new Intl.Collator(undefined, { numeric: true }).compare;
       return {
         parentPath,
-        entries: entries.toSorted((left, right) => compare(left.name, right.name)),
+        entries: entries
+          .toSorted((left, right) => compare(left.name, right.name))
+          .slice(0, BROWSE_ENTRIES_LIMIT),
       };
     },
   );

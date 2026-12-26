@@ -16,7 +16,14 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import {
+  ListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
@@ -44,7 +51,7 @@ import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, shareUrl } from "../../ui/uikit.ts";
+import { copyText, isListScrolling, shareUrl, waitForScrollIdle } from "../../ui/uikit.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
@@ -84,6 +91,57 @@ type Rows = {
   event: { readonly event: IssueEvent; readonly sentence: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
 };
+
+function sameIssueDetailRow(left: ListItem<Rows> | undefined, right: ListItem<Rows>): boolean {
+  if (left === undefined || left.type !== right.type || left.key !== right.key) return false;
+  switch (right.type) {
+    case "identity": {
+      const prev = (left as ListItem<Rows, "identity">).data;
+      return (
+        prev.detail === right.data.detail &&
+        prev.access === right.data.access &&
+        prev.busy === right.data.busy
+      );
+    }
+    case "error":
+      return (left as ListItem<Rows, "error">).data.message === right.data.message;
+    case "loading":
+    case "empty":
+      return true;
+    case "description": {
+      const prev = (left as ListItem<Rows, "description">).data;
+      return prev.detail === right.data.detail && prev.canReact === right.data.canReact;
+    }
+    case "linkedPullRequests":
+      return (left as ListItem<Rows, "linkedPullRequests">).data.detail === right.data.detail;
+    case "linkedThreads":
+      return (left as ListItem<Rows, "linkedThreads">).data.detail === right.data.detail;
+    case "workflowRuns":
+      return (left as ListItem<Rows, "workflowRuns">).data.detail === right.data.detail;
+    case "heading":
+      return (left as ListItem<Rows, "heading">).data.title === right.data.title;
+    case "older": {
+      const prev = (left as ListItem<Rows, "older">).data;
+      return prev.loading === right.data.loading && prev.disabled === right.data.disabled;
+    }
+    case "comment": {
+      const prev = (left as ListItem<Rows, "comment">).data;
+      return prev.comment === right.data.comment && prev.canReact === right.data.canReact;
+    }
+    case "event": {
+      const prev = (left as ListItem<Rows, "event">).data;
+      return prev.event === right.data.event && prev.sentence === right.data.sentence;
+    }
+    case "message": {
+      const prev = (left as ListItem<Rows, "message">).data;
+      return (
+        prev.icon === right.data.icon &&
+        prev.title === right.data.title &&
+        prev.detail === right.data.detail
+      );
+    }
+  }
+}
 
 const IssueContext = createContext<{
   readonly params: IssueParams;
@@ -785,80 +843,128 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       });
   };
 
-  const [rows] = useState(() => new ListDataSource<Rows>());
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          identity: (left, right) =>
+            left.data.detail === right.data.detail &&
+            left.data.access === right.data.access &&
+            left.data.busy === right.data.busy,
+          error: (left, right) => left.data.message === right.data.message,
+          loading: () => true,
+          description: (left, right) =>
+            left.data.detail === right.data.detail && left.data.canReact === right.data.canReact,
+          linkedPullRequests: (left, right) => left.data.detail === right.data.detail,
+          linkedThreads: (left, right) => left.data.detail === right.data.detail,
+          workflowRuns: (left, right) => left.data.detail === right.data.detail,
+          heading: (left, right) => left.data.title === right.data.title,
+          older: (left, right) =>
+            left.data.loading === right.data.loading && left.data.disabled === right.data.disabled,
+          empty: () => true,
+          comment: (left, right) =>
+            left.data.comment === right.data.comment && left.data.canReact === right.data.canReact,
+          event: (left, right) =>
+            left.data.event === right.data.event && left.data.sentence === right.data.sentence,
+          message: (left, right) =>
+            left.data.icon === right.data.icon &&
+            left.data.title === right.data.title &&
+            left.data.detail === right.data.detail,
+        },
+      }),
+  );
   const canReact = access?.react === true;
   const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
 
-  // The native List owns its rows outside React.
+  // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    if (detail === null) {
-      rows.replaceData([
-        detailError && !detailResult.waiting
-          ? {
-              type: "message",
-              key: "message",
-              data: {
-                icon: "exclamationmark.triangle",
-                title: m(msg("Couldn't load this issue")),
-                detail: detailError,
-              },
-            }
-          : { type: "loading", key: "loading", data: NO_DATA },
-      ]);
-      return;
-    }
-    const timeline = issueTimeline({ comments, events: detail.events }, m);
-    rows.replaceData([
-      {
-        type: "identity",
-        key: "identity",
-        data: { detail, access, busy: busy === "state" },
-      },
-      ...(shownError === null
-        ? []
-        : [{ type: "error" as const, key: "error", data: { message: shownError } }]),
-      { type: "description", key: "description", data: { detail, canReact } },
-      ...(detail.linkedPullRequests.length > 0
-        ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]
-        : []),
-      { type: "linkedThreads", key: "linked-threads", data: { detail } },
-      { type: "workflowRuns", key: "workflow-runs", data: { detail } },
-      {
-        type: "heading",
-        key: "activity",
-        data: {
-          title:
-            detail.commentCount > 0
-              ? m(
-                  msg`${plural({ count: detail.commentCount }, { one: part`Activity · ${{ count: detail.commentCount }} comment`, other: part`Activity · ${{ count: detail.commentCount }} comments` })}`,
-                )
-              : m(msg("Activity")),
-        },
-      },
-      ...(nextCursor === null
-        ? []
+    const next: Array<ListItem<Rows>> =
+      detail === null
+        ? [
+            detailError && !detailResult.waiting
+              ? {
+                  type: "message",
+                  key: "message",
+                  data: {
+                    icon: "exclamationmark.triangle",
+                    title: m(msg("Couldn't load this issue")),
+                    detail: detailError,
+                  },
+                }
+              : { type: "loading", key: "loading", data: NO_DATA },
+          ]
         : [
             {
-              type: "older" as const,
-              key: "older",
-              data: { loading: loadingOlder, disabled: busy !== null || !canLoadOlder },
+              type: "identity",
+              key: "identity",
+              data: { detail, access, busy: busy === "state" },
             },
-          ]),
-      ...(timeline.length === 0 ? [{ type: "empty" as const, key: "empty", data: NO_DATA }] : []),
-      ...timeline.map((entry) =>
-        entry.kind === "comment"
-          ? {
-              type: "comment" as const,
-              key: `comment:${entry.comment.id}`,
-              data: { comment: entry.comment, canReact },
-            }
-          : {
-              type: "event" as const,
-              key: `event:${entry.event.id}`,
-              data: { event: entry.event, sentence: entry.sentence },
+            ...(shownError === null
+              ? []
+              : [{ type: "error" as const, key: "error", data: { message: shownError } }]),
+            { type: "description", key: "description", data: { detail, canReact } },
+            ...(detail.linkedPullRequests.length > 0
+              ? [{ type: "linkedPullRequests" as const, key: "linked-prs", data: { detail } }]
+              : []),
+            { type: "linkedThreads", key: "linked-threads", data: { detail } },
+            { type: "workflowRuns", key: "workflow-runs", data: { detail } },
+            {
+              type: "heading",
+              key: "activity",
+              data: {
+                title:
+                  detail.commentCount > 0
+                    ? m(
+                        msg`${plural({ count: detail.commentCount }, { one: part`Activity · ${{ count: detail.commentCount }} comment`, other: part`Activity · ${{ count: detail.commentCount }} comments` })}`,
+                      )
+                    : m(msg("Activity")),
+              },
             },
-      ),
-    ]);
+            ...(nextCursor === null
+              ? []
+              : [
+                  {
+                    type: "older" as const,
+                    key: "older",
+                    data: { loading: loadingOlder, disabled: busy !== null || !canLoadOlder },
+                  },
+                ]),
+            ...(() => {
+              const timeline = issueTimeline({ comments, events: detail.events }, m);
+              return [
+                ...(timeline.length === 0
+                  ? [{ type: "empty" as const, key: "empty", data: NO_DATA }]
+                  : []),
+                ...timeline.map((entry) =>
+                  entry.kind === "comment"
+                    ? {
+                        type: "comment" as const,
+                        key: `comment:${entry.comment.id}`,
+                        data: { comment: entry.comment, canReact },
+                      }
+                    : {
+                        type: "event" as const,
+                        key: `event:${entry.event.id}`,
+                        data: { event: entry.event, sentence: entry.sentence },
+                      },
+                ),
+              ];
+            })(),
+          ];
+    const changed =
+      rows.itemCount !== next.length ||
+      next.some((item, index) => !sameIssueDetailRow(rows.getItem(index), item));
+    if (!changed) return;
+    if (rows.itemCount > 0 && isListScrolling()) {
+      let cancelled = false;
+      void waitForScrollIdle().then(() => {
+        if (!cancelled) rows.replaceData(next);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    rows.replaceData(next);
   }, [
     access,
     busy,

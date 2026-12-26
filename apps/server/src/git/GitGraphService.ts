@@ -39,6 +39,7 @@ const MAX_RESULT_LOCAL_REFS = 200;
 const MAX_RESULT_REMOTE_REFS = 100;
 const MAX_RESULT_TAG_REFS = 100;
 const MAX_COMMIT_DETAIL_FILES = 300;
+const MAX_COMMIT_DETAIL_REFS = 64;
 const MAX_WORKING_TREE_SECTION_FILES = 300;
 const MAX_DIFF_BYTES = 512_000;
 const MAX_FILE_CONTENT_BYTES = 262_144;
@@ -971,6 +972,8 @@ const make = Effect.gen(function* () {
             input.cwd,
             [
               "for-each-ref",
+              "--sort=-committerdate",
+              `--count=${MAX_COMMIT_DETAIL_REFS}`,
               `--points-at=${input.sha}`,
               `--format=%(refname)${FIELD_SEP}%(refname:short)${FIELD_SEP}%(objectname)${FIELD_SEP}%(*objectname)`,
               "refs/heads",

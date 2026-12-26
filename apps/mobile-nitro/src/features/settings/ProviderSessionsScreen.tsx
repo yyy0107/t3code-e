@@ -12,16 +12,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import {
-  Fragment,
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -34,8 +28,9 @@ import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { confirm } from "../../ui/uikit.ts";
-import { ActionRow, Note, SettingsPage, ValueRow } from "./controls.tsx";
+import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ValueRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { ProblemRow, showReason } from "./ProblemRow.tsx";
 
@@ -109,6 +104,7 @@ function SessionList(props: {
   readonly picker: ReactNode;
 }) {
   const { environmentId, provider, projectId } = props;
+  const theme = useTheme();
   const m = useMessages();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const [list] = useState(() =>
@@ -156,65 +152,112 @@ function SessionList(props: {
     if (reason !== null) void showReason(m(msg("Could not delete ACP session")), reason);
   };
   const open = (threadId: ThreadId) => openAppLink({ kind: "thread", environmentId, threadId });
+  const cardRadius = Platform.OS === "android" ? 28 : 24;
+  const hasEmpty = sessions.length === 0 && (problem === null || loaded);
+  const showProblem = problem !== null;
+  const totalCardRows =
+    (showProblem ? 1 : 0) + (hasEmpty ? 1 : 0) + sessions.length + (nextCursor === null ? 0 : 1);
+  const emptyIndex = showProblem ? 1 : 0;
+  const sessionsOffset = emptyIndex + (hasEmpty ? 1 : 0);
+  const moreIndex = sessionsOffset + sessions.length;
+  const cardCell = (key: string, index: number, child: ReactNode) => {
+    const first = index === 0;
+    const last = index === totalCardRows - 1;
+    return (
+      <View
+        key={key}
+        layout={{ overflow: "hidden" }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: first || last ? cardRadius : 0,
+          maskedCorners: [
+            ...(first ? (["topLeft", "topRight"] as const) : []),
+            ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
+          ],
+        }}
+      >
+        {first ? null : (
+          <View layout={{ height: 1, marginLeft: 18 }} style={{ background: theme.separator }} />
+        )}
+        {child}
+      </View>
+    );
+  };
   return (
-    <SettingsPage lazy refreshControl={{ refreshing: loading && loaded, onRefresh: () => load() }}>
-      {props.picker}
-      <GroupedSection key="sessions" separated>
-        {problem === null ? null : (
-          <ProblemRow
-            key="problem"
-            title={m(msg("Could not list ACP sessions"))}
-            reason={problem}
-            retry={() => load()}
-          />
-        )}
-        {sessions.length > 0 || (problem !== null && !loaded) ? null : (
-          <MatrixListRow
-            key="empty"
-            dimmed
-            title={loaded ? m(msg("No sessions in this project.")) : m(msg("Loading…"))}
-          />
-        )}
-        {sessions.map((session) => {
-          const { sessionId, importedThreadId } = session;
-          const { name, line } = acpSessionText(session, m);
-          const needsImport = needsAcpSessionImport(session);
-          const importing = importingId === sessionId;
-          const deleting = deletingId === sessionId;
-          const canDelete =
-            canOperate &&
-            provider.nativeSessions?.canDelete === true &&
-            importedThreadId === null &&
-            deletingId === null &&
-            !importing;
-          const row = (
+    <SettingsPage
+      lazy
+      gap={0}
+      refreshControl={{ refreshing: loading && loaded, onRefresh: () => load() }}
+    >
+      {props.picker === null ? null : (
+        <View key="picker" layout={{ paddingBottom: SETTINGS_SECTION_GAP }}>
+          {props.picker}
+        </View>
+      )}
+      {showProblem
+        ? cardCell(
+            "problem",
+            0,
+            <ProblemRow
+              title={m(msg("Could not list ACP sessions"))}
+              reason={problem}
+              retry={() => load()}
+            />,
+          )
+        : null}
+      {hasEmpty
+        ? cardCell(
+            "empty",
+            emptyIndex,
             <MatrixListRow
-              title={name}
-              note={{ tone: "muted", text: line }}
-              oneLine
-              action={
-                importing
-                  ? m(msg("Importing…"))
-                  : deleting
-                    ? m(msg("Deleting…"))
-                    : needsImport
-                      ? m(msg({ context: "verb" })`Import`)
-                      : m(msg({ context: "verb, opens a link" })`Open`)
-              }
-              disabled={
-                deleting ||
-                (needsImport &&
-                  (!canOperate || !canImportAcpSession(provider) || importingId !== null))
-              }
-              onPress={() => {
-                if (needsImport) void importOne(session);
-                else if (importedThreadId !== null) open(importedThreadId);
-              }}
-            />
-          );
-          return canDelete ? (
+              dimmed
+              title={loaded ? m(msg("No sessions in this project.")) : m(msg("Loading…"))}
+            />,
+          )
+        : null}
+      {/* One List cell per session so paginated histories stay virtualized on scroll. */}
+      {sessions.map((session, index) => {
+        const { sessionId, importedThreadId } = session;
+        const { name, line } = acpSessionText(session, m);
+        const needsImport = needsAcpSessionImport(session);
+        const importing = importingId === sessionId;
+        const deleting = deletingId === sessionId;
+        const canDelete =
+          canOperate &&
+          provider.nativeSessions?.canDelete === true &&
+          importedThreadId === null &&
+          deletingId === null &&
+          !importing;
+        const row = (
+          <MatrixListRow
+            title={name}
+            note={{ tone: "muted", text: line }}
+            oneLine
+            action={
+              importing
+                ? m(msg("Importing…"))
+                : deleting
+                  ? m(msg("Deleting…"))
+                  : needsImport
+                    ? m(msg({ context: "verb" })`Import`)
+                    : m(msg({ context: "verb, opens a link" })`Open`)
+            }
+            disabled={
+              deleting ||
+              (needsImport &&
+                (!canOperate || !canImportAcpSession(provider) || importingId !== null))
+            }
+            onPress={() => {
+              if (needsImport) void importOne(session);
+              else if (importedThreadId !== null) open(importedThreadId);
+            }}
+          />
+        );
+        return cardCell(
+          sessionId,
+          sessionsOffset + index,
+          canDelete ? (
             <ContextMenu
-              key={sessionId}
               items={[
                 {
                   id: "delete",
@@ -228,21 +271,24 @@ function SessionList(props: {
               {row}
             </ContextMenu>
           ) : (
-            <Fragment key={sessionId}>{row}</Fragment>
-          );
-        })}
-        {nextCursor === null ? null : (
-          <ActionRow
-            key="more"
-            icon="arrow.down.circle"
-            title={m(msg("Load more"))}
-            busyTitle={m(msg("Loading…"))}
-            busy={loading}
-            spinner
-            onPress={() => load(nextCursor)}
-          />
-        )}
-      </GroupedSection>
+            row
+          ),
+        );
+      })}
+      {nextCursor === null
+        ? null
+        : cardCell(
+            "more",
+            moreIndex,
+            <ActionRow
+              icon="arrow.down.circle"
+              title={m(msg("Load more"))}
+              busyTitle={m(msg("Loading…"))}
+              busy={loading}
+              spinner
+              onPress={() => load(nextCursor)}
+            />,
+          )}
     </SettingsPage>
   );
 }

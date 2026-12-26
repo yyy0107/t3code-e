@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -21,6 +21,7 @@ import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
@@ -149,11 +150,15 @@ export function PullRequestDiscussionScreen() {
     return failure;
   };
 
-  const comments = [
-    ...new Map(
-      [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
-    ).values(),
-  ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
+  const comments = useMemo(
+    () =>
+      [
+        ...new Map(
+          [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
+        ).values(),
+      ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)),
+    [extra, thread?.comments],
+  );
   const canReply = permissions.canReply && thread !== undefined;
   const loadError =
     activityResult._tag === "Failure" && activity === null
@@ -274,9 +279,26 @@ export function PullRequestDiscussionScreen() {
     ),
   });
 
-  // The native List owns its rows outside React, so each render hands it the current blocks.
+  // The native List owns its rows outside React; defer updates while actively scrolling.
+  const blocksSignature = `${activity === null ? "0" : "1"}|${thread?.id ?? ""}|${thread?.isResolved ? "1" : "0"}|${thread?.isOutdated ? "1" : "0"}|${comments.map((c) => `${c.id}:${c.createdAt}:${c.body}`).join("\u0000")}|${nextCursor ?? ""}|${busy ? "1" : "0"}|${error ?? ""}|${loadError ?? ""}|${notice ?? ""}|${permissions.canReply ? "1" : "0"}|${permissions.canResolve ? "1" : "0"}`;
+  const lastSubmittedSignatureRef = useRef<string | null>(null);
   useEffect(() => {
-    rows.replaceData(blocks.map(({ key, node }) => ({ type: "block", key, data: { node } })));
+    if (lastSubmittedSignatureRef.current === blocksSignature) return;
+    const next = blocks.map(({ key, node }) => ({ type: "block" as const, key, data: { node } }));
+    const commit = () => {
+      lastSubmittedSignatureRef.current = blocksSignature;
+      rows.replaceData(next);
+    };
+    if (rows.itemCount > 0 && isListScrolling()) {
+      let cancelled = false;
+      void waitForScrollIdle().then(() => {
+        if (!cancelled) commit();
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    commit();
   });
 
   const list = (

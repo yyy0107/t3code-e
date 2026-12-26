@@ -71,6 +71,8 @@ import {
   type GitGraphLayoutMode,
 } from "./gitGraphPreferences";
 
+const MAX_DETAIL_REF_PILLS = 24;
+
 export type GitGraphDetailSelection =
   | { readonly kind: "working-tree" }
   | { readonly kind: "commit"; readonly sha: string };
@@ -882,7 +884,7 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
                           <T>Refs</T>
                         </dt>
                         <dd className="flex flex-wrap items-center gap-1">
-                          {commit.refs.map((ref) =>
+                          {commit.refs.slice(0, MAX_DETAIL_REF_PILLS).map((ref) =>
                             ref.worktreePath ? (
                               <SharedTooltipTrigger
                                 key={ref.fullName}
@@ -923,6 +925,11 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
                               </Badge>
                             ),
                           )}
+                          {commit.refs.length > MAX_DETAIL_REF_PILLS ? (
+                            <Badge size="sm" variant="secondary">
+                              {`+${commit.refs.length - MAX_DETAIL_REF_PILLS}`}
+                            </Badge>
+                          ) : null}
                         </dd>
                       </>
                     ) : null}

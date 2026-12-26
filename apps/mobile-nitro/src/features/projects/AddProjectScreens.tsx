@@ -432,6 +432,8 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
   return { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath };
 }
 
+const FOLDER_BROWSE_PAGE_SIZE = 50;
+
 function FolderBrowser(props: {
   readonly environment: AddProjectEnvironment;
   readonly path: string;
@@ -460,6 +462,16 @@ function FolderBrowser(props: {
     AsyncResult.getOrElse(browseResult, () => null)?.entries ?? [],
     pinnedMatches ? "" : browsePath.filterQuery,
   );
+  const [limitState, setLimitState] = useState<{
+    readonly directoryPath: string;
+    readonly limit: number;
+  }>({ directoryPath: browsePath.directoryPath, limit: FOLDER_BROWSE_PAGE_SIZE });
+  const visibleLimit =
+    limitState.directoryPath === browsePath.directoryPath
+      ? limitState.limit
+      : FOLDER_BROWSE_PAGE_SIZE;
+  const shownEntries = visibleEntries.slice(0, visibleLimit);
+  const remainingCount = visibleEntries.length - shownEntries.length;
   const failure =
     browseResult._tag === "Failure"
       ? isMissingCloneParentBrowseFailure({
@@ -516,7 +528,7 @@ function FolderBrowser(props: {
       {browsePath.canBrowseUp ? (
         <GroupedRow key="up" icon="arrow.turn.left.up" title=".." onPress={up} />
       ) : null}
-      {visibleEntries.map((entry) => (
+      {shownEntries.map((entry) => (
         <GroupedRow
           key={entry.fullPath}
           icon="folder"
@@ -525,6 +537,21 @@ function FolderBrowser(props: {
           onPress={() => open(entry.name)}
         />
       ))}
+      {remainingCount > 0 ? (
+        <GroupedRow
+          key="more"
+          icon="arrow.down.circle"
+          iconColor={theme.iconMuted}
+          title={m(msg("Load more"))}
+          detail={`+${remainingCount}`}
+          onPress={() =>
+            setLimitState({
+              directoryPath: browsePath.directoryPath,
+              limit: visibleLimit + FOLDER_BROWSE_PAGE_SIZE,
+            })
+          }
+        />
+      ) : null}
     </GroupedSection>
   );
 }

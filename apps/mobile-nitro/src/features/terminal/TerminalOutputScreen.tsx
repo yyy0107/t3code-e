@@ -80,21 +80,36 @@ export function TerminalOutputScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Terminal output")), subtitle: params.terminalLabel }} />
-      <ScrollPage gap={12} paddingTop={12} paddingBottom={20} paddingHorizontal={16}>
-        <Text key="hint" fontSize={14} color={theme.secondary} numberOfLines={0}>
+      <ScrollPage lazy gap={0} paddingTop={12} paddingBottom={20} paddingHorizontal={16}>
+        <Text
+          key="hint"
+          fontSize={14}
+          color={theme.secondary}
+          numberOfLines={0}
+          layout={{ paddingBottom: 12 }}
+        >
           {m(msg("Tap the first and last line to select a range."))}
         </Text>
-        <View
-          key="lines"
-          layout={{ overflow: "hidden" }}
-          style={{ background: theme.groupedCard, cornerRadius: 12 }}
-        >
-          {lines.map((line, index) => {
-            const selected = index >= range.start && index <= range.end;
-            return (
+        {/* One List cell per line so large terminal buffers stay virtualized. */}
+        {lines.map((line, index) => {
+          const selected = index >= range.start && index <= range.end;
+          const first = index === 0;
+          const last = index === lines.length - 1;
+          return (
+            <View
+              // oxlint-disable-next-line react/no-array-index-key -- selection is addressed by line number in this captured snapshot
+              key={`line:${index}`}
+              layout={{ overflow: "hidden" }}
+              style={{
+                background: theme.groupedCard,
+                cornerRadius: first || last ? 12 : 0,
+                maskedCorners: [
+                  ...(first ? (["topLeft", "topRight"] as const) : []),
+                  ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
+                ],
+              }}
+            >
               <Pressable
-                // oxlint-disable-next-line react/no-array-index-key -- selection is addressed by line number in this captured snapshot
-                key={index}
                 onPress={() => {
                   if (anchor === null) {
                     setAnchor(index);
@@ -121,9 +136,9 @@ export function TerminalOutputScreen() {
                   {line || " "}
                 </Text>
               </Pressable>
-            );
-          })}
-        </View>
+            </View>
+          );
+        })}
       </ScrollPage>
       <View
         layout={{

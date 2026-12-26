@@ -26,6 +26,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
+import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { Note } from "./controls.tsx";
 
 type Place = RowPlace<ListedModel>;
@@ -38,18 +39,35 @@ type Rows = { header: ReactNode; title: string; empty: string; model: Place };
 const sameText = (left: { readonly data: string }, right: { readonly data: string }) =>
   left.data === right.data;
 
+const sameModel = (left: { readonly data: Place }, right: { readonly data: Place }) =>
+  left.data.row.model === right.data.row.model &&
+  left.data.row.group === right.data.row.group &&
+  left.data.row.hidden === right.data.row.hidden &&
+  left.data.index === right.data.index &&
+  left.data.count === right.data.count;
+
+function sameModelListItem(left: ListItem<Rows> | undefined, right: ListItem<Rows>): boolean {
+  if (left === undefined || left.type !== right.type || left.key !== right.key) return false;
+  if (left.height !== right.height || left.reorderable !== right.reorderable) return false;
+  switch (right.type) {
+    case "header":
+      return (left as ListItem<Rows, "header">).data === right.data;
+    case "title":
+      return sameText(left as ListItem<Rows, "title">, right);
+    case "empty":
+      return sameText(left as ListItem<Rows, "empty">, right);
+    case "model":
+      return sameModel(left as ListItem<Rows, "model">, right);
+  }
+}
+
 const createRows = () =>
   new ListDataSource<Rows>({
     isContentEqualByType: {
       header: (left, right) => left.data === right.data,
       title: sameText,
       empty: sameText,
-      model: ({ data: left }, { data: right }) =>
-        left.row.model === right.row.model &&
-        left.row.group === right.row.group &&
-        left.row.hidden === right.row.hidden &&
-        left.index === right.index &&
-        left.count === right.count,
+      model: sameModel,
     },
   });
 
@@ -92,9 +110,9 @@ export function ProviderModelList(props: ModelListProps) {
     visible: favoriteCount > 0 ? m(msg({ context: "group of all visible models" })`All`) : null,
     hidden: m(msg("Hidden from picker")),
   };
-  // The native List owns its rows outside React, so each render hands it the current ones.
+  // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    rows.replaceData([
+    const next: Array<ListItem<Rows>> = [
       ...(header === null ? [] : [{ type: "header" as const, key: "header", data: header }]),
       ...(shown.length > 0 ? [] : [{ type: "empty" as const, key: "empty", data: empty }]),
       ...placeInGroups(shown).flatMap((place): ListItem<Rows>[] => {
@@ -112,7 +130,21 @@ export function ProviderModelList(props: ModelListProps) {
           },
         ];
       }),
-    ]);
+    ];
+    const changed =
+      rows.itemCount !== next.length ||
+      next.some((item, index) => !sameModelListItem(rows.getItem(index), item));
+    if (!changed) return;
+    if (rows.itemCount > 0 && isListScrolling()) {
+      let cancelled = false;
+      void waitForScrollIdle().then(() => {
+        if (!cancelled) rows.replaceData(next);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    rows.replaceData(next);
   });
 
   const reorder = ({ item, from, to }: ListReorderEvent<Rows>) => {

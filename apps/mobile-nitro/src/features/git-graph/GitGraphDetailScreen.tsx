@@ -162,6 +162,7 @@ function ChangedFileRow(props: {
 }
 
 const DETAIL_FILES_PAGE_SIZE = 50;
+const MAX_DETAIL_REF_PILLS = 24;
 
 /** Commit detail screen pushed when tapping a commit in the Git Graph list. */
 export function GitGraphCommitDetailScreen() {
@@ -454,7 +455,7 @@ export function GitGraphCommitDetailScreen() {
             >
               {commit.refs.length > 0 ? (
                 <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  {commit.refs.map((ref) => {
+                  {commit.refs.slice(0, MAX_DETAIL_REF_PILLS).map((ref) => {
                     const colors = refPillColor(theme, ref);
                     return (
                       <View
@@ -486,6 +487,21 @@ export function GitGraphCommitDetailScreen() {
                       </View>
                     );
                   })}
+                  {commit.refs.length > MAX_DETAIL_REF_PILLS ? (
+                    <View
+                      layout={{
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        paddingTop: 3,
+                        paddingBottom: 3,
+                      }}
+                      style={{ background: theme.subtle, cornerRadius: 8 }}
+                    >
+                      <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+                        {`+${commit.refs.length - MAX_DETAIL_REF_PILLS}`}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
               <Text fontSize={17} fontWeight="semibold" color={theme.foreground} numberOfLines={0}>
