@@ -137,26 +137,23 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
     if (Option.isSome(existing)) {
       return existing.value.identity ?? null;
     }
-    const envUser = Option.getOrUndefined(
-      yield* Config.String("T3CODE_CONNECT_USERNAME").pipe(Config.option),
-    )?.trim();
-    const envPassRedacted = Option.getOrUndefined(
+    const envRelayTokenRedacted = Option.getOrUndefined(
+      yield* Config.Redacted("T3CODE_RELAY_TOKEN").pipe(Config.option),
+    );
+    const envLegacyPasswordRedacted = Option.getOrUndefined(
       yield* Config.Redacted("T3CODE_CONNECT_PASSWORD").pipe(Config.option),
     );
-    const envPass = envPassRedacted ? Redacted.value(envPassRedacted) : undefined;
-    const username =
-      envUser && envUser.length > 0
-        ? envUser
-        : yield* Prompt.run(Prompt.String({ message: "Self-hosted relay username:" }));
-    const password =
-      envPass !== undefined && envPass.length > 0
-        ? envPass
+    const envToken =
+      (envRelayTokenRedacted ? Redacted.value(envRelayTokenRedacted) : undefined) ||
+      (envLegacyPasswordRedacted ? Redacted.value(envLegacyPasswordRedacted) : undefined);
+    const accessToken =
+      envToken !== undefined && envToken.length > 0
+        ? envToken
         : Redacted.value(
-            yield* Prompt.run(Prompt.Password({ message: "Self-hosted relay password:" })),
+            yield* Prompt.run(Prompt.Password({ message: "Self-hosted relay access token:" })),
           );
     const { token, identity } = yield* CliTokenManager.selfHostedLogin({
-      username,
-      password,
+      token: accessToken,
     }).pipe(
       Effect.mapError((cause) =>
         CliTokenManager.isCloudCliTokenManagerError(cause)

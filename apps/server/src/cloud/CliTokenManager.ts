@@ -138,12 +138,22 @@ const SelfHostedAuthResponse = Schema.Struct({
   accessToken: Schema.String,
   refreshToken: Schema.String,
   expiresAt: Schema.String,
-  user: Schema.Struct({
-    id: Schema.String,
-    username: Schema.String,
-    displayName: Schema.String,
-  }),
+  user: Schema.optional(
+    Schema.Struct({
+      id: Schema.String,
+      username: Schema.optional(Schema.String),
+      displayName: Schema.optional(Schema.String),
+    }),
+  ),
 });
+
+function formatRelayHost(relayUrl: string): string {
+  try {
+    return new URL(relayUrl).host || relayUrl;
+  } catch {
+    return relayUrl;
+  }
+}
 
 const PersistedTokenJson = Schema.fromJsonString(PersistedToken);
 const decodePersistedToken = Schema.decodeUnknownEffect(PersistedTokenJson);
@@ -453,16 +463,14 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
 });
 
 export const selfHostedLogin = Effect.fn("cloud.cli_token.self_hosted_login")(function* (input: {
-  readonly username: string;
-  readonly password: string;
+  readonly token: string;
   readonly deviceLabel?: string;
 }) {
   const relayUrl = yield* relayUrlConfig;
   const httpClient = yield* HttpClient.HttpClient;
   const request = yield* HttpClientRequest.post(`${relayUrl}/v1/self-auth/login`).pipe(
     HttpClientRequest.bodyJson({
-      username: input.username.trim(),
-      password: input.password,
+      token: input.token,
       ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
     }),
   );
@@ -474,16 +482,17 @@ export const selfHostedLogin = Effect.fn("cloud.cli_token.self_hosted_login")(fu
     });
   }
   const body = yield* HttpClientResponse.schemaBodyJson(SelfHostedAuthResponse)(response);
+  const identity = formatRelayHost(relayUrl);
   return {
     token: {
       accessToken: body.accessToken,
       refreshToken: body.refreshToken,
       expiresAtEpochMs: Date.parse(body.expiresAt),
-      identity: body.user.username,
+      identity,
       mode: "self-hosted" as const,
       relayUrl,
     } satisfies PersistedToken,
-    identity: body.user.username,
+    identity,
   };
 });
 
@@ -570,7 +579,7 @@ export const make = Effect.gen(function* () {
       accessToken: body.accessToken,
       refreshToken: body.refreshToken,
       expiresAtEpochMs: Date.parse(body.expiresAt),
-      identity: body.user.username,
+      identity: formatRelayHost(relayUrl),
       mode: "self-hosted" as const,
       relayUrl,
     } satisfies PersistedToken;

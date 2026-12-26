@@ -38,6 +38,14 @@ export function normalizeSelfHostedRelayInput(value: string): string | null {
   );
 }
 
+export function formatSelfHostedRelayHost(relayUrl: string): string {
+  try {
+    return new URL(relayUrl).host || relayUrl;
+  } catch {
+    return relayUrl;
+  }
+}
+
 export interface SelfHostedAuthStorage {
   readonly read: () => Promise<string | null> | string | null;
   readonly write: (value: string) => Promise<void> | void;
@@ -48,7 +56,22 @@ interface SelfHostedAuthResponse {
   readonly accessToken: string;
   readonly refreshToken: string;
   readonly expiresAt: string;
-  readonly user: SelfHostedAuthUser;
+  readonly user?: Partial<SelfHostedAuthUser> | null;
+}
+
+function normalizeResponseUser(
+  relayUrl: string,
+  user?: Partial<SelfHostedAuthUser> | null,
+): SelfHostedAuthUser {
+  const host = formatSelfHostedRelayHost(relayUrl);
+  return {
+    id: typeof user?.id === "string" && user.id.length > 0 ? user.id : "shared",
+    username: typeof user?.username === "string" && user.username.length > 0 ? user.username : host,
+    displayName:
+      typeof user?.displayName === "string" && user.displayName.length > 0
+        ? user.displayName
+        : host,
+  };
 }
 
 const REFRESH_EARLY_MS = 5 * 60 * 1000;
@@ -105,8 +128,7 @@ async function readErrorMessage(response: Response, fallback: string): Promise<s
 
 export async function loginSelfHostedAuth(input: {
   readonly relayUrl: string;
-  readonly username: string;
-  readonly password: string;
+  readonly token: string;
   readonly deviceLabel?: string;
   readonly fetch?: typeof globalThis.fetch;
 }): Promise<SelfHostedAuthSession> {
@@ -119,8 +141,7 @@ export async function loginSelfHostedAuth(input: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      username: input.username.trim(),
-      password: input.password,
+      token: input.token,
       ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
     }),
   });
@@ -133,7 +154,7 @@ export async function loginSelfHostedAuth(input: {
     accessToken: body.accessToken,
     refreshToken: body.refreshToken,
     expiresAt: body.expiresAt,
-    user: body.user,
+    user: normalizeResponseUser(relayUrl, body.user),
   };
 }
 
@@ -162,7 +183,7 @@ export async function refreshSelfHostedAuth(input: {
     accessToken: body.accessToken,
     refreshToken: body.refreshToken,
     expiresAt: body.expiresAt,
-    user: body.user,
+    user: normalizeResponseUser(relayUrl, body.user),
   };
 }
 
@@ -185,11 +206,11 @@ export async function logoutSelfHostedAuth(input: {
   }
 }
 
-export async function changeSelfHostedPassword(input: {
+export async function changeSelfHostedToken(input: {
   readonly relayUrl: string;
   readonly accessToken: string;
-  readonly currentPassword: string;
-  readonly newPassword: string;
+  readonly currentToken: string;
+  readonly newToken: string;
   readonly fetch?: typeof globalThis.fetch;
 }): Promise<void> {
   const relayUrl = normalizeSecureRelayUrl(input.relayUrl);
@@ -197,20 +218,20 @@ export async function changeSelfHostedPassword(input: {
     throw new Error("Invalid relay server URL.");
   }
   const fetchImpl = input.fetch ?? globalThis.fetch;
-  const response = await fetchImpl(`${relayUrl}/v1/self-auth/password`, {
+  const response = await fetchImpl(`${relayUrl}/v1/self-auth/token`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${input.accessToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      currentPassword: input.currentPassword,
-      newPassword: input.newPassword,
+      currentToken: input.currentToken,
+      newToken: input.newToken,
     }),
   });
   if (!response.ok) {
     throw new Error(
-      await readErrorMessage(response, `Failed to update password (HTTP ${response.status}).`),
+      await readErrorMessage(response, `Failed to update token (HTTP ${response.status}).`),
     );
   }
 }
@@ -222,14 +243,13 @@ export interface SelfHostedAuthController {
   readonly hydrate: () => Promise<SelfHostedAuthSnapshot>;
   readonly signIn: (input: {
     readonly relayUrl?: string;
-    readonly username: string;
-    readonly password: string;
+    readonly token: string;
     readonly deviceLabel?: string;
   }) => Promise<SelfHostedAuthSession>;
   readonly signOut: () => Promise<void>;
-  readonly changePassword: (input: {
-    readonly currentPassword: string;
-    readonly newPassword: string;
+  readonly changeToken: (input: {
+    readonly currentToken: string;
+    readonly newToken: string;
   }) => Promise<void>;
   readonly readAccessToken: () => Promise<string | null>;
 }
@@ -332,8 +352,7 @@ export function createSelfHostedAuthController(options: {
     const targetUrl = input.relayUrl ?? configuredRelayUrl ?? normalizedDefaultRelayUrl ?? "";
     const session = await loginSelfHostedAuth({
       relayUrl: targetUrl,
-      username: input.username,
-      password: input.password,
+      token: input.token,
       ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
       fetch: fetchImpl,
     });
@@ -416,17 +435,17 @@ export function createSelfHostedAuthController(options: {
     return refreshPromise;
   };
 
-  const changePassword: SelfHostedAuthController["changePassword"] = async (input) => {
+  const changeToken: SelfHostedAuthController["changeToken"] = async (input) => {
     const accessToken = await readAccessToken();
     const current = snapshot.session;
     if (!accessToken || !current) {
       throw new Error("Not signed in.");
     }
-    await changeSelfHostedPassword({
+    await changeSelfHostedToken({
       relayUrl: current.relayUrl,
       accessToken,
-      currentPassword: input.currentPassword,
-      newPassword: input.newPassword,
+      currentToken: input.currentToken,
+      newToken: input.newToken,
       fetch: fetchImpl,
     });
   };
@@ -443,7 +462,7 @@ export function createSelfHostedAuthController(options: {
     hydrate,
     signIn,
     signOut,
-    changePassword,
+    changeToken,
     readAccessToken,
   };
 }

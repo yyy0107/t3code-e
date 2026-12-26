@@ -144,7 +144,7 @@ function ConfiguredSelfHostedConnectSettingsSection() {
         title={gt`Bound devices`}
         description={
           snapshot.isSignedIn
-            ? `@${snapshot.user?.username ?? ""}${relayUrl ? ` · ${relayUrl}` : ""}`
+            ? (relayUrl ?? "")
             : relayUrl
               ? gt`Sign in to view devices bound to ${{ relayUrl }}.`
               : gt`Sign in to view bound devices.`

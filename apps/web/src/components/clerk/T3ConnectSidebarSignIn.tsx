@@ -1,6 +1,7 @@
 import { UserButton } from "@clerk/react";
-import { T, useMessages } from "gt-react";
-import { LogInIcon, RotateCwIcon, UserIcon } from "lucide-react";
+import { formatSelfHostedRelayHost } from "@t3tools/client-runtime/relay";
+import { T, useGT, useMessages } from "gt-react";
+import { LogInIcon, RotateCwIcon, ServerIcon } from "lucide-react";
 
 import { hasCloudPublicConfig, hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
 import { openSelfHostedAccount, useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
@@ -30,10 +31,14 @@ export function T3ConnectSidebarAvatar() {
 }
 
 function SelfHostedSidebarAvatar() {
+  const gt = useGT();
   const snapshot = useSelfHostedAuthSnapshot();
   const { totalCount } = useSelfHostedBoundCounts();
 
-  if (!snapshot.isLoaded || !snapshot.isSignedIn || !snapshot.user) return null;
+  if (!snapshot.isLoaded || !snapshot.isSignedIn) return null;
+
+  const relayUrl = snapshot.session?.relayUrl ?? snapshot.relayUrl;
+  const hostLabel = relayUrl ? formatSelfHostedRelayHost(relayUrl) : gt`T3 Connect`;
 
   return (
     <Button
@@ -41,12 +46,10 @@ function SelfHostedSidebarAvatar() {
       variant="ghost"
       size="sm"
       onClick={openSelfHostedAccount}
-      title={snapshot.user.displayName || snapshot.user.username}
+      title={relayUrl ?? hostLabel}
     >
-      <UserIcon className="size-4" />
-      <span className="max-w-28 truncate">
-        {snapshot.user.displayName || snapshot.user.username}
-      </span>
+      <ServerIcon className="size-4" />
+      <span className="max-w-28 truncate">{hostLabel}</span>
       {totalCount !== null ? (
         <Badge variant="secondary" size="sm">
           {totalCount}

@@ -69,15 +69,22 @@ describe("createSelfHostedAuthController", () => {
         accessToken: "jwt-1",
         expiresAt: NEAR_EXPIRY_ISO,
         refreshToken: "rt-1",
-        user: { id: "user_1", username: "alice", displayName: "Alice" },
+        user: { id: "shared", username: "shared", displayName: "T3 Connect" },
       }),
     );
 
-    const signedIn = await controller.signIn({ username: "alice", password: "secret" });
-    expect(signedIn.user.username).toBe("alice");
+    const signedIn = await controller.signIn({ token: "secret-token" });
+    expect(signedIn.user.id).toBe("shared");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://10.144.0.1:8787/v1/self-auth/login",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ token: "secret-token" }),
+      }),
+    );
     expect(controller.getSnapshot().isSignedIn).toBe(true);
     expect(storage.value).toContain("rt-1");
-    expect(sessions.at(-1)?.user.id).toBe("user_1");
+    expect(sessions.at(-1)?.user.id).toBe("shared");
 
     // Because jwt-1 is within the early-refresh window, readAccessToken must refresh automatically.
     fetchMock.mockResolvedValueOnce(
@@ -85,13 +92,30 @@ describe("createSelfHostedAuthController", () => {
         accessToken: "jwt-2",
         expiresAt: LATER_EXPIRY_ISO,
         refreshToken: "rt-2",
-        user: { id: "user_1", username: "alice", displayName: "Alice" },
+        user: { id: "shared", username: "shared", displayName: "T3 Connect" },
       }),
     );
 
     const refreshedToken = await controller.readAccessToken();
     expect(refreshedToken).toBe("jwt-2");
     expect(storage.value).toContain("rt-2");
+
+    // Change token sends currentToken and newToken with bearer authorization.
+    fetchMock.mockResolvedValueOnce(makeResponse({ ok: true }));
+    await controller.changeToken({ currentToken: "secret-token", newToken: "next-secret-token" });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "http://10.144.0.1:8787/v1/self-auth/token",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer jwt-2",
+        }),
+        body: JSON.stringify({
+          currentToken: "secret-token",
+          newToken: "next-secret-token",
+        }),
+      }),
+    );
 
     // Sign out revokes on the server and clears storage.
     fetchMock.mockResolvedValueOnce(makeResponse({ ok: true }));
@@ -107,7 +131,7 @@ describe("createSelfHostedAuthController", () => {
       accessToken: "jwt-saved",
       expiresAt: LATER_EXPIRY_ISO,
       refreshToken: "rt-saved",
-      user: { id: "user_2", username: "bob", displayName: "Bob" },
+      user: { id: "shared", username: "shared", displayName: "T3 Connect" },
     };
     const storage = memoryStorage(JSON.stringify(saved));
     const controller = createSelfHostedAuthController({
@@ -120,7 +144,7 @@ describe("createSelfHostedAuthController", () => {
     await controller.hydrate();
     expect(controller.getSnapshot().isSignedIn).toBe(true);
     expect(controller.getSnapshot().relayUrl).toBe("http://10.144.0.1:8787");
-    expect(controller.getSnapshot().user?.username).toBe("bob");
+    expect(controller.getSnapshot().user?.id).toBe("shared");
     expect(await controller.readAccessToken()).toBe("jwt-saved");
   });
 
@@ -155,19 +179,21 @@ describe("createSelfHostedAuthController", () => {
         accessToken: "jwt-custom",
         expiresAt: LATER_EXPIRY_ISO,
         refreshToken: "rt-custom",
-        user: { id: "user_9", username: "wy", displayName: "WY" },
+        user: { id: "shared", username: "shared", displayName: "T3 Connect" },
       }),
     );
 
     const session = await controller.signIn({
       relayUrl: "192.168.1.88:8787",
-      username: "wy",
-      password: "secret",
+      token: "custom-token",
     });
     expect(session.relayUrl).toBe("http://192.168.1.88:8787");
     expect(fetchMock).toHaveBeenCalledWith(
       "http://192.168.1.88:8787/v1/self-auth/login",
-      expect.objectContaining({ method: "POST" }),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ token: "custom-token" }),
+      }),
     );
     expect(relayUrlStorage.value).toBe("http://192.168.1.88:8787");
     expect(controller.getRelayUrl()).toBe("http://192.168.1.88:8787");

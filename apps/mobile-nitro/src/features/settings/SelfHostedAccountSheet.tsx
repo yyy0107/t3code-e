@@ -23,7 +23,7 @@ import { IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
 import {
-  changeSelfHostedAccountPassword,
+  changeSelfHostedAccountToken,
   cloudAccountAtom,
   deregisterRelayEnvironment,
   managedRelayQueries,
@@ -67,19 +67,18 @@ function SelfHostedAccountContent() {
   const envsState = readManagedRelaySnapshotState(envsResult);
 
   const [serverUrl, setServerUrl] = useState(activeRelayUrl);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [token, setToken] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
 
-  const [showChangePassword, setShowChangePassword] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [passwordBusy, setPasswordBusy] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
-  const [passwordFieldsKey, setPasswordFieldsKey] = useState(0);
+  const [showChangeToken, setShowChangeToken] = useState(false);
+  const [currentToken, setCurrentToken] = useState("");
+  const [newToken, setNewToken] = useState("");
+  const [confirmToken, setConfirmToken] = useState("");
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [tokenSuccess, setTokenSuccess] = useState<string | null>(null);
+  const [tokenFieldsKey, setTokenFieldsKey] = useState(0);
 
   const [signingOut, setSigningOut] = useState(false);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
@@ -93,9 +92,8 @@ function SelfHostedAccountContent() {
       );
       return;
     }
-    const trimmedUser = username.trim();
-    if (!trimmedUser || !password) {
-      setSignInError(mNow(msg("Enter both username and password.")));
+    if (!token) {
+      setSignInError(mNow(msg("Enter your access token.")));
       return;
     }
     dismissKeyboard();
@@ -104,12 +102,11 @@ function SelfHostedAccountContent() {
     try {
       const user = await signInSelfHostedAccount({
         relayUrl: normalizedServerUrl,
-        username: trimmedUser,
-        password,
+        token,
       });
       managedRelayQueries.refreshEnvironments(appAtomRegistry, user.id);
       void requestConnectOnboarding(user.id).catch(() => undefined);
-      setPassword("");
+      setToken("");
       closeAccountSheet();
     } catch (err) {
       setSignInError(err instanceof Error ? err.message : mNow(msg("Sign in failed.")));
@@ -118,38 +115,36 @@ function SelfHostedAccountContent() {
     }
   };
 
-  const handleChangePassword = async () => {
-    if (passwordBusy) return;
-    setPasswordError(null);
-    setPasswordSuccess(null);
-    if (!currentPassword || !newPassword) {
-      setPasswordError(mNow(msg("Enter your current password and a new password.")));
+  const handleChangeToken = async () => {
+    if (tokenBusy) return;
+    setTokenError(null);
+    setTokenSuccess(null);
+    if (!currentToken || !newToken) {
+      setTokenError(mNow(msg("Enter your current token and a new token.")));
       return;
     }
-    if (newPassword.length < 6) {
-      setPasswordError(mNow(msg("New password must be at least 6 characters.")));
+    if (newToken.length < 6) {
+      setTokenError(mNow(msg("New token must be at least 6 characters.")));
       return;
     }
-    if (newPassword !== confirmPassword) {
-      setPasswordError(mNow(msg("New passwords do not match.")));
+    if (newToken !== confirmToken) {
+      setTokenError(mNow(msg("New tokens do not match.")));
       return;
     }
     dismissKeyboard();
-    setPasswordBusy(true);
+    setTokenBusy(true);
     try {
-      await changeSelfHostedAccountPassword({ currentPassword, newPassword });
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setPasswordFieldsKey((k) => k + 1);
-      setPasswordSuccess(mNow(msg("Password updated.")));
-      setShowChangePassword(false);
+      await changeSelfHostedAccountToken({ currentToken, newToken });
+      setCurrentToken("");
+      setNewToken("");
+      setConfirmToken("");
+      setTokenFieldsKey((k) => k + 1);
+      setTokenSuccess(mNow(msg("Token updated.")));
+      setShowChangeToken(false);
     } catch (err) {
-      setPasswordError(
-        err instanceof Error ? err.message : mNow(msg("Failed to update password.")),
-      );
+      setTokenError(err instanceof Error ? err.message : mNow(msg("Failed to update token.")));
     } finally {
-      setPasswordBusy(false);
+      setTokenBusy(false);
     }
   };
 
@@ -219,7 +214,7 @@ function SelfHostedAccountContent() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={{ text: m(msg("T3 Account")) }}
+        title={{ text: m(msg("T3 Connect")) }}
         actions={{
           items: [{ id: "close", title: m(msg("Done")), systemImage: "xmark" }],
           onSelect: () => closeAccountSheet(),
@@ -261,27 +256,14 @@ function SelfHostedAccountContent() {
                   setSignInError(null);
                 }}
               />
-            </GroupedSection>
-            <GroupedSection title={m(msg("Sign in"))}>
               <FieldRow
-                label={m(msg("Username"))}
-                placeholder={m(msg("Username"))}
-                defaultValue={username}
-                verbatim
-                disabled={signingIn}
-                onChange={(value) => {
-                  setUsername(value);
-                  setSignInError(null);
-                }}
-              />
-              <FieldRow
-                label={m(msg("Password"))}
-                placeholder={m(msg("Password"))}
-                defaultValue={password}
+                label={m(msg("Access Token"))}
+                placeholder={m(msg("Access Token"))}
+                defaultValue={token}
                 secret
                 disabled={signingIn}
                 onChange={(value) => {
-                  setPassword(value);
+                  setToken(value);
                   setSignInError(null);
                 }}
               />
@@ -291,12 +273,7 @@ function SelfHostedAccountContent() {
               label={signingIn ? m(msg("Signing in…")) : m(msg("Sign in"))}
               tone="primary"
               fullWidth
-              disabled={
-                signingIn ||
-                serverUrl.trim().length === 0 ||
-                username.trim().length === 0 ||
-                password.length === 0
-              }
+              disabled={signingIn || serverUrl.trim().length === 0 || token.length === 0}
               onPress={() => void handleSignIn()}
             />
           </>
@@ -308,77 +285,68 @@ function SelfHostedAccountContent() {
                 title={m(msg("Relay Server"))}
                 subtitle={activeRelayUrl}
               />
-            </GroupedSection>
-            <GroupedSection title={m(msg("T3 Account"))}>
-              <GroupedRow
-                icon="person.crop.circle"
-                title={
-                  account.displayName || account.email || account.username || m(msg("Signed in"))
-                }
-                subtitle={account.username ? `@${account.username}` : account.userId}
-              />
               <GroupedRow
                 icon="key"
-                title={m(msg("Change Password"))}
+                title={m(msg("Change Token"))}
                 chevron
                 onPress={() => {
-                  setShowChangePassword((open) => !open);
-                  setPasswordError(null);
-                  setPasswordSuccess(null);
+                  setShowChangeToken((open) => !open);
+                  setTokenError(null);
+                  setTokenSuccess(null);
                 }}
               />
             </GroupedSection>
 
-            {passwordSuccess !== null ? (
+            {tokenSuccess !== null ? (
               <Text fontSize={14} color={theme.primaryText} layout={{ paddingLeft: 4 }}>
-                {passwordSuccess}
+                {tokenSuccess}
               </Text>
             ) : null}
 
-            {showChangePassword ? (
-              <View key={`pwd-${passwordFieldsKey}`} layout={{ gap: 12 }}>
-                <GroupedSection title={m(msg("Change Password"))}>
+            {showChangeToken ? (
+              <View key={`tok-${tokenFieldsKey}`} layout={{ gap: 12 }}>
+                <GroupedSection title={m(msg("Change Token"))}>
                   <FieldRow
-                    label={m(msg("Current Password"))}
-                    placeholder={m(msg("Current Password"))}
-                    defaultValue={currentPassword}
+                    label={m(msg("Current Token"))}
+                    placeholder={m(msg("Current Token"))}
+                    defaultValue={currentToken}
                     secret
-                    disabled={passwordBusy}
+                    disabled={tokenBusy}
                     onChange={(v) => {
-                      setCurrentPassword(v);
-                      setPasswordError(null);
+                      setCurrentToken(v);
+                      setTokenError(null);
                     }}
                   />
                   <FieldRow
-                    label={m(msg("New Password"))}
+                    label={m(msg("New Token"))}
                     placeholder={m(msg("At least 6 characters"))}
-                    defaultValue={newPassword}
+                    defaultValue={newToken}
                     secret
-                    disabled={passwordBusy}
+                    disabled={tokenBusy}
                     onChange={(v) => {
-                      setNewPassword(v);
-                      setPasswordError(null);
+                      setNewToken(v);
+                      setTokenError(null);
                     }}
                   />
                   <FieldRow
-                    label={m(msg("Confirm New Password"))}
-                    placeholder={m(msg("Confirm New Password"))}
-                    defaultValue={confirmPassword}
+                    label={m(msg("Confirm New Token"))}
+                    placeholder={m(msg("Confirm New Token"))}
+                    defaultValue={confirmToken}
                     secret
-                    disabled={passwordBusy}
+                    disabled={tokenBusy}
                     onChange={(v) => {
-                      setConfirmPassword(v);
-                      setPasswordError(null);
+                      setConfirmToken(v);
+                      setTokenError(null);
                     }}
                   />
                 </GroupedSection>
-                {passwordError !== null ? <Note tone="danger">{passwordError}</Note> : null}
+                {tokenError !== null ? <Note tone="danger">{tokenError}</Note> : null}
                 <Button
-                  label={passwordBusy ? m(msg("Saving…")) : m(msg("Save Password"))}
+                  label={tokenBusy ? m(msg("Saving…")) : m(msg("Save Token"))}
                   tone="primary"
                   fullWidth
-                  disabled={passwordBusy}
-                  onPress={() => void handleChangePassword()}
+                  disabled={tokenBusy}
+                  onPress={() => void handleChangeToken()}
                 />
               </View>
             ) : null}

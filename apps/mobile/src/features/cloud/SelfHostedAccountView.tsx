@@ -16,16 +16,15 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
   const snapshot = useSelfHostedAuthSnapshot();
   const defaultRelayUrl = snapshot.relayUrl ?? resolveCloudPublicConfig().relay.url ?? "";
   const [serverUrl, setServerUrl] = useState(defaultRelayUrl);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [token, setToken] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showPasswordForm, setShowPasswordForm] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [changingPassword, setChangingPassword] = useState(false);
+  const [showTokenForm, setShowTokenForm] = useState(false);
+  const [currentToken, setCurrentToken] = useState("");
+  const [newToken, setNewToken] = useState("");
+  const [tokenMessage, setTokenMessage] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [changingToken, setChangingToken] = useState(false);
 
   const handleSignIn = () => {
     if (submitting) return;
@@ -34,18 +33,21 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
       setError(gt`Enter a valid server address, e.g. http://47.100.0.130 or 192.168.1.10:8787.`);
       return;
     }
-    if (!username.trim() || !password) return;
+    if (!token) {
+      setError(gt`Enter your access token.`);
+      return;
+    }
     setSubmitting(true);
     setError(null);
     void selfHostedAuthController
       .signIn({
         relayUrl: normalizedServerUrl,
-        username: username.trim(),
-        password,
+        token,
         deviceLabel: Platform.OS === "android" ? "Android" : "iOS",
       })
       .then((session) => {
         requestConnectOnboarding(session.user.id);
+        setToken("");
         props.onClose();
       })
       .catch((cause: unknown) => {
@@ -68,51 +70,46 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
       });
   };
 
-  const handleChangePassword = () => {
-    if (changingPassword || !currentPassword || !newPassword) return;
-    setChangingPassword(true);
-    setPasswordError(null);
-    setPasswordMessage(null);
+  const handleChangeToken = () => {
+    if (changingToken || !currentToken || !newToken) return;
+    setChangingToken(true);
+    setTokenError(null);
+    setTokenMessage(null);
     void selfHostedAuthController
-      .changePassword({ currentPassword, newPassword })
+      .changeToken({ currentToken, newToken })
       .then(() => {
-        setCurrentPassword("");
-        setNewPassword("");
-        setPasswordMessage(gt`Password updated.`);
-        setShowPasswordForm(false);
+        setCurrentToken("");
+        setNewToken("");
+        setTokenMessage(gt`Token updated.`);
+        setShowTokenForm(false);
       })
       .catch((cause: unknown) => {
-        setPasswordError(cause instanceof Error ? cause.message : gt`Failed to update password.`);
+        setTokenError(cause instanceof Error ? cause.message : gt`Failed to update token.`);
       })
       .finally(() => {
-        setChangingPassword(false);
+        setChangingToken(false);
       });
   };
 
-  if (snapshot.isSignedIn && snapshot.user) {
+  if (snapshot.isSignedIn) {
     return (
       <View collapsable={false} className="flex-1 bg-sheet">
-        <AppBar
-          title={snapshot.user.displayName || snapshot.user.username}
-          onClose={props.onClose}
-        />
+        <AppBar title={gt`Self-hosted Relay`} onClose={props.onClose} />
         <View className="border-b border-border px-6 py-4">
-          <Text className="text-base font-t3-bold text-foreground">
-            {snapshot.user.displayName || snapshot.user.username}
-          </Text>
+          <Text className="text-base font-t3-bold text-foreground">{gt`Self-hosted Relay`}</Text>
           <Text className="mt-0.5 text-sm text-foreground-muted">
-            {snapshot.user.username} · {snapshot.session?.relayUrl ?? defaultRelayUrl}
+            {snapshot.session?.relayUrl ?? defaultRelayUrl}
           </Text>
           <View className="mt-4 flex-row gap-3">
             <View className="flex-1">
               <Button
-                label={showPasswordForm ? gt`Cancel` : gt`Change password`}
+                label={showTokenForm ? gt`Cancel` : gt`Change token`}
                 tone="secondary"
-                disabled={submitting || changingPassword}
+                disabled={submitting || changingToken}
                 onPress={() => {
-                  setShowPasswordForm((prev) => !prev);
-                  setPasswordError(null);
-                  setPasswordMessage(null);
+                  setShowTokenForm((prev) => !prev);
+                  setTokenError(null);
+                  setTokenMessage(null);
                 }}
               />
             </View>
@@ -121,44 +118,44 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
                 label={gt`Sign out`}
                 tone="danger"
                 loading={submitting}
-                disabled={submitting || changingPassword}
+                disabled={submitting || changingToken}
                 onPress={() => void handleSignOut()}
               />
             </View>
           </View>
 
-          {passwordMessage ? (
-            <Text className="mt-3 text-sm text-foreground-muted">{passwordMessage}</Text>
+          {tokenMessage ? (
+            <Text className="mt-3 text-sm text-foreground-muted">{tokenMessage}</Text>
           ) : null}
 
-          {showPasswordForm ? (
+          {showTokenForm ? (
             <View className="mt-4 gap-3">
               <AppTextInput
                 autoCapitalize="none"
                 autoCorrect={false}
-                editable={!changingPassword}
+                editable={!changingToken}
                 secureTextEntry
-                placeholder={gt`Current password`}
-                value={currentPassword}
-                onChangeText={setCurrentPassword}
+                placeholder={gt`Current token`}
+                value={currentToken}
+                onChangeText={setCurrentToken}
               />
               <AppTextInput
                 autoCapitalize="none"
                 autoCorrect={false}
-                editable={!changingPassword}
+                editable={!changingToken}
                 secureTextEntry
-                placeholder={gt`New password (at least 6 characters)`}
-                value={newPassword}
-                onChangeText={setNewPassword}
-                onSubmitEditing={() => void handleChangePassword()}
+                placeholder={gt`New token (at least 6 characters)`}
+                value={newToken}
+                onChangeText={setNewToken}
+                onSubmitEditing={() => void handleChangeToken()}
               />
-              {passwordError ? <Text className="text-sm text-danger">{passwordError}</Text> : null}
+              {tokenError ? <Text className="text-sm text-danger">{tokenError}</Text> : null}
               <Button
-                label={changingPassword ? gt`Updating…` : gt`Save new password`}
+                label={changingToken ? gt`Updating…` : gt`Save new token`}
                 tone="primary"
-                loading={changingPassword}
-                disabled={changingPassword || !currentPassword || newPassword.length < 6}
-                onPress={() => void handleChangePassword()}
+                loading={changingToken}
+                disabled={changingToken || !currentToken || newToken.length < 6}
+                onPress={() => void handleChangeToken()}
               />
             </View>
           ) : null}
@@ -196,27 +193,18 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
         </View>
 
         <View className="gap-1.5">
-          <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Username`}</Text>
-          <AppTextInput
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!submitting}
-            placeholder={gt`Username`}
-            value={username}
-            onChangeText={setUsername}
-          />
-        </View>
-
-        <View className="gap-1.5">
-          <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Password`}</Text>
+          <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Access Token`}</Text>
           <AppTextInput
             autoCapitalize="none"
             autoCorrect={false}
             editable={!submitting}
             secureTextEntry
-            placeholder={gt`Password`}
-            value={password}
-            onChangeText={setPassword}
+            placeholder={gt`Access Token`}
+            value={token}
+            onChangeText={(value) => {
+              setToken(value);
+              setError(null);
+            }}
             onSubmitEditing={() => void handleSignIn()}
           />
         </View>
@@ -228,7 +216,7 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
             label={submitting ? gt`Signing in…` : gt`Sign in`}
             tone="primary"
             loading={submitting}
-            disabled={submitting || !serverUrl.trim() || !username.trim() || !password}
+            disabled={submitting || !serverUrl.trim() || !token}
             onPress={() => void handleSignIn()}
           />
         </View>

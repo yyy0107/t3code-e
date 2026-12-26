@@ -7,6 +7,7 @@ import {
   createManagedRelayQueryManager,
   createSelfHostedAuthController,
   deregisterManagedRelayEnvironment,
+  formatSelfHostedRelayHost,
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
@@ -211,11 +212,12 @@ function activateSelfHostedUser(user: SelfHostedAuthUser | null): void {
       readClerkToken: () => Effect.runPromise(managedSession.readClerkToken()),
     },
   );
+  const activeRelayUrl = getActiveRelayUrl();
+  const hostLabel = activeRelayUrl ? formatSelfHostedRelayHost(activeRelayUrl) : null;
   appAtomRegistry.set(cloudAccountAtom, {
     userId: user.id,
-    email: user.displayName || user.username,
-    username: user.username,
-    displayName: user.displayName,
+    email: hostLabel,
+    displayName: hostLabel,
   });
 }
 
@@ -283,8 +285,7 @@ export function startCloudAccount(): Promise<void> {
 
 export async function signInSelfHostedAccount(input: {
   readonly relayUrl?: string;
-  readonly username: string;
-  readonly password: string;
+  readonly token: string;
 }): Promise<SelfHostedAuthUser> {
   const previousRelayUrl = getActiveRelayUrl();
   const session = await getSelfHostedAuth().signIn({
@@ -303,11 +304,11 @@ export async function signInSelfHostedAccount(input: {
   return session.user;
 }
 
-export async function changeSelfHostedAccountPassword(input: {
-  readonly currentPassword: string;
-  readonly newPassword: string;
+export async function changeSelfHostedAccountToken(input: {
+  readonly currentToken: string;
+  readonly newToken: string;
 }): Promise<void> {
-  await getSelfHostedAuth().changePassword(input);
+  await getSelfHostedAuth().changeToken(input);
 }
 
 /**

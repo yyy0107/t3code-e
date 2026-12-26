@@ -69,11 +69,9 @@ function SignInPopup() {
   const snapshot = useSelfHostedAuthSnapshot();
   const initialRelayUrl = snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl ?? "";
   const serverUrlId = useId();
-  const usernameId = useId();
-  const passwordId = useId();
+  const tokenId = useId();
   const [serverUrl, setServerUrl] = useState(initialRelayUrl);
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [token, setToken] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,8 +85,8 @@ function SignInPopup() {
       );
       return;
     }
-    if (!username.trim() || !password) {
-      setError(gt`Please enter your username and password.`);
+    if (!token) {
+      setError(gt`Please enter your access token.`);
       return;
     }
     setSubmitting(true);
@@ -96,10 +94,9 @@ function SignInPopup() {
     try {
       await selfHostedAuthController.signIn({
         relayUrl: normalizedServerUrl,
-        username: username.trim(),
-        password,
+        token,
       });
-      setPassword("");
+      setToken("");
       closeSelfHostedAuthDialog();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Sign in failed.`);
@@ -116,7 +113,7 @@ function SignInPopup() {
             <T>Sign in to T3 Connect</T>
           </DialogTitle>
           <DialogDescription>
-            <T>Configure your self-hosted server address and sign in with your account.</T>
+            <T>Enter your self-hosted server address and access token.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -141,35 +138,19 @@ function SignInPopup() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={usernameId}>
-                <T>Username</T>
+              <Label htmlFor={tokenId}>
+                <T>Access token</T>
               </Label>
               <Input
-                id={usernameId}
-                value={username}
-                onChange={(event) => {
-                  setUsername(event.currentTarget.value);
-                  setError(null);
-                }}
-                autoComplete="username"
-                autoFocus={Boolean(initialRelayUrl)}
-                disabled={submitting}
-                placeholder="admin"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor={passwordId}>
-                <T>Password</T>
-              </Label>
-              <Input
-                id={passwordId}
+                id={tokenId}
                 type="password"
-                value={password}
+                value={token}
                 onChange={(event) => {
-                  setPassword(event.currentTarget.value);
+                  setToken(event.currentTarget.value);
                   setError(null);
                 }}
                 autoComplete="current-password"
+                autoFocus={Boolean(initialRelayUrl)}
                 disabled={submitting}
                 placeholder="••••••••"
               />
@@ -186,10 +167,7 @@ function SignInPopup() {
           >
             <T>Cancel</T>
           </Button>
-          <Button
-            type="submit"
-            disabled={submitting || !serverUrl.trim() || !username.trim() || !password}
-          >
+          <Button type="submit" disabled={submitting || !serverUrl.trim() || !token}>
             {submitting ? gt`Signing in…` : gt`Sign in`}
           </Button>
         </DialogFooter>
@@ -203,15 +181,15 @@ function SignedInAccountPopup() {
   const snapshot = useSelfHostedAuthSnapshot();
   const relayUrl =
     snapshot.session?.relayUrl ?? snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl;
-  const currentPasswordId = useId();
-  const newPasswordId = useId();
+  const currentTokenId = useId();
+  const newTokenId = useId();
   const [signingOut, setSigningOut] = useState(false);
-  const [showPasswordForm, setShowPasswordForm] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [changingPassword, setChangingPassword] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
+  const [showTokenForm, setShowTokenForm] = useState(false);
+  const [currentToken, setCurrentToken] = useState("");
+  const [newToken, setNewToken] = useState("");
+  const [changingToken, setChangingToken] = useState(false);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [tokenMessage, setTokenMessage] = useState<string | null>(null);
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -223,22 +201,22 @@ function SignedInAccountPopup() {
     }
   };
 
-  const handleChangePassword = async (event: FormEvent) => {
+  const handleChangeToken = async (event: FormEvent) => {
     event.preventDefault();
-    if (!currentPassword || newPassword.length < 6) return;
-    setChangingPassword(true);
-    setPasswordError(null);
-    setPasswordMessage(null);
+    if (!currentToken || newToken.length < 6) return;
+    setChangingToken(true);
+    setTokenError(null);
+    setTokenMessage(null);
     try {
-      await selfHostedAuthController.changePassword({ currentPassword, newPassword });
-      setCurrentPassword("");
-      setNewPassword("");
-      setPasswordMessage(gt`Password updated.`);
-      setShowPasswordForm(false);
+      await selfHostedAuthController.changeToken({ currentToken, newToken });
+      setCurrentToken("");
+      setNewToken("");
+      setTokenMessage(gt`Token updated.`);
+      setShowTokenForm(false);
     } catch (cause) {
-      setPasswordError(cause instanceof Error ? cause.message : gt`Failed to update password.`);
+      setTokenError(cause instanceof Error ? cause.message : gt`Failed to update token.`);
     } finally {
-      setChangingPassword(false);
+      setChangingToken(false);
     }
   };
 
@@ -246,66 +224,61 @@ function SignedInAccountPopup() {
     <DialogPopup className="max-w-2xl">
       <DialogHeader>
         <DialogTitle>
-          {snapshot.user?.displayName || snapshot.user?.username || gt`Account`}
+          <T>T3 Connect</T>
         </DialogTitle>
-        <DialogDescription>
-          @{snapshot.user?.username}
-          {relayUrl ? ` · ${relayUrl}` : ""}
-        </DialogDescription>
+        {relayUrl ? <DialogDescription>{relayUrl}</DialogDescription> : null}
       </DialogHeader>
       <DialogPanel>
-        {passwordMessage ? (
-          <p className="text-sm text-muted-foreground">{passwordMessage}</p>
-        ) : null}
-        {showPasswordForm ? (
+        {tokenMessage ? <p className="text-sm text-muted-foreground">{tokenMessage}</p> : null}
+        {showTokenForm ? (
           <form
             className="space-y-3 rounded-lg border border-border p-4"
-            onSubmit={(event) => void handleChangePassword(event)}
+            onSubmit={(event) => void handleChangeToken(event)}
           >
             <div className="space-y-1.5">
-              <Label htmlFor={currentPasswordId}>
-                <T>Current password</T>
+              <Label htmlFor={currentTokenId}>
+                <T>Current token</T>
               </Label>
               <Input
-                id={currentPasswordId}
+                id={currentTokenId}
                 type="password"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.currentTarget.value)}
+                value={currentToken}
+                onChange={(event) => setCurrentToken(event.currentTarget.value)}
                 autoComplete="current-password"
-                disabled={changingPassword}
+                disabled={changingToken}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={newPasswordId}>
-                <T>New password</T>
+              <Label htmlFor={newTokenId}>
+                <T>New token</T>
               </Label>
               <Input
-                id={newPasswordId}
+                id={newTokenId}
                 type="password"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.currentTarget.value)}
+                value={newToken}
+                onChange={(event) => setNewToken(event.currentTarget.value)}
                 autoComplete="new-password"
-                disabled={changingPassword}
+                disabled={changingToken}
                 placeholder={gt`At least 6 characters`}
               />
             </div>
-            {passwordError ? <p className="text-sm text-destructive">{passwordError}</p> : null}
+            {tokenError ? <p className="text-sm text-destructive">{tokenError}</p> : null}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                disabled={changingPassword}
-                onClick={() => setShowPasswordForm(false)}
+                disabled={changingToken}
+                onClick={() => setShowTokenForm(false)}
               >
                 <T>Cancel</T>
               </Button>
               <Button
                 type="submit"
                 size="sm"
-                disabled={changingPassword || !currentPassword || newPassword.length < 6}
+                disabled={changingToken || !currentToken || newToken.length < 6}
               >
-                {changingPassword ? gt`Updating…` : gt`Save new password`}
+                {changingToken ? gt`Updating…` : gt`Save new token`}
               </Button>
             </div>
           </form>
@@ -320,20 +293,20 @@ function SignedInAccountPopup() {
         <Button
           type="button"
           variant="outline"
-          disabled={signingOut || changingPassword}
+          disabled={signingOut || changingToken}
           onClick={() => {
-            setShowPasswordForm((prev) => !prev);
-            setPasswordError(null);
-            setPasswordMessage(null);
+            setShowTokenForm((prev) => !prev);
+            setTokenError(null);
+            setTokenMessage(null);
           }}
         >
           <KeyRoundIcon />
-          {showPasswordForm ? gt`Hide password form` : gt`Change password`}
+          {showTokenForm ? gt`Hide token form` : gt`Change token`}
         </Button>
         <Button
           type="button"
           variant="destructive-outline"
-          disabled={signingOut || changingPassword}
+          disabled={signingOut || changingToken}
           onClick={() => void handleSignOut()}
         >
           <LogOutIcon />
