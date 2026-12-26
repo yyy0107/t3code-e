@@ -1,61 +1,79 @@
-# T3 Code 自建登录认证与 Relay 服务（阿里云 + EasyTier 版）
+# T3 Code 自建登录认证与 Relay 服务（Docker Compose 可复用版）
 
-零外部依赖的 Node.js（>= 22.5 / 24）自建认证与 Relay 控制面服务，完全替代 Clerk 与 T3 官方 `relay.t3.codes`：
+零外部依赖的 Node.js 24 自建认证与 Relay 控制面服务，完整兼容 T3 Code `RelayApi`，可部署到任意 Linux / 云服务器 / NAS / 内网主机复用：
 
-- **账号认证**：用户名 + 密码（`scrypt` 加盐哈希 + SQLite 持久化 + Ed25519 JWT + 可轮换 Refresh Token）
-- **Relay 控制面**：完整兼容 T3 Code `RelayApi`（DPoP 令牌换取、Ed25519 双向环境绑定、在线状态探测、DPoP 引导凭证签发）
-- **EasyTier 组网直连**：电脑通过 `providerKind: "manual"` 注册各自的 EasyTier 虚拟内网地址，手机/网页认证后直接走 EasyTier 加密网格连接各台电脑，无需 Cloudflare Tunnel
+- **账号认证**：用户名 + 密码（`scrypt` 加盐哈希 + SQLite 持久化 + Ed25519 JWT + 可轮换 Refresh Token + 端内自助修改密码）
+- **Relay 控制面**：DPoP 令牌换取、Ed25519 双向环境绑定、在线状态探测、DPoP 引导凭证签发
+- **灵活组网**：支持公网 IP:端口、EasyTier 虚拟内网、局域网 IP 或自有域名 HTTPS
 
-## 一、部署到阿里云服务器
-
-将整个 `infra/self-hosted-relay` 目录上传到阿里云（如 `/opt/t3-self-hosted-relay`）：
-
-### 方式 A：Docker Compose（推荐）
+## 一、快速部署（任意新服务器 3 步复用）
 
 ```bash
-cd /opt/t3-self-hosted-relay
-# 编辑 docker-compose.yml，设置 RELAY_PUBLIC_URL（阿里云 EasyTier IP 或公网 IP，如 http://10.x.x.1:8787）
-# 以及首次启动的 INIT_USERNAME / INIT_PASSWORD
-docker compose up -d
+# 1. 复制整个 self-hosted-relay 目录到目标服务器并进入目录
+cd self-hosted-relay
+
+# 2. 复制并编辑环境配置（设置端口、初始账号密码；国内服务器可启用镜像源 NODE_IMAGE）
+cp .env.example .env
+vim .env
+
+# 3. 构建并后台启动（含自动健康检查与日志轮转）
+docker compose up -d --build
 ```
 
-### 方式 B：直接用 Node.js 22.5+ / 24 运行
+验证服务是否就绪：
 
 ```bash
-cd /opt/t3-self-hosted-relay
-# 1. 创建账号（无公开注册，仅管理员在服务端添加）
-node src/cli.mjs user add yyy '你的强密码' 'YYY'
-
-# 2. 启动服务（或配合 t3-self-hosted-relay.service 注册为 systemd 服务）
-RELAY_PUBLIC_URL=http://<阿里云EasyTier或公网IP>:8787 PORT=8787 node src/server.mjs
+curl http://127.0.0.1:${RELAY_PORT:-8787}/health
 ```
 
-> **安全建议**：由于没有域名 HTTPS，建议所有设备都通过 **EasyTier** 虚拟内网访问（例如 `RELAY_PUBLIC_URL=http://10.x.x.1:8787`），阿里云安全组无需对公网开放 8787 端口，整个链路天然走 EasyTier 端到端加密。
+> **可选反代模式**：如果需要直接托管 80/443（自动 HTTPS）以及 `/releases/` 安装包下载页，可复制 `Caddyfile.example` 修改后执行：
+> ```bash
+> docker compose --profile caddy up -d --build
+> ```
 
-## 二、常用管理命令
+> **离线/多机复用镜像**：也可以在一台机器编好镜像后导出复用：
+> ```bash
+> docker compose build
+> docker save t3-self-hosted-relay:latest | gzip > t3-self-hosted-relay.tar.gz
+> # 在目标机器导入后直接启动（无需重新构建）：
+> docker load < t3-self-hosted-relay.tar.gz
+> docker compose up -d --no-build
+> ```
+
+## 二、常用账号与设备管理命令
 
 ```bash
-node src/cli.mjs user add <用户名> <密码> [显示名]   # 创建账号
-node src/cli.mjs user passwd <用户名> <新密码>        # 修改密码并吊销旧会话
-node src/cli.mjs user list                           # 查看所有账号
-node src/cli.mjs user rm <用户名>                    # 删除账号
-node src/cli.mjs env list                            # 查看已绑定的电脑列表
+# 创建新账号
+docker compose exec t3-relay node src/cli.mjs user add <用户名> '<密码>' '[显示名]'
+
+# 修改密码（会自动吊销该账号旧会话）
+docker compose exec t3-relay node src/cli.mjs user passwd <用户名> '<新密码>'
+
+# 查看账号列表 / 删除账号
+docker compose exec t3-relay node src/cli.mjs user list
+docker compose exec t3-relay node src/cli.mjs user rm <用户名>
+
+# 查看已绑定的电脑列表
+docker compose exec t3-relay node src/cli.mjs env list
 ```
 
-## 三、在电脑端绑定 T3 Code Server
+## 三、客户端连接与绑定
 
-在每台加入 EasyTier 的电脑上执行：
+### 1. 桌面端 / 手机端登录
+
+打开 T3 Code → 点击 **登录 T3 Connect**：
+1. 在 **服务器地址（IP:端口）** 填入你部署的地址（例如 `47.100.0.130:8787`、`10.222.222.10:8787` 或 `https://relay.example.com`）；
+2. 输入上面创建的用户名和密码即可登录并记住该服务器地址，登录后可在账号页随时修改密码。
+
+### 2. 电脑端绑定本机 T3 Server
+
+在需要远程访问的电脑上执行：
 
 ```bash
-# 1. 指向你的阿里云自建服务地址（可写入 .env）
-export T3CODE_RELAY_URL=http://<阿里云EasyTier或公网IP>:8787
-
-# 2. 用你在阿里云创建的账号登录并绑定本机 EasyTier 地址
-# （假设本机 EasyTier IP 为 10.x.x.2，T3 Server 监听 3773 端口）
-t3 connect link --endpoint http://10.x.x.2:3773
+export T3CODE_RELAY_URL=http://<你的服务器IP>:<端口>
+t3 connect link --endpoint http://<本机局域网或EasyTier-IP>:3773
 ```
 
-## 四、在手机 APK / 电脑 Web 端登录
+## 四、数据备份与迁移
 
-- **构建时**：在 `.env` 中仅设置 `T3CODE_RELAY_URL=http://<阿里云EasyTier或公网IP>:8787`（**不要**设置 `T3CODE_CLERK_PUBLISHABLE_KEY`），客户端会自动进入「自建账号认证」模式。
-- **运行时**：在手机 App / Web 的登录界面输入阿里云服务地址、用户名和密码即可登录；登录后自动拉取该账号下所有已绑定的电脑并一键连接。
+所有账号、密码哈希、Ed25519 签名密钥和设备绑定关系都保存在 `${RELAY_DATA_DIR:-./data}/relay.sqlite`。迁移到新服务器时只需拷贝 `.env` 和 `data/` 目录，在新服务器执行 `docker compose up -d` 即可无缝接管。

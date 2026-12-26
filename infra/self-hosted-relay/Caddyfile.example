@@ -1,0 +1,18 @@
+# 可选 Caddy 反向代理配置示例（配合 `docker compose --profile caddy up -d` 使用）
+# 如绑定了域名，将 `:80` 改为 `relay.example.com` 即可自动申请 Let's Encrypt HTTPS 证书。
+:80 {
+    handle /health {
+        reverse_proxy t3-relay:8787
+    }
+    handle /v1/* {
+        reverse_proxy t3-relay:8787
+    }
+    handle /.well-known/* {
+        reverse_proxy t3-relay:8787
+    }
+    redir /releases /releases/ 308
+    handle_path /releases/* {
+        root * /var/www/t3-releases
+        file_server browse
+    }
+}

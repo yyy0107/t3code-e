@@ -1,18 +1,70 @@
 services:
   t3-relay:
-    build: .
-    container_name: t3-self-hosted-relay
+    image: ${RELAY_IMAGE:-t3-self-hosted-relay:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
+    container_name: ${RELAY_CONTAINER_NAME:-t3-self-hosted-relay}
     restart: unless-stopped
     ports:
-      - "8787:8787"
+      - "${RELAY_BIND_HOST:-0.0.0.0}:${RELAY_PORT:-8787}:8787"
     environment:
       HOST: "0.0.0.0"
       PORT: "8787"
       DB_PATH: "/data/relay.sqlite"
-      # 设为你的阿里云公网 IP 或 EasyTier 虚拟 IP（不带末尾斜杠），例如：
-      # RELAY_PUBLIC_URL: "http://10.222.222.10:8787"
-      # 首次启动自动创建的初始账号（创建后可删除这两行环境变量）
-      # INIT_USERNAME: "admin"
-      # INIT_PASSWORD: "change-me-strong-password"
+      TZ: "${TZ:-Asia/Shanghai}"
+      # 对外访问地址（不带末尾斜杠），留空则自动根据请求 Host 推导
+      RELAY_PUBLIC_URL: "${RELAY_PUBLIC_URL:-}"
+      # 首次启动自动创建的初始账号（已存在时自动跳过，不会覆盖已修改的密码）
+      INIT_USERNAME: "${INIT_USERNAME:-}"
+      INIT_PASSWORD: "${INIT_PASSWORD:-}"
+      INIT_DISPLAY_NAME: "${INIT_DISPLAY_NAME:-}"
     volumes:
-      - ./data:/data
+      - "${RELAY_DATA_DIR:-./data}:/data"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 可选：启用自带 Caddy 反向代理（80/443 + 安装包静态目录），运行：
+  # docker compose --profile caddy up -d
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    container_name: ${CADDY_CONTAINER_NAME:-t3-relay-caddy}
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      t3-relay:
+        condition: service_healthy
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    volumes:
+      - "${CADDYFILE_PATH:-./Caddyfile.example}:/etc/caddy/Caddyfile:ro"
+      - "${RELEASES_DIR:-./releases}:/var/www/t3-releases:ro"
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:
