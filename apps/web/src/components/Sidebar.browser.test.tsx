@@ -1804,3 +1804,94 @@ describe("sidebar thread project name", () => {
       .toBeInTheDocument();
   });
 });
+
+describe("sidebar project folder pagination", () => {
+  it("reveals 5 threads on expand, then 5 more per click, and resets on collapse", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousUi = useUiStateStore.getState();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.setState(previousUi, true));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+    });
+    const activeProject = project("alpha");
+    const threads = Array.from({ length: 12 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`folder-thread-${String(index).padStart(2, "0")}`),
+        title: `Folder thread ${index}`,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        latestUserAuthoredMessageAt: `2026-01-01T00:${String(30 - index).padStart(2, "0")}:00.000Z`,
+      }),
+    );
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: [],
+      projectExpandedById: {},
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const folderButton = () =>
+      screen.container.querySelector<HTMLButtonElement>("[data-project-folder]")!;
+    const folderRows = () =>
+      screen.container.querySelectorAll(
+        '[data-sidebar-parent^="folder:"][data-sidebar-row]:not([data-sidebar-row$=":more"])',
+      ).length;
+    const moreButton = () =>
+      screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row$=":more"]');
+
+    // Starts expanded with 5 conversations and offers 5 more.
+    expect(folderButton().getAttribute("aria-expanded")).toBe("true");
+    expect(folderRows()).toBe(5);
+    expect(moreButton()?.textContent).toBe("Show 5 more");
+
+    // Collapsing hides the rows; re-expanding starts with 5 again.
+    await act(() => folderButton().click());
+    expect(folderButton().getAttribute("aria-expanded")).toBe("false");
+    expect(folderRows()).toBe(0);
+    expect(moreButton()).toBeNull();
+
+    await act(() => folderButton().click());
+    expect(folderButton().getAttribute("aria-expanded")).toBe("true");
+    expect(folderRows()).toBe(5);
+    expect(moreButton()?.textContent).toBe("Show 5 more");
+
+    // Next click reveals 5 more (10 total) and offers the remaining 2.
+    await act(() => moreButton()!.click());
+    expect(folderRows()).toBe(10);
+    expect(moreButton()?.textContent).toBe("Show 2 more");
+
+    // Final click reveals all 12 and switches to Show less.
+    await act(() => moreButton()!.click());
+    expect(folderRows()).toBe(12);
+    expect(moreButton()?.textContent).toBe("Show less");
+
+    // Show less returns to 5.
+    await act(() => moreButton()!.click());
+    expect(folderRows()).toBe(5);
+    expect(moreButton()?.textContent).toBe("Show 5 more");
+
+    // Expanding once (to 10), collapsing, and re-expanding starts back at 5.
+    await act(() => moreButton()!.click());
+    expect(folderRows()).toBe(10);
+    await act(() => folderButton().click());
+    expect(folderRows()).toBe(0);
+    await act(() => folderButton().click());
+    expect(folderRows()).toBe(5);
+    expect(moreButton()?.textContent).toBe("Show 5 more");
+  });
+});

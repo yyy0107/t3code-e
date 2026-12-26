@@ -141,6 +141,7 @@ import {
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
   layoutThreadListRowMenuActions,
+  projectFolderMoreCount,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
   resolveThreadListSnoozeGateExpiryMs,
@@ -1065,12 +1066,13 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
 const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMoreRow(props: {
   readonly folderKey: string;
   readonly hiddenCount: number;
+  readonly nextVisibleLimit: number;
   readonly pane?: "screen" | "sidebar";
-  readonly onPress: (folderKey: string) => void;
+  readonly onPress: (folderKey: string, nextVisibleLimit: number | null) => void;
 }) {
   const gt = useGT();
   const sidebarPane = props.pane === "sidebar";
-  const count = props.hiddenCount;
+  const count = projectFolderMoreCount(props.hiddenCount);
   const label =
     count > 0
       ? gt`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`
@@ -1079,7 +1081,7 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
-      onPress={() => props.onPress(props.folderKey)}
+      onPress={() => props.onPress(props.folderKey, count > 0 ? props.nextVisibleLimit : null)}
       className={cn(
         "min-h-9 flex-row items-center gap-2",
         sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5",
@@ -1113,7 +1115,7 @@ export function renderThreadListProjectFolderRow(input: {
   readonly resolveNewThreadProject: (scope: HomeProjectScope) => EnvironmentProject | undefined;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onToggle: (folderKey: string) => void;
-  readonly onToggleShowAll: (folderKey: string) => void;
+  readonly onSetVisibleLimit: (folderKey: string, nextVisibleLimit: number | null) => void;
   readonly pane: "screen" | "sidebar";
 }) {
   if (input.item.type === "list-project-folder-more") {
@@ -1121,7 +1123,8 @@ export function renderThreadListProjectFolderRow(input: {
       <ThreadListProjectFolderMoreRow
         folderKey={input.item.folderKey}
         hiddenCount={input.item.hiddenCount}
-        onPress={input.onToggleShowAll}
+        nextVisibleLimit={input.item.nextVisibleLimit}
+        onPress={input.onSetVisibleLimit}
         pane={input.pane}
       />
     );

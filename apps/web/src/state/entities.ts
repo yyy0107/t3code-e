@@ -36,6 +36,7 @@ import type {
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { EPHEMERAL_TRANSLATION_THREAD_TITLE } from "../translation/translationPrompts";
 import { environmentProjects } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { environmentPresentations } from "./presentation";
@@ -174,17 +175,36 @@ export function useHiddenThreadKeys(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
 }
 
+function withoutEphemeralTranslationThreads(
+  source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>,
+  label: string,
+) {
+  return Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
+    const shells = get(source);
+    if (!shells.some((shell) => shell.title === EPHEMERAL_TRANSLATION_THREAD_TITLE)) {
+      return shells;
+    }
+    return shells.filter((shell) => shell.title !== EPHEMERAL_TRANSLATION_THREAD_TITLE);
+  }).pipe(Atom.withLabel(label));
+}
+
+const filteredVisibleThreadShellsAtom = withoutEphemeralTranslationThreads(
+  environmentThreadShells.visibleThreadShellsAtom,
+  "web-visible-thread-shells:filtered",
+);
+
+const filteredQuietThreadShellsAtom = withoutEphemeralTranslationThreads(
+  environmentThreadShells.quietThreadShellsAtom,
+  "web-quiet-thread-shells:filtered",
+);
+
 /** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
 export function useVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    enabled ? environmentThreadShells.visibleThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
-  );
+  return useAtomValue(enabled ? filteredVisibleThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
 // Only the scheduled task destination picker reads this, so it reseeds from live rows on each open.
-const destinationThreadShellsAtom = quietThreadShellList(
-  environmentThreadShells.visibleThreadShellsAtom,
-);
+const destinationThreadShellsAtom = quietThreadShellList(filteredVisibleThreadShellsAtom);
 
 /** Visible thread shells held through streaming ticks and recorded opens while `enabled`. */
 export function useDestinationThreadShells(
@@ -195,10 +215,9 @@ export function useDestinationThreadShells(
 
 // Only the command palette reads this, and it mounts only while open, so it reseeds from live
 // rows on each open. It ranks Recent Threads by recorded opens, so it follows them.
-const paletteThreadShellsAtom = quietThreadShellList(
-  environmentThreadShells.visibleThreadShellsAtom,
-  { followOpens: true },
-);
+const paletteThreadShellsAtom = quietThreadShellList(filteredVisibleThreadShellsAtom, {
+  followOpens: true,
+});
 
 /** Visible thread shells held through streaming ticks while mounted. */
 export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
@@ -291,11 +310,7 @@ export function useThreadIssueLinks(ref: ScopedThreadRef): ReadonlyArray<ThreadI
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
 export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    live
-      ? environmentThreadShells.visibleThreadShellsAtom
-      : environmentThreadShells.quietThreadShellsAtom,
-  );
+  return useAtomValue(live ? filteredVisibleThreadShellsAtom : filteredQuietThreadShellsAtom);
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {
@@ -643,7 +658,7 @@ export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
 }
 
 export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
+  return appAtomRegistry.get(filteredVisibleThreadShellsAtom);
 }
 
 export function readDelegatedUnderParent(): ReadonlySet<string> {

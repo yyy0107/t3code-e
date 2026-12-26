@@ -15,7 +15,11 @@ import {
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
+import { requestAssistantMessageTranslation } from "~/translation/translationClient";
+import { shouldTranslateAssistantToChinese } from "~/translation/translationPrompts";
+import { useAutoTranslationSettings } from "~/translation/translationSettings";
+import { useTranslationStore } from "~/translation/translationStore";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
@@ -28,6 +32,11 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
+import {
+  AssistantTranslationAction,
+  AssistantTranslationStatusNotice,
+  isShowingAssistantTranslation,
+} from "./MessageTranslationToggle";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -46,10 +55,54 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.message.streaming ? ctx.threadRef : null,
     row.projectedItem?.item.id,
   );
+  const [translationSettings] = useAutoTranslationSettings();
+  const translationEntry = useTranslationStore((state) => state.assistantById[row.message.id]);
+  const showAlternate = useTranslationStore(
+    (state) => state.showAlternateById[row.message.id] ?? false,
+  );
+  const isStreaming = Boolean(row.message.streaming);
   const text = liveText ?? row.message.text;
+  const canTranslate = !isStreaming && ctx.threadRef !== null;
+  const matchingEntry =
+    translationEntry && translationEntry.sourceText === text ? translationEntry : undefined;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Trigger external LLM translation when a completed assistant reply is rendered with auto-translation enabled.
+  useEffect(() => {
+    if (
+      !translationSettings.enabled ||
+      !canTranslate ||
+      text.trim().length === 0 ||
+      matchingEntry !== undefined ||
+      !shouldTranslateAssistantToChinese(text)
+    ) {
+      return;
+    }
+    void requestAssistantMessageTranslation({
+      messageId: row.message.id,
+      text,
+      environmentId: ctx.activeThreadEnvironmentId,
+    });
+  }, [
+    canTranslate,
+    ctx.activeThreadEnvironmentId,
+    matchingEntry,
+    row.message.id,
+    text,
+    translationSettings.enabled,
+  ]);
+
+  const translatedText =
+    matchingEntry?.status === "done" ? matchingEntry.translatedText : undefined;
+  const showingTranslation = isShowingAssistantTranslation(
+    translationSettings.enabled,
+    translatedText !== undefined,
+    showAlternate,
+  );
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
-  const emptyResponse = !row.message.streaming && text.trim().length === 0;
+  const emptyResponse = !isStreaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
+  const displayedText =
+    showingTranslation && translatedText !== undefined ? translatedText : messageText;
 
   return (
     <>
@@ -74,7 +127,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             listRef={ctx.listRef}
           >
             <ChatMarkdown
-              text={messageText}
+              text={displayedText}
               // Adding offsets only at completion replaces static list HTML and clears selections.
               speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
@@ -105,9 +158,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 };
               }}
               threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
+              isStreaming={isStreaming}
               streamingId={row.message.id}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+              lineBreaks={shouldPreserveAssistantLineBreaks(displayedText)}
               skills={ctx.skills}
               headingLevelOffset={MESSAGE_HEADING_LEVEL}
               onUseArtifactTemplate={ctx.onUseArtifactTemplate}
@@ -117,11 +170,29 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        <AssistantTranslationStatusNotice
+          messageId={row.message.id}
+          messageText={text}
+          environmentId={ctx.activeThreadEnvironmentId}
+          canTranslate={canTranslate}
+        />
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
-        row.projectedItem?.item.status === "interrupted" ? (
-          <div className="mt-1.5 flex">
-            <AssistantStatusBadge status="interrupted" />
+        (row.projectedItem?.item.status === "interrupted" || matchingEntry?.status === "done") ? (
+          <div className="mt-1.5 flex items-center gap-2">
+            {row.projectedItem?.item.status === "interrupted" ? (
+              <AssistantStatusBadge status="interrupted" />
+            ) : null}
+            {matchingEntry?.status === "done" ? (
+              <div className="flex items-center opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100">
+                <AssistantTranslationAction
+                  messageId={row.message.id}
+                  messageText={text}
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  canTranslate={canTranslate}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
         {row.showAssistantMeta ? (
@@ -280,6 +351,22 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const [translationSettings] = useAutoTranslationSettings();
+  const translationEntry = useTranslationStore((state) => state.assistantById[message.id]);
+  const showAlternate = useTranslationStore(
+    (state) => state.showAlternateById[message.id] ?? false,
+  );
+  const matchingEntry =
+    translationEntry && translationEntry.sourceText === message.text ? translationEntry : undefined;
+  const translatedText =
+    matchingEntry?.status === "done" ? matchingEntry.translatedText : undefined;
+  const showingTranslation = isShowingAssistantTranslation(
+    translationSettings.enabled,
+    translatedText !== undefined,
+    showAlternate,
+  );
+  const displayedText =
+    showingTranslation && translatedText !== undefined ? translatedText : message.text;
 
   return (
     <div
@@ -295,9 +382,15 @@ function AssistantMessageMeta({
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
       <AssistantCopyButton
-        message={message}
+        text={displayedText}
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
+      />
+      <AssistantTranslationAction
+        messageId={message.id}
+        messageText={message.text}
+        environmentId={ctx.activeThreadEnvironmentId}
+        canTranslate={!message.streaming && ctx.threadRef !== null}
       />
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
@@ -383,16 +476,16 @@ function AssistantStatusBadge({ status }: { status: string }) {
 }
 
 function AssistantCopyButton({
-  message,
+  text,
   showCopyButton,
   streaming,
 }: {
-  message: ChatMessage;
+  text: string | null | undefined;
   showCopyButton: boolean;
   streaming: boolean;
 }) {
   const assistantCopyState = resolveAssistantMessageCopyState({
-    text: message.text ?? null,
+    text: text ?? null,
     showCopyButton,
     streaming,
   });

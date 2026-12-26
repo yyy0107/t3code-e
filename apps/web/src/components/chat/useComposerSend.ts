@@ -76,6 +76,10 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
+import { translateOutgoingToEnglish } from "~/translation/translationClient";
+import { shouldTranslateOutgoingToEnglish } from "~/translation/translationPrompts";
+import { readAutoTranslationSettings } from "~/translation/translationSettings";
+import { useTranslationStore } from "~/translation/translationStore";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -226,6 +230,25 @@ function withReplyReference(prompt: string, replyTo: ResponseContextRecord | nul
 function draftHasNonPromptContent(target: ComposerThreadTarget) {
   const draft = useComposerDraftStore.getState().getComposerDraft(target);
   return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+}
+
+type OutgoingTranslationAttempt =
+  | { readonly ok: true; readonly translated: boolean; readonly text: string }
+  | { readonly ok: false; readonly error: string };
+
+async function tryTranslateOutgoingPrompt(
+  input: Parameters<typeof translateOutgoingToEnglish>[0],
+  m: M,
+): Promise<OutgoingTranslationAttempt> {
+  try {
+    const result = await translateOutgoingToEnglish(input);
+    return { ok: true, translated: result.translated, text: result.text };
+  } catch (error) {
+    return {
+      ok: false,
+      error: thrownErrorMessage(error, m) ?? m(msg("Could not translate your message.")),
+    };
+  }
 }
 
 type PendingThreadRequests = ReturnType<typeof usePendingThreadRequests>;
@@ -1091,8 +1114,9 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewCommentsSnapshot,
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
-      messageText: messageTextForSend,
+      messageText: initialMessageTextForSend,
     } = sendSnapshot;
+    let messageTextForSend = initialMessageTextForSend;
     let projectIsGitRepo = knownIsGitRepo;
     if (
       knownIsGitRepo === undefined &&
@@ -1228,6 +1252,65 @@ export function useComposerSend(input: ComposerSendInput) {
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
     const messageIdForSend = newMessageId();
+    const translationSettings = readAutoTranslationSettings();
+    const originalOutgoingText = messageTextForSend;
+    let translatedOutgoing = false;
+    if (
+      translationSettings.enabled &&
+      messageTextForSend.length > 0 &&
+      shouldTranslateOutgoingToEnglish(messageTextForSend)
+    ) {
+      const draftBeforeTranslation = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      const showsTranslationWait = !sendQueuesBehindSetup && isCurrentRouteThread();
+      if (showsTranslationWait) {
+        beginLocalDispatch({
+          providerInstanceId: ctxSelectedModelSelection.instanceId,
+          submissionIntent:
+            submissionIntent === "background" && !isLocalDraftThread
+              ? "foreground"
+              : submissionIntent,
+        });
+      }
+      const translationResult = await tryTranslateOutgoingPrompt(
+        {
+          text: messageTextForSend,
+          environmentId,
+          settings: translationSettings,
+        },
+        m,
+      );
+      sendInFlightRef.current = false;
+      if (showsTranslationWait && isCurrentRouteThread()) resetLocalDispatch();
+      if (!translationResult.ok) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Auto-translation failed")),
+            description: translationResult.error,
+          }),
+        );
+        return;
+      }
+      if (
+        composerDraftContentChanged(
+          draftBeforeTranslation,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
+      if (translationResult.translated) {
+        messageTextForSend = translationResult.text;
+        translatedOutgoing = true;
+      }
+    }
     const messageCreatedAt = new Date().toISOString();
     const outgoingMessageText = formatOutgoingPrompt({
       provider: ctxSelectedProvider,
@@ -1551,6 +1634,11 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
+    if (translatedOutgoing) {
+      useTranslationStore
+        .getState()
+        .recordUserTranslation(messageIdForSend, originalOutgoingText, outgoingMessageText);
+    }
     const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
     if (!shouldQueueBehindActiveRun) {
       anchorNewTurn(
@@ -1843,6 +1931,9 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
+    if (failure !== null && translatedOutgoing) {
+      useTranslationStore.getState().removeUserTranslation(messageIdForSend);
+    }
     // A message can wait while its server is removed, which cleared the drafts of its threads.
     const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
     if (failure !== null && !serverRemoved) {

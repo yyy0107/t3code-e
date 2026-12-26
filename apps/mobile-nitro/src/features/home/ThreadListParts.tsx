@@ -2,6 +2,7 @@ import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-projec
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  projectFolderMoreCount,
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
   type ProjectFolderDot,
@@ -526,7 +527,7 @@ export function ProjectFolderMoreRow(props: {
   const m = useMessages();
   const sidebarPane = props.sidebarPane === true;
   const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
-  const count = props.hiddenCount;
+  const count = projectFolderMoreCount(props.hiddenCount);
   return (
     <Pressable
       onPress={props.onPress}

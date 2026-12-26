@@ -72,6 +72,8 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { UserTranslationAction } from "./MessageTranslationToggle";
+import { useTranslationStore } from "~/translation/translationStore";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
@@ -715,6 +717,10 @@ function UserTimelineRow({
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  const userTranslation = useTranslationStore((state) => state.userById[row.message.id]);
+  const showAlternate = useTranslationStore(
+    (state) => state.showAlternateById[row.message.id] ?? false,
+  );
   const sender = messageSenderReference(row.message);
   const senderRef =
     sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
@@ -758,7 +764,9 @@ function UserTimelineRow({
     sender?.title?.trim();
   const senderLabel =
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
-  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const displayedMessageText =
+    userTranslation && !showAlternate ? userTranslation.originalText : userMessage.text;
+  const resolvedContext = resolveUserMessageContext({ ...row.message, text: displayedMessageText });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
@@ -1163,6 +1171,7 @@ function UserTimelineRow({
             variant="ghost"
           />
         )}
+        <UserTranslationAction messageId={row.message.id} />
         {promptLink !== null && (
           <MessageCopyButton
             text={promptLink}

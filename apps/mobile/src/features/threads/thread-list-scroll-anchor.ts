@@ -45,7 +45,7 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
       if (
         old.type === "list-project-folder-more" &&
         item.type === "list-project-folder-more" &&
-        old.hiddenCount !== item.hiddenCount
+        (old.hiddenCount !== item.hiddenCount || old.nextVisibleLimit !== item.nextVisibleLimit)
       ) {
         return false;
       }

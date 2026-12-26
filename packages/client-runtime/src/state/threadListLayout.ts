@@ -478,7 +478,90 @@ export function getThreadListOrderedSection(input: {
 export type ThreadListVariant = "card" | "slim" | "folder";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
 
-export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
+export const PROJECT_FOLDER_PREVIEW_COUNT = 5;
+export const PROJECT_FOLDER_PAGE_COUNT = 5;
+
+export function projectFolderMoreCount(hiddenCount: number): number {
+  return Math.min(hiddenCount, PROJECT_FOLDER_PAGE_COUNT);
+}
+
+export function advanceProjectFolderVisibleLimit(
+  current: ReadonlyMap<string, number>,
+  folderKey: string,
+  nextLimit: number | null,
+): ReadonlyMap<string, number> {
+  if (nextLimit === null) {
+    if (!current.has(folderKey)) return current;
+    const next = new Map(current);
+    next.delete(folderKey);
+    return next;
+  }
+  if (current.get(folderKey) === nextLimit) return current;
+  const next = new Map(current);
+  next.set(folderKey, nextLimit);
+  return next;
+}
+
+export function pruneCollapsedProjectFolderLimits(
+  current: ReadonlyMap<string, number>,
+  collapsedKeys: ReadonlySet<string>,
+): ReadonlyMap<string, number> {
+  let next: Map<string, number> | null = null;
+  for (const key of current.keys()) {
+    if (!collapsedKeys.has(key)) continue;
+    next ??= new Map(current);
+    next.delete(key);
+  }
+  return next ?? current;
+}
+
+export function sliceProjectFolderThreads<T>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly collapsed: boolean;
+  readonly visibleLimit: number | undefined;
+  readonly isSelected: (thread: T) => boolean;
+}): {
+  readonly threads: T[];
+  readonly hiddenThreads: T[];
+  readonly canShowLess: boolean;
+  readonly nextVisibleLimit: number;
+} {
+  if (input.collapsed) {
+    const shown: T[] = [];
+    const hiddenThreads: T[] = [];
+    for (const thread of input.threads) {
+      if (input.isSelected(thread)) shown.push(thread);
+      else hiddenThreads.push(thread);
+    }
+    return {
+      threads: shown,
+      hiddenThreads,
+      canShowLess: false,
+      nextVisibleLimit: PROJECT_FOLDER_PREVIEW_COUNT,
+    };
+  }
+  const limit = Math.max(
+    PROJECT_FOLDER_PREVIEW_COUNT,
+    input.visibleLimit ?? PROJECT_FOLDER_PREVIEW_COUNT,
+  );
+  const head = input.threads.slice(0, limit);
+  const tail = input.threads.slice(limit);
+  const hiddenThreads = tail.filter((thread) => !input.isSelected(thread));
+  const shown =
+    hiddenThreads.length === 0 ? [...input.threads] : [...head, ...tail.filter(input.isSelected)];
+  const initialHidden = input.threads
+    .slice(PROJECT_FOLDER_PREVIEW_COUNT)
+    .some((thread) => !input.isSelected(thread));
+  // Advance past the selected thread if it sits inside the next page so "Show 5 more" reveals 5 hidden rows.
+  const selectedInNextPage = tail.slice(0, PROJECT_FOLDER_PAGE_COUNT).some(input.isSelected);
+  return {
+    threads: shown,
+    hiddenThreads,
+    canShowLess:
+      limit > PROJECT_FOLDER_PREVIEW_COUNT && hiddenThreads.length === 0 && initialHidden,
+    nextVisibleLimit: limit + PROJECT_FOLDER_PAGE_COUNT + (selectedInNextPage ? 1 : 0),
+  };
+}
 
 export interface ThreadListProjectFolders {
   readonly groups: ReadonlyArray<{
@@ -487,7 +570,7 @@ export interface ThreadListProjectFolders {
     readonly keepEmpty?: boolean;
   }>;
   readonly collapsedKeys: ReadonlySet<string>;
-  readonly showAllKeys: ReadonlySet<string>;
+  readonly visibleLimitByKey: ReadonlyMap<string, number>;
 }
 
 export interface ThreadListProjectFolder {
@@ -498,6 +581,7 @@ export interface ThreadListProjectFolder {
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
   readonly canShowLess: boolean;
+  readonly nextVisibleLimit: number;
 }
 
 export function resolveProjectFolderDot(
@@ -534,7 +618,7 @@ function buildProjectFolderSections(input: {
   readonly folders: ThreadListProjectFolder[];
   readonly visibleThreads: EnvironmentThreadShell[];
 } {
-  const { groups, collapsedKeys, showAllKeys } = input.projectFolders;
+  const { groups, collapsedKeys, visibleLimitByKey } = input.projectFolders;
   const groupIndexByProject = new Map<string, number>();
   groups.forEach((group, index) => {
     for (const ref of group.memberProjectRefs) {
@@ -548,32 +632,30 @@ function buildProjectFolderSections(input: {
   }
   const folders: ThreadListProjectFolder[] = [];
   const visibleThreads: EnvironmentThreadShell[] = [];
+  const isSelected = (thread: EnvironmentThreadShell) =>
+    `${thread.environmentId}:${thread.id}` === input.selectedThreadKey;
   for (let index = 0; index < groups.length; index += 1) {
     const group = groups[index]!;
     const threads = buckets[index]!;
     if (threads.length === 0 && !group.keepEmpty) continue;
     const collapsed = collapsedKeys.has(group.key);
-    const showAll = !collapsed && showAllKeys.has(group.key);
-    const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
-    const tail = threads.slice(previewCount);
-    const isSelected = (thread: EnvironmentThreadShell) =>
-      `${thread.environmentId}:${thread.id}` === input.selectedThreadKey;
-    const hidden = tail.filter((thread) => !isSelected(thread));
-    const listsAll = showAll || hidden.length === 0;
-    const shown = listsAll
-      ? threads
-      : [...threads.slice(0, previewCount), ...tail.filter(isSelected)];
-    const hiddenThreads = listsAll ? [] : hidden;
+    const sliced = sliceProjectFolderThreads({
+      threads,
+      collapsed,
+      visibleLimit: visibleLimitByKey.get(group.key),
+      isSelected,
+    });
     folders.push({
       key: group.key,
       collapsed,
       startIndex: input.startIndex + visibleThreads.length,
-      rowCount: shown.length,
-      hiddenCount: hiddenThreads.length,
-      dot: resolveProjectFolderDot(hiddenThreads),
-      canShowLess: showAll && hidden.length > 0,
+      rowCount: sliced.threads.length,
+      hiddenCount: sliced.hiddenThreads.length,
+      dot: resolveProjectFolderDot(sliced.hiddenThreads),
+      canShowLess: sliced.canShowLess,
+      nextVisibleLimit: sliced.nextVisibleLimit,
     });
-    visibleThreads.push(...shown);
+    visibleThreads.push(...sliced.threads);
   }
   return { folders, visibleThreads };
 }
@@ -894,6 +976,7 @@ export interface ThreadListProjectFolderMoreListItem {
   readonly key: string;
   readonly folderKey: string;
   readonly hiddenCount: number;
+  readonly nextVisibleLimit: number;
 }
 
 export type ThreadListRowItem<P extends ThreadListPendingTask = ThreadListPendingTask> =
@@ -931,6 +1014,7 @@ function spliceProjectFolderListItems<Item>(
         key: `list-project-folder-more:${folder.key}`,
         folderKey: folder.key,
         hiddenCount: folder.collapsed ? 0 : folder.hiddenCount,
+        nextVisibleLimit: folder.nextVisibleLimit,
       });
     }
   }
@@ -956,7 +1040,8 @@ function projectFolderListItemsAreEqual(
   return (
     prev.type === "list-project-folder-more" &&
     prev.folderKey === item.folderKey &&
-    prev.hiddenCount === item.hiddenCount
+    prev.hiddenCount === item.hiddenCount &&
+    prev.nextVisibleLimit === item.nextVisibleLimit
   );
 }
 

@@ -42,13 +42,16 @@ import {
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  advanceProjectFolderVisibleLimit,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   partitionThreadList,
-  PROJECT_FOLDER_PREVIEW_COUNT,
+  projectFolderMoreCount,
+  pruneCollapsedProjectFolderLimits,
   resolveOlderSettledScopes,
   canLeadThreadList,
   searchThreadList,
+  sliceProjectFolderThreads,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -414,7 +417,6 @@ function SidebarSortableContext({
 }
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
-const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const REVEAL_ROW_CLASS_NAME =
@@ -522,15 +524,6 @@ function resolveDraggedSettledOrder(
   ]).map(threadShellKey);
 }
 
-function routeThreadOnly(
-  threads: readonly EnvironmentThreadShell[],
-  routeThreadKey: string | null,
-): readonly EnvironmentThreadShell[] {
-  if (routeThreadKey === null) return EMPTY_THREADS;
-  const routeThread = threads.find((thread) => threadShellKey(thread) === routeThreadKey);
-  return routeThread === undefined ? EMPTY_THREADS : [routeThread];
-}
-
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
@@ -588,7 +581,24 @@ function useSidebarThreads(input: {
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
-  const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [folderVisibleLimitByKey, setFolderVisibleLimitByKey] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
+  const collapsedFolderKeys = new Set<string>();
+  if (folderGroups !== null) {
+    for (const group of folderGroups) {
+      if (!resolveProjectExpanded(projectExpandedById, sidebarFolderExpansionKeys(group))) {
+        collapsedFolderKeys.add(group.projectKey);
+      }
+    }
+  }
+  const activeFolderVisibleLimitByKey = pruneCollapsedProjectFolderLimits(
+    folderVisibleLimitByKey,
+    collapsedFolderKeys,
+  );
+  if (activeFolderVisibleLimitByKey !== folderVisibleLimitByKey) {
+    setFolderVisibleLimitByKey(activeFolderVisibleLimitByKey);
+  }
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -652,27 +662,20 @@ function useSidebarThreads(input: {
     folderGroups === null
       ? null
       : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
-          const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
-          // A closed folder previews nothing; either way the open thread stays listed.
-          const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
-          const tail = folder.threads.slice(previewCount);
-          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
-          const listsAll = showAll || hidden.length === 0;
+          const collapsed = collapsedFolderKeys.has(folder.group.projectKey);
+          const sliced = sliceProjectFolderThreads({
+            threads: folder.threads,
+            collapsed,
+            visibleLimit: activeFolderVisibleLimitByKey.get(folder.group.projectKey),
+            isSelected: (thread) => threadShellKey(thread) === routeRowThreadKey,
+          });
           return {
             group: folder.group,
             collapsed,
-            threads: listsAll
-              ? folder.threads
-              : [
-                  ...folder.threads.slice(0, previewCount),
-                  ...routeThreadOnly(tail, routeRowThreadKey),
-                ],
-            hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
-            canShowLess: showAll && hidden.length > 0,
+            threads: sliced.threads,
+            hiddenThreads: sliced.hiddenThreads,
+            canShowLess: sliced.canShowLess,
+            nextVisibleLimit: sliced.nextVisibleLimit,
           };
         });
   const orderedThreads = [
@@ -727,14 +730,18 @@ function useSidebarThreads(input: {
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
-      setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
+      const nextExpanded = !resolveProjectExpanded(projectExpandedById, keys);
+      setProjectExpanded(keys, nextExpanded);
+      if (!nextExpanded) {
+        setFolderVisibleLimitByKey((current) =>
+          advanceProjectFolderVisibleLimit(current, group.projectKey, null),
+        );
+      }
     },
-    toggleProjectFolderShowAll: (projectKey: string) =>
-      setShowAllFolderKeys((current) => {
-        const next = new Set(current);
-        if (!next.delete(projectKey)) next.add(projectKey);
-        return next;
-      }),
+    setProjectFolderVisibleLimit: (projectKey: string, nextLimit: number | null) =>
+      setFolderVisibleLimitByKey((current) =>
+        advanceProjectFolderVisibleLimit(current, projectKey, nextLimit),
+      ),
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
@@ -1513,7 +1520,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     projectFolders,
     toggleProjectFolder,
-    toggleProjectFolderShowAll,
+    setProjectFolderVisibleLimit,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
@@ -4334,6 +4341,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             items.push(renderThreadRow(thread, "active", folderRow));
                           }
                           if (showMore || folder.canShowLess) {
+                            const moreCount = projectFolderMoreCount(folder.hiddenThreads.length);
                             items.push(
                               <li
                                 key={`project-folder-more:${folder.group.projectKey}`}
@@ -4344,7 +4352,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   data-sidebar-row={`${folderRow}:more`}
                                   data-sidebar-parent={folderRow}
                                   onClick={() =>
-                                    toggleProjectFolderShowAll(folder.group.projectKey)
+                                    setProjectFolderVisibleLimit(
+                                      folder.group.projectKey,
+                                      showMore ? folder.nextVisibleLimit : null,
+                                    )
                                   }
                                   className={REVEAL_ROW_CLASS_NAME}
                                 >
@@ -4354,10 +4365,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   />
                                   {showMore
                                     ? gt`${plural(
-                                        { count: folder.hiddenThreads.length },
+                                        { count: moreCount },
                                         {
-                                          one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                          other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                          one: part`Show ${{ count: moreCount }} more`,
+                                          other: part`Show ${{ count: moreCount }} more`,
                                         },
                                       )}`
                                     : gt`Show less`}

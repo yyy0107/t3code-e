@@ -1023,6 +1023,39 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "auto-translation",
+    title: msg("Auto-translation"),
+    to: "/settings/chat",
+    searchTerms: [msg("translate chinese english bilingual llm auto translation 翻译 中英")],
+  },
+  {
+    id: "auto-translation-enabled",
+    title: msg("Auto-translate messages (Chinese ↔ English)"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("Auto-translation"),
+      msg("translate chinese english bilingual llm auto translation 翻译 中英"),
+    ],
+  },
+  {
+    id: "auto-translation-backend",
+    title: msg("Translation backend"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("Auto-translation"),
+      msg("translate chinese english bilingual llm openai api base url key model 翻译 中英"),
+    ],
+  },
+  {
+    id: "auto-translation-model",
+    title: msg("Translation model"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("Auto-translation"),
+      msg("translate agent model google gemini antigravity codex claude pi grok 谷歌 智能体 模型"),
+    ],
+  },
+  {
     id: "side-thread-open-target",
     title: msg("Open subagents and side chats in"),
     to: "/settings/chat",

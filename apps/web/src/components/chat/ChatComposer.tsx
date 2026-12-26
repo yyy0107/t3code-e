@@ -278,6 +278,7 @@ import {
   ComposerCommandMenu,
   composerSuggestionOptionId,
 } from "./ComposerCommandMenu";
+import { ComposerTranslationToggle } from "./ComposerTranslationToggle";
 import {
   ComposerAttachButton,
   ComposerAttachInput,
@@ -5042,6 +5043,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       />
     ) : null;
+  const composerTranslationToggle = !speechInput.freezesEditor ? (
+    <ComposerTranslationToggle />
+  ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5526,6 +5530,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerTranslationToggle ? (
+                  <div className="me-2">{composerTranslationToggle}</div>
+                ) : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

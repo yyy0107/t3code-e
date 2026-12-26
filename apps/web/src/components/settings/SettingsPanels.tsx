@@ -10,6 +10,12 @@ import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
+import {
+  isAutoTranslationSettingsDefault,
+  resetAutoTranslationSettings,
+  useAutoTranslationSettings,
+} from "~/translation/translationSettings";
+import { AutoTranslationSettings } from "./AutoTranslationSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -471,6 +477,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
+  const [autoTranslationSettings] = useAutoTranslationSettings();
   const {
     theme,
     setTheme,
@@ -600,6 +607,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
       ? [gt`Resize image attachments`]
       : []),
+    ...(!isAutoTranslationSettingsDefault(autoTranslationSettings) ? [gt`Auto-translation`] : []),
     ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
       ? [gt`Follow-up behavior`]
       : []),
@@ -813,6 +821,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     });
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
+    resetAutoTranslationSettings();
     onRestored?.();
   };
 
@@ -1470,6 +1479,8 @@ export function ChatSettingsPanel() {
           />
         </AdvancedSettings>
       </SettingsSection>
+
+      <AutoTranslationSettings />
 
       <SettingsSection id="follow-ups" title={gt`Follow-ups`}>
         <SettingsRow
