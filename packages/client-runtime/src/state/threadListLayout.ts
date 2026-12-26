@@ -1198,19 +1198,12 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const section = (start: number, end: number, sections: ReadonlyArray<ThreadListSection>) =>
     withThreadGroupHeadings(threadItems, start, end, headings, sections, toGroupItem);
   const folders = input.projectFolders;
-  // Folders list only the active section, whose rows have no headings.
-  const pinnedEnd = folders?.[0]?.startIndex ?? activeEnd;
-  const result: ThreadListRowItem<P>[] = [
-    ...pendingItems,
-    ...(folders != null
-      ? [
-          ...section(0, pinnedEnd, ["pinned"]),
-          ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
-            pinnedEnd,
-          ),
-        ]
-      : section(0, activeEnd, ["pinned", "active"])),
-  ];
+  // Place the Working shelf directly below Pinned and above regular active chats.
+  let pinnedCount = 0;
+  while (pinnedCount < activeEnd && input.items[pinnedCount]?.pinned) {
+    pinnedCount += 1;
+  }
+  const result: ThreadListRowItem<P>[] = [...pendingItems, ...section(0, pinnedCount, ["pinned"])];
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
       type: "list-working-shelf",
@@ -1220,6 +1213,15 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
       disabled: shelfDisabled,
     });
     result.push(...section(workingShelfHeaderIndex, workingEnd, ["working"]));
+  }
+  if (folders != null) {
+    result.push(
+      ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
+        pinnedCount,
+      ),
+    );
+  } else {
+    result.push(...section(pinnedCount, activeEnd, ["active"]));
   }
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({

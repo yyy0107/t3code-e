@@ -101,6 +101,7 @@ import {
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -109,6 +110,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { beginNewChat } from "../../state/newChat.ts";
 import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { usePromptSuggestion } from "./usePromptSuggestion.ts";
@@ -1361,6 +1363,80 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ],
   );
 
+  const minimalAndroidHeader =
+    Platform.OS === "android" && inspectorPreview === undefined && !canUseInspectorColumn;
+  const minimalOverflowItems = minimalAndroidHeader
+    ? [
+        ...(cwd === null
+          ? []
+          : [
+              {
+                id: "files",
+                title: m(msg("Files")),
+                icon: "folder",
+                onPress: () => navigation.push("ThreadFiles", { environmentId, threadId }),
+              },
+              {
+                id: "git-overview",
+                title: m(msg({ context: "screen title" })`Git`),
+                icon: "arrow.triangle.branch",
+                onPress: () => navigation.push("GitOverview", { environmentId, threadId }),
+              },
+              {
+                id: "terminal-screen",
+                title: m(msg({ context: "screen title" })`Terminal`),
+                icon: "terminal",
+                onPress: () => navigation.push("ThreadTerminal", { environmentId, threadId }),
+              },
+            ]),
+        ...(devicePreviewCount > 0
+          ? [
+              {
+                id: "devices",
+                title: m(
+                  msg`${plural({ count: devicePreviewCount }, { "=1": "View device", other: part`View ${{ count: devicePreviewCount }} devices` })}`,
+                ),
+                icon: "iphone",
+                onPress: openDevicePreview,
+              },
+            ]
+          : []),
+        ...(browserTabCount > 0
+          ? [
+              {
+                id: "browser",
+                title: m(
+                  msg`${plural({ count: browserTabCount }, { "=1": "View browser", other: part`View ${{ count: browserTabCount }} browser tabs` })}`,
+                ),
+                icon: "globe",
+                onPress: openBrowserPreview,
+              },
+            ]
+          : []),
+        ...gitMenu.items,
+        ...terminalMenuItems,
+        ...threadMenuItems,
+      ]
+    : [];
+  const effectiveHeaderActions = minimalAndroidHeader
+    ? [
+        ...(hostPressure === null
+          ? []
+          : [
+              {
+                id: "host-pressure",
+                title: hostPressure.title,
+                systemImage: "exclamationmark.triangle",
+              },
+            ]),
+        {
+          id: "new-chat",
+          title: m(msg("New chat")),
+          systemImage: "square.and.pencil",
+        },
+      ]
+    : headerActions;
+
   return (
     <ThreadInspectorPreviewContext.Provider
       value={canUseInspectorColumn ? openInspectorPreview : null}
@@ -1370,40 +1446,54 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
           minimization="automatic"
-          title={{
-            text: header.title,
-            subtitle: header.subtitle,
-            ...(titleMenu ? { menu: titleMenu } : {}),
-          }}
+          title={
+            minimalAndroidHeader
+              ? { text: "" }
+              : {
+                  text: header.title,
+                  subtitle: header.subtitle,
+                  ...(titleMenu ? { menu: titleMenu } : {}),
+                }
+          }
           {...(inspectorPreview !== undefined
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
-            : {
-                menus: [
-                  {
-                    id: "git",
-                    title: gitMenu.title,
-                    icon: "point.topleft.down.curvedto.point.bottomright.up",
-                    items: [...gitMenu.items, ...threadMenuItems],
+            : minimalAndroidHeader
+              ? {
+                  menu: {
+                    title: header.title || m(msg("More actions")),
+                    items: minimalOverflowItems,
                   },
-                  ...(terminalMenuItems.length === 0
-                    ? []
-                    : [
-                        {
-                          id: "terminal",
-                          title: m(msg("Terminal")),
-                          icon: "terminal",
-                          items: terminalMenuItems,
-                        },
-                      ]),
-                ],
-              })}
-          {...(headerActions.length === 0
+                }
+              : {
+                  menus: [
+                    {
+                      id: "git",
+                      title: gitMenu.title,
+                      icon: "point.topleft.down.curvedto.point.bottomright.up",
+                      items: [...gitMenu.items, ...threadMenuItems],
+                    },
+                    ...(terminalMenuItems.length === 0
+                      ? []
+                      : [
+                          {
+                            id: "terminal",
+                            title: m(msg("Terminal")),
+                            icon: "terminal",
+                            items: terminalMenuItems,
+                          },
+                        ]),
+                  ],
+                })}
+          {...(effectiveHeaderActions.length === 0
             ? {}
             : {
                 actions: {
-                  items: headerActions,
+                  items: effectiveHeaderActions,
                   onSelect: (id) => {
-                    if (id === "back-to-agents") {
+                    if (id === "new-chat") {
+                      beginNewChat();
+                      openNewChatWithDraft();
+                    } else if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
                     } else if (id === "maximize") {
                       inspectorPreview?.onMaximize();

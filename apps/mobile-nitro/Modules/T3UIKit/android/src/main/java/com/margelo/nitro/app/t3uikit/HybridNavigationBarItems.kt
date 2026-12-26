@@ -165,7 +165,7 @@ private constructor(
       val toolbar = configuredToolbar
       if (toolbar != null && !usesCustomTitleView()) {
         val expected = leadingTitle
-        if (!expected.isNullOrEmpty() && toolbar.title?.toString() != expected) {
+        if (expected != null && toolbar.title?.toString() != expected) {
           toolbar.title = expected
         }
         val expectedSub = leadingSubtitle
@@ -619,7 +619,7 @@ private constructor(
           )
         }
         else -> {
-          if (!leadingTitle.isNullOrEmpty()) {
+          if (leadingTitle != null) {
             toolbar.title = leadingTitle
           }
           toolbar.subtitle = leadingSubtitle
@@ -716,6 +716,7 @@ private constructor(
 
   private fun actionIconName(systemImage: String?): String? = when (systemImage) {
     "plus" -> "ic_t3_plus"
+    "square.and.pencil" -> "ic_t3_compose"
     "checkmark" -> "ic_t3_check"
     "arrow.clockwise" -> "ic_t3_refresh"
     "folder" -> "ic_t3_folder"
