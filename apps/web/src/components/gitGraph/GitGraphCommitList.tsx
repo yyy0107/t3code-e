@@ -94,7 +94,6 @@ const RefPill = memo(function RefPill({
 
 const CommitRow = memo(function CommitRow({
   row,
-  maxLanes,
   workingTreeSummary,
   threads,
   isSelected,
@@ -104,7 +103,6 @@ const CommitRow = memo(function CommitRow({
   onOpenThread,
 }: {
   readonly row: GitGraphLayoutRow;
-  readonly maxLanes: number;
   readonly workingTreeSummary: GitGraphWorkingTreeSummary | null;
   readonly threads: ReadonlyArray<GitGraphThreadBadge> | undefined;
   readonly isSelected: boolean;
@@ -137,11 +135,11 @@ const CommitRow = memo(function CommitRow({
           }
         }}
         className={cn(
-          "flex h-[34px] cursor-pointer items-center gap-2 border-b border-border/40 pr-3 text-xs outline-none transition-colors select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-[28px] cursor-pointer items-center gap-1.5 border-b border-border/40 pr-3 text-xs outline-none transition-colors select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           isSelected ? "bg-accent text-accent-foreground" : "bg-warning/5 hover:bg-accent/50",
         )}
       >
-        <GitGraphSwimlane row={row} maxLanes={maxLanes} />
+        <GitGraphSwimlane row={row} />
         <span className="truncate font-medium text-warning-foreground">
           <T>Uncommitted changes</T>
         </span>
@@ -195,11 +193,11 @@ const CommitRow = memo(function CommitRow({
         }
       }}
       className={cn(
-        "flex h-[34px] cursor-pointer items-center gap-2 pr-3 text-xs outline-none transition-colors select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex h-[28px] cursor-pointer items-center gap-1.5 pr-3 text-xs outline-none transition-colors select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         isSelected ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
       )}
     >
-      <GitGraphSwimlane row={row} maxLanes={maxLanes} />
+      <GitGraphSwimlane row={row} />
 
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         {refs.map((refItem) => (
@@ -335,7 +333,6 @@ export function GitGraphCommitList(props: GitGraphCommitListProps) {
         renderItem={({ item: row }) => (
           <CommitRow
             row={row}
-            maxLanes={props.layout.maxLanes}
             workingTreeSummary={props.workingTreeSummary}
             threads={row.commit ? props.threadsByCommit.get(row.commit.sha) : undefined}
             isSelected={selectedKey === row.id}

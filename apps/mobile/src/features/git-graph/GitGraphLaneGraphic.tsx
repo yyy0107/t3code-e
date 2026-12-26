@@ -7,12 +7,29 @@ import Svg, { Circle, Line, Path } from "react-native-svg";
 
 import { useControlTheme } from "../../components/ui/useControlTheme";
 
-const LANE_WIDTH = 14;
+const LANE_WIDTH = 12;
 const HORIZONTAL_PADDING = 6;
 const MAX_RENDERED_LANES = 7;
-const NODE_RADIUS = 4;
-const HEAD_OUTER_RADIUS = 6.5;
-const STROKE_WIDTH = 2;
+const CORNER_RADIUS = 5;
+const NODE_RADIUS = 3.25;
+const HEAD_OUTER_RADIUS = 6;
+const STROKE_WIDTH = 1.5;
+
+function rowLaneCount(row: GitGraphLayoutRow): number {
+  let highest = row.lane;
+  for (const segment of row.passThroughLanes) {
+    if (segment.lane > highest) highest = segment.lane;
+  }
+  for (const edge of row.incomingEdges) {
+    if (edge.fromLane > highest) highest = edge.fromLane;
+    if (edge.toLane > highest) highest = edge.toLane;
+  }
+  for (const edge of row.outgoingEdges) {
+    if (edge.fromLane > highest) highest = edge.fromLane;
+    if (edge.toLane > highest) highest = edge.toLane;
+  }
+  return Math.max(1, Math.min(highest + 1, MAX_RENDERED_LANES));
+}
 
 export function gitGraphLaneGraphicWidth(maxLanes: number): number {
   const visibleLanes = Math.max(1, Math.min(maxLanes, MAX_RENDERED_LANES));
@@ -30,7 +47,7 @@ export function GitGraphLaneGraphic(props: {
   readonly height: number;
 }) {
   const { colors } = useControlTheme();
-  const width = gitGraphLaneGraphicWidth(props.maxLanes);
+  const width = gitGraphLaneGraphicWidth(Math.min(props.maxLanes, rowLaneCount(props.row)));
   const height = Math.max(44, props.height);
   const midY = height / 2;
   const nodeX = laneCenterX(props.row.lane);
@@ -74,11 +91,12 @@ export function GitGraphLaneGraphic(props: {
               />
             );
           }
-          const controlY = midY * 0.55;
+          const dir = x2 > x1 ? 1 : -1;
+          const r = Math.min(CORNER_RADIUS, Math.abs(x2 - x1), midY);
           return (
             <Path
               key={edgeKey}
-              d={`M ${x1} 0 C ${x1} ${controlY}, ${x2} ${controlY}, ${x2} ${midY}`}
+              d={`M ${x1} 0 V ${midY - r} Q ${x1} ${midY} ${x1 + dir * r} ${midY} H ${x2}`}
               fill="none"
               stroke={stroke}
               strokeWidth={STROKE_WIDTH}
@@ -104,11 +122,12 @@ export function GitGraphLaneGraphic(props: {
               />
             );
           }
-          const controlY = midY + (height - midY) * 0.45;
+          const dir = x2 > x1 ? 1 : -1;
+          const r = Math.min(CORNER_RADIUS, Math.abs(x2 - x1), height - midY);
           return (
             <Path
               key={edgeKey}
-              d={`M ${x1} ${midY} C ${x1} ${controlY}, ${x2} ${controlY}, ${x2} ${height}`}
+              d={`M ${x1} ${midY} H ${x2 - dir * r} Q ${x2} ${midY} ${x2} ${midY + r} V ${height}`}
               fill="none"
               stroke={stroke}
               strokeWidth={STROKE_WIDTH}

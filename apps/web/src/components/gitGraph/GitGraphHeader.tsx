@@ -95,8 +95,18 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
       : null;
 
   const localRefs = props.refs.filter((ref) => ref.kind === "local");
-  const remoteRefs = props.refs.filter((ref) => ref.kind === "remote");
-  const tagRefs = props.refs.filter((ref) => ref.kind === "tag");
+  const allRemoteRefs = props.refs.filter((ref) => ref.kind === "remote");
+  const allTagRefs = props.refs.filter((ref) => ref.kind === "tag");
+  const capRefs = (list: ReadonlyArray<GitGraphRef>) => {
+    const sliced = list.slice(0, 150);
+    if (props.refFilter && !sliced.some((ref) => ref.name === props.refFilter)) {
+      const selected = list.find((ref) => ref.name === props.refFilter);
+      if (selected) return [selected, ...sliced];
+    }
+    return sliced;
+  };
+  const remoteRefs = capRefs(allRemoteRefs);
+  const tagRefs = capRefs(allTagRefs);
 
   const refSelectValue = props.refFilter ?? ALL_REFS_VALUE;
   const refSelectLabel = props.refFilter !== undefined ? props.refFilter : gt`All refs`;
