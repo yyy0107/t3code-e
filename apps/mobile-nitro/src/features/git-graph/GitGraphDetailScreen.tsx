@@ -20,6 +20,8 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useAtomValueWhileVisible } from "../../lib/useAtomValueWhileVisible.ts";
 import { openAppLink, openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -159,6 +161,8 @@ function ChangedFileRow(props: {
   );
 }
 
+const DETAIL_FILES_PAGE_SIZE = 50;
+
 /** Commit detail screen pushed when tapping a commit in the Git Graph list. */
 export function GitGraphCommitDetailScreen() {
   const theme = useTheme();
@@ -166,9 +170,11 @@ export function GitGraphCommitDetailScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["GitGraphCommitDetail"];
+  const focused = useIsFocused();
   const canWrite = useEnvironmentScope(params.environmentId, AuthSourceControlWriteScope);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [visibleFilesLimit, setVisibleFilesLimit] = useState(DETAIL_FILES_PAGE_SIZE);
 
   const detailAtom = useMemo(
     () =>
@@ -184,7 +190,7 @@ export function GitGraphCommitDetailScreen() {
   const error =
     result._tag === "Failure" && detail === null ? formatQueryError(result.cause, m) : null;
 
-  const allThreads = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const allThreads = useAtomValueWhileVisible(environmentThreadShells.threadShellsAtom, focused);
   const linkedThreads: ReadonlyArray<GitGraphThreadBadge> = useMemo(() => {
     if (detail === null) return [];
     const projectThreads = allThreads
@@ -392,6 +398,10 @@ export function GitGraphCommitDetailScreen() {
   };
 
   const commit = detail?.commit ?? null;
+  const totalFileCount = detail ? (detail.totalFileCount ?? detail.files.length) : 0;
+  const visibleFiles = detail ? detail.files.slice(0, visibleFilesLimit) : [];
+  const hiddenLoadedFiles = detail ? Math.max(0, detail.files.length - visibleFiles.length) : 0;
+  const serverTruncatedFiles = detail ? Math.max(0, totalFileCount - detail.files.length) : 0;
   const noWriteSubtitle = m(msg("This connection cannot change source control."));
 
   return (
@@ -633,7 +643,7 @@ export function GitGraphCommitDetailScreen() {
           <GroupedSection
             key="files"
             title={m(
-              msg`${plural({ count: detail.files.length }, { one: part`${{ count: detail.files.length }} changed file`, other: part`${{ count: detail.files.length }} changed files` })} · +${{ additions: detail.totalAdditions }} -${{ deletions: detail.totalDeletions }}`,
+              msg`${plural({ count: totalFileCount }, { one: part`${{ count: totalFileCount }} changed file`, other: part`${{ count: totalFileCount }} changed files` })} · +${{ additions: detail.totalAdditions }} -${{ deletions: detail.totalDeletions }}`,
             )}
           >
             {detail.files.length === 0 ? (
@@ -645,13 +655,41 @@ export function GitGraphCommitDetailScreen() {
                 </Text>
               </View>
             ) : (
-              detail.files.map((file) => (
-                <ChangedFileRow
-                  key={`${file.status}:${file.previousPath ?? ""}:${file.path}`}
-                  file={file}
-                  onPress={() => openFileDiff(file)}
-                />
-              ))
+              <>
+                {visibleFiles.map((file) => (
+                  <ChangedFileRow
+                    key={`${file.status}:${file.previousPath ?? ""}:${file.path}`}
+                    file={file}
+                    onPress={() => openFileDiff(file)}
+                  />
+                ))}
+                {hiddenLoadedFiles > 0 ? (
+                  <GroupedRow
+                    icon="chevron.down"
+                    title={m(
+                      msg`Show ${{ count: Math.min(DETAIL_FILES_PAGE_SIZE, hiddenLoadedFiles) }} more`,
+                    )}
+                    detail={`${visibleFiles.length}/${detail.files.length}`}
+                    onPress={() => setVisibleFilesLimit((limit) => limit + DETAIL_FILES_PAGE_SIZE)}
+                  />
+                ) : null}
+                {hiddenLoadedFiles === 0 && serverTruncatedFiles > 0 ? (
+                  <View
+                    layout={{
+                      paddingLeft: 16,
+                      paddingRight: 16,
+                      paddingTop: 10,
+                      paddingBottom: 10,
+                    }}
+                  >
+                    <Text fontSize={12} color={theme.tertiary}>
+                      {m(
+                        msg`Showing first ${{ shown: detail.files.length }} of ${{ total: totalFileCount }} changed files.`,
+                      )}
+                    </Text>
+                  </View>
+                ) : null}
+              </>
             )}
           </GroupedSection>
         </ScrollPage>
@@ -667,6 +705,15 @@ export function GitGraphWorkingTreeScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["GitGraphWorkingTreeDetail"];
   const [refreshing, setRefreshing] = useState(false);
+  const [sectionLimits, setSectionLimits] = useState<{
+    readonly staged: number;
+    readonly unstaged: number;
+    readonly untracked: number;
+  }>({
+    staged: DETAIL_FILES_PAGE_SIZE,
+    unstaged: DETAIL_FILES_PAGE_SIZE,
+    untracked: DETAIL_FILES_PAGE_SIZE,
+  });
 
   const workingTreeAtom = useMemo(
     () =>
@@ -745,45 +792,84 @@ export function GitGraphWorkingTreeScreen() {
           refreshControl={{ refreshing, onRefresh: refresh }}
         >
           {workingTree.staged.length > 0 ? (
-            <GroupedSection
-              key="staged"
-              title={m(msg`Staged (${{ count: workingTree.staged.length }})`)}
-            >
-              {workingTree.staged.map((file) => (
+            <GroupedSection key="staged" title={m(msg`Staged (${{ count: summary.stagedCount }})`)}>
+              {workingTree.staged.slice(0, sectionLimits.staged).map((file) => (
                 <ChangedFileRow
                   key={`staged:${file.path}`}
                   file={file}
                   onPress={() => openFileDiff("staged", file)}
                 />
               ))}
+              {workingTree.staged.length > sectionLimits.staged ? (
+                <GroupedRow
+                  icon="chevron.down"
+                  title={m(
+                    msg`Show ${{ count: Math.min(DETAIL_FILES_PAGE_SIZE, workingTree.staged.length - sectionLimits.staged) }} more`,
+                  )}
+                  onPress={() =>
+                    setSectionLimits((current) => ({
+                      ...current,
+                      staged: current.staged + DETAIL_FILES_PAGE_SIZE,
+                    }))
+                  }
+                />
+              ) : null}
             </GroupedSection>
           ) : null}
           {workingTree.unstaged.length > 0 ? (
             <GroupedSection
               key="unstaged"
-              title={m(msg`Unstaged (${{ count: workingTree.unstaged.length }})`)}
+              title={m(msg`Unstaged (${{ count: summary.unstagedCount }})`)}
             >
-              {workingTree.unstaged.map((file) => (
+              {workingTree.unstaged.slice(0, sectionLimits.unstaged).map((file) => (
                 <ChangedFileRow
                   key={`unstaged:${file.path}`}
                   file={file}
                   onPress={() => openFileDiff("unstaged", file)}
                 />
               ))}
+              {workingTree.unstaged.length > sectionLimits.unstaged ? (
+                <GroupedRow
+                  icon="chevron.down"
+                  title={m(
+                    msg`Show ${{ count: Math.min(DETAIL_FILES_PAGE_SIZE, workingTree.unstaged.length - sectionLimits.unstaged) }} more`,
+                  )}
+                  onPress={() =>
+                    setSectionLimits((current) => ({
+                      ...current,
+                      unstaged: current.unstaged + DETAIL_FILES_PAGE_SIZE,
+                    }))
+                  }
+                />
+              ) : null}
             </GroupedSection>
           ) : null}
           {workingTree.untracked.length > 0 ? (
             <GroupedSection
               key="untracked"
-              title={m(msg`Untracked (${{ count: workingTree.untracked.length }})`)}
+              title={m(msg`Untracked (${{ count: summary.untrackedCount }})`)}
             >
-              {workingTree.untracked.map((file) => (
+              {workingTree.untracked.slice(0, sectionLimits.untracked).map((file) => (
                 <ChangedFileRow
                   key={`untracked:${file.path}`}
                   file={file}
                   onPress={() => openFileDiff("untracked", file)}
                 />
               ))}
+              {workingTree.untracked.length > sectionLimits.untracked ? (
+                <GroupedRow
+                  icon="chevron.down"
+                  title={m(
+                    msg`Show ${{ count: Math.min(DETAIL_FILES_PAGE_SIZE, workingTree.untracked.length - sectionLimits.untracked) }} more`,
+                  )}
+                  onPress={() =>
+                    setSectionLimits((current) => ({
+                      ...current,
+                      untracked: current.untracked + DETAIL_FILES_PAGE_SIZE,
+                    }))
+                  }
+                />
+              ) : null}
             </GroupedSection>
           ) : null}
         </ScrollPage>

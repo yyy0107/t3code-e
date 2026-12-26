@@ -125,6 +125,7 @@ export type GitGraphCommitDetailInput = typeof GitGraphCommitDetailInput.Type;
 export const GitGraphCommitDetailResult = Schema.Struct({
   commit: GitGraphCommit,
   files: Schema.Array(GitGraphChangedFile),
+  totalFileCount: Schema.optionalKey(NonNegativeInt),
   totalAdditions: NonNegativeInt,
   totalDeletions: NonNegativeInt,
 });

@@ -7486,6 +7486,7 @@
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",
   "c40dd083ef2241c1": "Mostrar menos",
   "97979066245a093e": ["Mostrar mais ", ["count"]],
+  "42ccd7152d814bc4": ["Showing first ", ["shown"], " of ", ["total"], " changed files."],
   "969c326dfa29e816": "Outros repositórios…",
   "81b1680c7d256484": ["Adicionando um worktree de ", ["name"], "…"],
   "391e76391af3a049": "Adicionar um repositório rastreado a esta thread",

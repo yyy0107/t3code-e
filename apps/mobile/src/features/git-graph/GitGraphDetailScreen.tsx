@@ -554,7 +554,7 @@ function CommitDetailContent(props: {
               <View className="overflow-hidden rounded-2xl border border-border bg-card">
                 <View className="flex-row items-center justify-between border-b border-border-subtle px-4 py-3">
                   <Text className="text-sm font-t3-bold text-foreground">
-                    {gt`Changed files (${{ count: files.length }})`}
+                    {gt`Changed files (${{ count: detailQuery.data?.totalFileCount ?? files.length }})`}
                   </Text>
                   <View className="flex-row items-center gap-2">
                     {detailQuery.data && detailQuery.data.totalAdditions > 0 ? (
@@ -577,7 +577,7 @@ function CommitDetailContent(props: {
                     </Text>
                   </View>
                 ) : (
-                  files.map((file, index) => {
+                  files.slice(0, 100).map((file, index) => {
                     const key = `${file.status}:${file.path}`;
                     return (
                       <ChangedFileRow

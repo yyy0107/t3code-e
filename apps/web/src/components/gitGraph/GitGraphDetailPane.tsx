@@ -983,7 +983,7 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
                       </p>
                     ) : (
                       <div className="space-y-0.5">
-                        {commitDetail.files.map((file) => {
+                        {commitDetail.files.slice(0, 200).map((file) => {
                           const key = `commit:${commit.sha}:${file.path}`;
                           return (
                             <ChangedFileRow
@@ -994,6 +994,12 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
                             />
                           );
                         })}
+                        {(commitDetail.totalFileCount ?? commitDetail.files.length) >
+                        Math.min(200, commitDetail.files.length) ? (
+                          <p className="px-2 py-1.5 text-2xs text-muted-foreground">
+                            {gt`Showing first ${{ shown: Math.min(200, commitDetail.files.length) }} of ${{ total: commitDetail.totalFileCount ?? commitDetail.files.length }} changed files.`}
+                          </p>
+                        ) : null}
                       </div>
                     )}
                   </div>

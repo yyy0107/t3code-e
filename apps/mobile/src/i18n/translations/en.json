@@ -7032,6 +7032,7 @@
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",
   "c40dd083ef2241c1": "Show fewer",
   "97979066245a093e": ["Show ", ["count"], " more"],
+  "42ccd7152d814bc4": ["Showing first ", ["shown"], " of ", ["total"], " changed files."],
   "969c326dfa29e816": "Other repositories…",
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],
   "391e76391af3a049": "Add a tracked repository to this thread",

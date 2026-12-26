@@ -38,6 +38,8 @@ const DEFAULT_LOG_LIMIT = 150;
 const MAX_RESULT_LOCAL_REFS = 200;
 const MAX_RESULT_REMOTE_REFS = 100;
 const MAX_RESULT_TAG_REFS = 100;
+const MAX_COMMIT_DETAIL_FILES = 300;
+const MAX_WORKING_TREE_SECTION_FILES = 300;
 const MAX_DIFF_BYTES = 512_000;
 const MAX_FILE_CONTENT_BYTES = 262_144;
 const FIELD_SEP = "\x1f";
@@ -922,30 +924,40 @@ const make = Effect.gen(function* () {
             `--format=%H${FIELD_SEP}%h${FIELD_SEP}%P${FIELD_SEP}%an${FIELD_SEP}%ae${FIELD_SEP}%aI${FIELD_SEP}%cn${FIELD_SEP}%cI${FIELD_SEP}%s${FIELD_SEP}%b${RECORD_SEP}`,
             input.sha,
           ]),
-          runGit("GitGraphService.getCommitDetail", input.cwd, [
-            "diff-tree",
-            "--no-commit-id",
-            "-r",
-            "--root",
-            "-m",
-            "--first-parent",
-            "-M",
-            "--numstat",
-            "-z",
-            input.sha,
-          ]),
-          runGit("GitGraphService.getCommitDetail", input.cwd, [
-            "diff-tree",
-            "--no-commit-id",
-            "-r",
-            "--root",
-            "-m",
-            "--first-parent",
-            "-M",
-            "--name-status",
-            "-z",
-            input.sha,
-          ]),
+          runGit(
+            "GitGraphService.getCommitDetail",
+            input.cwd,
+            [
+              "diff-tree",
+              "--no-commit-id",
+              "-r",
+              "--root",
+              "-m",
+              "--first-parent",
+              "-M",
+              "--numstat",
+              "-z",
+              input.sha,
+            ],
+            { maxOutputBytes: 16_000_000 },
+          ),
+          runGit(
+            "GitGraphService.getCommitDetail",
+            input.cwd,
+            [
+              "diff-tree",
+              "--no-commit-id",
+              "-r",
+              "--root",
+              "-m",
+              "--first-parent",
+              "-M",
+              "--name-status",
+              "-z",
+              input.sha,
+            ],
+            { maxOutputBytes: 16_000_000 },
+          ),
           runGit(
             "GitGraphService.getCommitDetail",
             input.cwd,
@@ -1009,17 +1021,18 @@ const make = Effect.gen(function* () {
     }
 
     const numstatMap = parseNumstatZ(numstatResult.stdout);
-    const files = parseNameStatusZ(nameStatusResult.stdout, numstatMap);
+    const allFiles = parseNameStatusZ(nameStatusResult.stdout, numstatMap);
     let totalAdditions = 0;
     let totalDeletions = 0;
-    for (const file of files) {
+    for (const file of allFiles) {
       totalAdditions += file.additions;
       totalDeletions += file.deletions;
     }
 
     return {
       commit,
-      files,
+      files: allFiles.slice(0, MAX_COMMIT_DETAIL_FILES),
+      totalFileCount: allFiles.length,
       totalAdditions,
       totalDeletions,
     } satisfies GitGraphCommitDetailResult;
@@ -1063,9 +1076,9 @@ const make = Effect.gen(function* () {
       cwd: input.cwd,
       headSha: headState.headSha,
       branch: headState.currentBranch,
-      staged: entries.staged,
-      unstaged: entries.unstaged,
-      untracked: entries.untracked,
+      staged: entries.staged.slice(0, MAX_WORKING_TREE_SECTION_FILES),
+      unstaged: entries.unstaged.slice(0, MAX_WORKING_TREE_SECTION_FILES),
+      untracked: entries.untracked.slice(0, MAX_WORKING_TREE_SECTION_FILES),
       summary: summarizeWorkingTree(entries),
     } satisfies GitGraphWorkingTreeResult;
   });
