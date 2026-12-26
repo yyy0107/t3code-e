@@ -1,4 +1,8 @@
-import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthRelayConfigureScope,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
+} from "@t3tools/contracts/auth";
 import {
   type EnvironmentConnectReachability,
   EnvironmentHttpApi,
@@ -8,7 +12,11 @@ import type {
   RelayClientInstallProgressEvent,
   RelayClientInstallProgressStage,
 } from "@t3tools/contracts/relayClient";
-import { RelayOkResponse } from "@t3tools/contracts/relay";
+import {
+  RelayEnvironmentLinkChallengeResponse,
+  RelayEnvironmentLinkResponse,
+  RelayOkResponse,
+} from "@t3tools/contracts/relay";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -698,9 +706,93 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   if (publishOnly) {
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
-  return { identity } as const;
+  return { identity, manualEndpointRaw: hasManualEndpoint ? manualEndpointRaw : null } as const;
 });
 export { linkEnvironmentForConnect };
+
+const applyManualLinkToRunningServer = Effect.fn("cloud.cli.apply_manual_link_live")(function* (
+  localOrigin: string,
+  manualEndpointRaw: string,
+) {
+  const tokens = yield* CliTokenManager.CloudCliTokenManager;
+  const tokenOption = yield* tokens.getExisting;
+  if (Option.isNone(tokenOption)) {
+    return false;
+  }
+  const relayUrl = yield* relayUrlConfig;
+  if (relayUrl === null) {
+    return false;
+  }
+  const parsedLocal = parseManagedEndpointLocalOrigin(localOrigin);
+  const parsedManual = parseManagedEndpointLocalOrigin(manualEndpointRaw);
+  const httpClient = yield* HttpClient.HttpClient;
+  const challenge = yield* HttpClientRequest.post(
+    `${relayUrl}/v1/client/environment-link-challenges`,
+  ).pipe(
+    HttpClientRequest.bearerToken(tokenOption.value.accessToken),
+    HttpClientRequest.bodyJson({
+      notificationsEnabled: true,
+      liveActivitiesEnabled: true,
+      managedTunnelsEnabled: false,
+    }),
+    Effect.flatMap(httpClient.execute),
+    Effect.flatMap(filterRelayResponse),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkChallengeResponse)),
+    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+    withRelayClientTracing,
+  );
+  const proof = yield* RunningServer.serverClient(localOrigin, [AuthRelayConfigureScope]).pipe(
+    Effect.flatMap((client) =>
+      client.connect.linkProof({
+        headers: {},
+        payload: {
+          challenge: challenge.challenge,
+          relayIssuer: relayUrl,
+          endpoint: {
+            httpBaseUrl: parsedManual.httpBaseUrl,
+            wsBaseUrl: parsedManual.wsBaseUrl,
+            providerKind: "manual",
+          },
+          origin: parsedLocal.origin,
+        },
+      }),
+    ),
+    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+    Effect.scoped,
+  );
+  const link = yield* HttpClientRequest.post(`${relayUrl}/v1/client/environment-links`).pipe(
+    HttpClientRequest.bearerToken(tokenOption.value.accessToken),
+    HttpClientRequest.bodyJson({
+      proof,
+      notificationsEnabled: true,
+      liveActivitiesEnabled: true,
+      managedTunnelsEnabled: false,
+    }),
+    Effect.flatMap(httpClient.execute),
+    Effect.flatMap(filterRelayResponse),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayEnvironmentLinkResponse)),
+    Effect.timeout(Duration.seconds(15)),
+    withRelayClientTracing,
+  );
+  yield* RunningServer.serverClient(localOrigin, [AuthRelayConfigureScope]).pipe(
+    Effect.flatMap((client) =>
+      client.connect.relayConfig({
+        headers: {},
+        payload: {
+          relayUrl,
+          relayIssuer: link.relayIssuer,
+          cloudUserId: link.cloudUserId,
+          environmentCredential: link.environmentCredential,
+          cloudMintPublicKey: link.cloudMintPublicKey,
+          endpointRuntime: link.endpointRuntime,
+        },
+      }),
+    ),
+    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+    Effect.scoped,
+  );
+  return true;
+});
 
 const connectLoginCommand = Command.make("login", {
   ...projectLocationFlags,
@@ -747,6 +839,17 @@ const connectLinkCommand = Command.make("link", {
         if (linked) {
           const config = yield* ServerConfig.ServerConfig;
           const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+          if (Option.isSome(running) && linked.manualEndpointRaw !== null) {
+            const liveExit = yield* Effect.exit(
+              applyManualLinkToRunningServer(running.value.origin, linked.manualEndpointRaw),
+            );
+            if (Exit.isSuccess(liveExit) && liveExit.value) {
+              yield* Console.log(
+                `✓ Authorized${connectedAs(linked.identity)} and linked running server live (${linked.manualEndpointRaw}).`,
+              );
+              return;
+            }
+          }
           const purpose = flags.publishOnly
             ? "publish agent activity (no managed tunnel)"
             : "make this machine reachable";
