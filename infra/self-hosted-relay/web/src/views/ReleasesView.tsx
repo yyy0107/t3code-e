@@ -259,14 +259,14 @@ export function ReleasesView() {
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
                           <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium text-zinc-500 dark:border-zinc-800/70 dark:bg-zinc-950/40 dark:text-zinc-400">
-                            <th className="px-4 py-2.5">{t("releases.colFile")}</th>
-                            <th className="px-3 py-2.5">{t("releases.colSize")}</th>
-                            <th className="px-3 py-2.5">{t("releases.colUpdated")}</th>
-                            <th className="px-3 py-2.5">{t("releases.colDownloads")}</th>
-                            <th className="px-3 py-2.5">
+                            <th className="whitespace-nowrap px-4 py-2.5">{t("releases.colFile")}</th>
+                            <th className="whitespace-nowrap px-3 py-2.5">{t("releases.colSize")}</th>
+                            <th className="whitespace-nowrap px-3 py-2.5">{t("releases.colUpdated")}</th>
+                            <th className="whitespace-nowrap px-3 py-2.5">{t("releases.colDownloads")}</th>
+                            <th className="whitespace-nowrap px-3 py-2.5">
                               {t("releases.colLastDownload")}
                             </th>
-                            <th className="px-4 py-2.5 text-right">
+                            <th className="whitespace-nowrap px-4 py-2.5 text-right">
                               {t("common.actions")}
                             </th>
                           </tr>
@@ -279,25 +279,31 @@ export function ReleasesView() {
                                 key={item.fileName}
                                 className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/30"
                               >
-                                <td className="px-4 py-3">
+                                <td className="max-w-[340px] px-4 py-3">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="font-mono text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                                    <span
+                                      className="truncate font-mono text-xs font-medium text-zinc-900 dark:text-zinc-100"
+                                      title={item.fileName}
+                                    >
                                       {item.fileName}
                                     </span>
                                     {item.isLatest && (
-                                      <Badge variant="info">
+                                      <Badge variant="info" className="shrink-0 whitespace-nowrap">
                                         {t("releases.latest")}
                                       </Badge>
                                     )}
                                     {item.protected && (
-                                      <Badge variant="warning">
-                                        <ShieldCheck className="h-3 w-3" />
+                                      <Badge variant="warning" className="shrink-0 whitespace-nowrap">
+                                        <ShieldCheck className="h-3 w-3 shrink-0" />
                                         {t("releases.protected")}
                                       </Badge>
                                     )}
                                   </div>
                                   {item.companions.length > 0 && (
-                                    <div className="mt-1 text-[10px] text-zinc-400 dark:text-zinc-500">
+                                    <div
+                                      className="mt-1 truncate text-[10px] text-zinc-400 dark:text-zinc-500"
+                                      title={item.companions.join(", ")}
+                                    >
                                       {t("releases.companions")}:{" "}
                                       <span className="font-mono">
                                         {item.companions.join(", ")}
@@ -329,8 +335,8 @@ export function ReleasesView() {
                                     ? formatRelativeTime(item.lastDownloadedAt)
                                     : t("common.never")}
                                 </td>
-                                <td className="px-4 py-3 text-right">
-                                  <div className="inline-flex items-center gap-1.5">
+                                <td className="whitespace-nowrap px-4 py-3 text-right">
+                                  <div className="inline-flex shrink-0 items-center justify-end gap-1.5">
                                     <Button
                                       variant="secondary"
                                       size="xs"
@@ -339,9 +345,9 @@ export function ReleasesView() {
                                       }
                                     >
                                       {copiedKey === copyKey ? (
-                                        <Check className="h-3 w-3 text-emerald-500" />
+                                        <Check className="h-3 w-3 shrink-0 text-emerald-500" />
                                       ) : (
-                                        <Copy className="h-3 w-3" />
+                                        <Copy className="h-3 w-3 shrink-0" />
                                       )}
                                       {copiedKey === copyKey
                                         ? t("common.copied")
@@ -350,9 +356,9 @@ export function ReleasesView() {
                                     <a
                                       href={item.downloadUrl}
                                       download
-                                      className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                                     >
-                                      <Download className="h-3 w-3" />
+                                      <Download className="h-3 w-3 shrink-0" />
                                       {t("releases.download")}
                                     </a>
                                     {canDelete && (
@@ -372,7 +378,7 @@ export function ReleasesView() {
                                         }
                                         onClick={() => setDeleteTarget(item)}
                                       >
-                                        <Trash2 className="h-3 w-3" />
+                                        <Trash2 className="h-3 w-3 shrink-0" />
                                         {t("common.delete")}
                                       </Button>
                                     )}
@@ -412,10 +418,10 @@ export function ReleasesView() {
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-zinc-200/70 bg-zinc-50/70 text-[11px] font-medium text-zinc-500 dark:border-zinc-800/70 dark:bg-zinc-950/40 dark:text-zinc-400">
-                      <th className="px-4 py-2.5">{t("releases.colFile")}</th>
-                      <th className="px-3 py-2.5">{t("releases.colSize")}</th>
-                      <th className="px-3 py-2.5">{t("releases.colUpdated")}</th>
-                      <th className="px-4 py-2.5 text-right">{t("common.actions")}</th>
+                      <th className="whitespace-nowrap px-4 py-2.5">{t("releases.colFile")}</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">{t("releases.colSize")}</th>
+                      <th className="whitespace-nowrap px-3 py-2.5">{t("releases.colUpdated")}</th>
+                      <th className="whitespace-nowrap px-4 py-2.5 text-right">{t("common.actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
@@ -438,8 +444,8 @@ export function ReleasesView() {
                           >
                             {formatRelativeTime(feed.updatedAt)}
                           </td>
-                          <td className="px-4 py-2.5 text-right">
-                            <div className="inline-flex items-center gap-1.5">
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                            <div className="inline-flex shrink-0 items-center justify-end gap-1.5">
                               <Button
                                 variant="secondary"
                                 size="xs"
@@ -448,9 +454,9 @@ export function ReleasesView() {
                                 }
                               >
                                 {copiedKey === copyKey ? (
-                                  <Check className="h-3 w-3 text-emerald-500" />
+                                  <Check className="h-3 w-3 shrink-0 text-emerald-500" />
                                 ) : (
-                                  <Copy className="h-3 w-3" />
+                                  <Copy className="h-3 w-3 shrink-0" />
                                 )}
                                 {copiedKey === copyKey
                                   ? t("common.copied")
@@ -460,9 +466,9 @@ export function ReleasesView() {
                                 href={feed.downloadUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="inline-flex h-7 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                               >
-                                <Download className="h-3 w-3" />
+                                <Download className="h-3 w-3 shrink-0" />
                                 {t("releases.download")}
                               </a>
                             </div>
