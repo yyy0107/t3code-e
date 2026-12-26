@@ -1,8 +1,5 @@
+import type { IssueActor, IssueComment, IssueLabel, IssueState } from "@t3tools/contracts/issue";
 import type {
-  IssueActor,
-  IssueComment,
-  IssueLabel,
-  IssueState,
   PullRequestActor,
   PullRequestComment,
   PullRequestCommit,
@@ -10,7 +7,7 @@ import type {
   PullRequestMergeability,
   PullRequestReviewThread,
   PullRequestState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { toIsoUtc, trimOptionalString } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Schema from "effect/Schema";
 

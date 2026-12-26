@@ -5,7 +5,7 @@ import {
   type PullRequestCapabilities,
   type PullRequestReferenceCandidate,
   type PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { diffFileSection } from "@t3tools/source-control-core/server/diffFileRevisions";
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
 import {
