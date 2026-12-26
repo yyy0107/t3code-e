@@ -164,6 +164,9 @@ export type MobileFontId = typeof MobileFontId.Type;
 export const MobileMonoFontId = Schema.Literals(["system", "meslo"]);
 export type MobileMonoFontId = typeof MobileMonoFontId.Type;
 
+export const AndroidNavigationStyle = Schema.Literals(["floating", "material"]);
+export type AndroidNavigationStyle = typeof AndroidNavigationStyle.Type;
+
 export function resolveMobileFontId(
   preference: MobileFontId | null | undefined,
   platformOs: string,
@@ -316,6 +319,8 @@ const Preferences = Schema.Struct({
   openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  /** Android bottom navigation chrome: floating Apple-style liquid glass bar or docked Material bar. */
+  androidNavigationStyle: AndroidNavigationStyle,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -378,6 +383,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
+  androidNavigationStyle: "floating",
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -652,6 +658,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
+    ),
+    androidNavigationStyle: fieldOr(
+      AndroidNavigationStyle,
+      record.androidNavigationStyle,
+      DEFAULT_PREFERENCES.androidNavigationStyle,
     ),
   };
 }

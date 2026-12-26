@@ -30,6 +30,7 @@ describe("decodePreferences", () => {
           baseFontSize: 99,
           codeWordBreak: true,
           usageLimitsShowUsed: true,
+          androidNavigationStyle: "material",
         }),
       ),
     ).toEqual({
@@ -41,6 +42,7 @@ describe("decodePreferences", () => {
       baseFontSize: 22,
       codeWordBreak: true,
       usageLimitsShowUsed: true,
+      androidNavigationStyle: "material",
     });
   });
 
@@ -158,6 +160,7 @@ describe("decodePreferences", () => {
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      androidNavigationStyle: "material",
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

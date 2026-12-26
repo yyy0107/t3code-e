@@ -229,6 +229,10 @@ export function App() {
 function NativeChromeSync() {
   const theme = useTheme();
   const { uiFonts } = useAppearanceTypography();
+  const navigationStyle = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.androidNavigationStyle,
+  );
   const hasConnections = useAtomValue(
     workspaceConnections.environmentsAtom,
     (envs) => envs.length > 0,
@@ -239,6 +243,7 @@ function NativeChromeSync() {
         buildAndroidChromeConfigJson({
           theme,
           hasConnections,
+          navigationStyle,
           uiFont: uiFonts.regular,
           uiFontMedium: uiFonts.medium,
         }),
@@ -246,7 +251,7 @@ function NativeChromeSync() {
     } catch {
       // Non-fatal on stub runtimes.
     }
-  }, [theme, hasConnections, uiFonts]);
+  }, [theme, hasConnections, navigationStyle, uiFonts]);
   return null;
 }
 

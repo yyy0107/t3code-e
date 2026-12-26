@@ -27,6 +27,7 @@ import {
   MIN_CODE_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
   TERMINAL_FONT_SIZE_STEP,
+  type AndroidNavigationStyle,
   type MobileFontId,
   type MobileMonoFontId,
   type ThemeId,
@@ -67,6 +68,23 @@ const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   { value: "hideSuccessful", label: msg("Hide successful") },
   { value: "hideAll", label: msg("Hide all") },
   { value: "zen", label: msg({ context: "tool call visibility: only final answers" })`Zen` },
+];
+
+const ANDROID_NAVIGATION_STYLE_OPTIONS: ReadonlyArray<{
+  readonly value: AndroidNavigationStyle;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
+}> = [
+  {
+    value: "floating",
+    label: msg({ context: "navigation bar style: floating liquid glass bar" })`Floating`,
+    description: msg("Floating liquid glass bar with a separate compose button."),
+  },
+  {
+    value: "material",
+    label: msg({ context: "navigation bar style: standard docked Material bar" })`Material`,
+    description: msg("Standard Android navigation bar and side rail."),
+  },
 ];
 
 interface FontChoice<Id extends string> {
@@ -633,6 +651,24 @@ export function AppearanceScreen() {
 
       {belowFoldReady ? (
         <>
+          {Platform.OS === "android" ? (
+            <GroupedSection
+              key="navigation-style"
+              title={m(msg({ context: "navigation bar style" })`Navigation`)}
+            >
+              {ANDROID_NAVIGATION_STYLE_OPTIONS.map((option) => (
+                <ChoiceRow
+                  key={option.value}
+                  title={m(option.label)}
+                  description={m(option.description)}
+                  disabled={!preferencesLoaded}
+                  selected={preferences.androidNavigationStyle === option.value}
+                  onPress={() => void savePreferences({ androidNavigationStyle: option.value })}
+                />
+              ))}
+            </GroupedSection>
+          ) : null}
+
           <View key="tool-calls" layout={{ gap: 8 }}>
             <GroupedSection title={m(msg("Tool calls in chat"))}>
               {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (

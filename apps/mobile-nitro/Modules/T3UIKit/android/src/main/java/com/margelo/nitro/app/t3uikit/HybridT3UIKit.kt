@@ -1040,22 +1040,34 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     val bar = AndroidNavigationChrome.bottomBar?.get()?.takeIf { it.isShown } ?: return
     snackbar.anchorView = bar
     snackbar.animationMode = Snackbar.ANIMATION_MODE_SLIDE
-    val inColumn = bar.width < root.width
+    val inColumn = AndroidNavigationChrome.barInSidebar
+    val columnWidth = AndroidNavigationChrome.sidebarCardWidthPx.takeIf { it > 0 } ?: bar.width
     val inset = (8 * density).toInt()
     if (inColumn) {
       (view.layoutParams as? FrameLayout.LayoutParams)?.let {
-        it.width = bar.width - 2 * inset
+        it.width = (columnWidth - 2 * inset).coerceAtLeast(1)
         it.gravity = Gravity.START or Gravity.BOTTOM
         view.layoutParams = it
       }
     }
-    val fab = AndroidNavigationChrome.composeFab?.get()?.takeIf { it.isShown }
+    // Floating style puts the compose button beside the bar rather than above it, so the snackbar
+    // clears both without pushing the button up.
+    val fab = if (AndroidNavigationChrome.isFloatingStyle) {
+      null
+    } else {
+      AndroidNavigationChrome.composeFab?.get()?.takeIf { it.isShown }
+    }
     val gap = 16 * density
     val at = IntArray(2)
     val follow = android.view.ViewTreeObserver.OnPreDrawListener {
       if (inColumn) {
-        bar.getLocationInWindow(at)
-        val barLeft = at[0] + inset
+        val barLeft = if (AndroidNavigationChrome.sidebarCardWidthPx > 0) {
+          root.getLocationInWindow(at)
+          at[0] + AndroidNavigationChrome.sidebarCardLeftPx + inset
+        } else {
+          bar.getLocationInWindow(at)
+          at[0] + inset
+        }
         view.getLocationInWindow(at)
         columnX = barLeft - (at[0] - view.translationX)
         place()

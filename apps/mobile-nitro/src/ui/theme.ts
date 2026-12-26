@@ -15,7 +15,7 @@ import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { preferencesAtom } from "../state/preferences.ts";
-import type { ThemeId } from "../state/preferences.logic.ts";
+import type { AndroidNavigationStyle, ThemeId } from "../state/preferences.logic.ts";
 import {
   materialYouPaletteToMobileThemeVariables,
   readSystemColorPalettes,
@@ -394,6 +394,7 @@ function androidMenuColors(v: MobileThemeVariables) {
 export function buildAndroidChromeConfigJson(input: {
   readonly theme: Theme;
   readonly hasConnections: boolean;
+  readonly navigationStyle?: AndroidNavigationStyle | undefined;
   /** The app font's bundled assets, for native text such as menus; the system face when omitted. */
   readonly uiFont?: string | undefined;
   readonly uiFontMedium?: string | undefined;
@@ -407,8 +408,21 @@ export function buildAndroidChromeConfigJson(input: {
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
   const docked = androidDockedNavColors(v);
+  const glassBase = theme.appearance === "dark" ? "#202026" : "#f7f7fa";
+  const floatingSelected = themeColorWithContrast(
+    flattenThemeColor(v["--color-primary-text"], glassBase),
+    glassBase,
+    3,
+  );
+  const floatingUnselected = themeColorWithContrast(
+    flattenThemeColor(v["--color-foreground"], glassBase),
+    glassBase,
+    4.5,
+  );
+  const floatingComposeFg = floatingUnselected;
   return JSON.stringify({
     dark: theme.appearance === "dark",
+    navigationStyle: input.navigationStyle ?? "floating",
     headerBg,
     headerFg,
     headerMuted,
@@ -419,6 +433,9 @@ export function buildAndroidChromeConfigJson(input: {
     dockedIndicator: docked.indicatorColor,
     dockedSelected: docked.selectedColor,
     dockedUnselected: docked.unselectedColor,
+    floatingSelected,
+    floatingUnselected,
+    floatingComposeFg,
     actionBg: v["--color-primary"],
     actionFg: v["--color-primary-foreground"],
     inputText: flattenThemeColor(v["--color-foreground"], screen),
