@@ -1477,7 +1477,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-        <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <KeyboardInset
+          anchorsToEnd
+          topEdgeFadeHeight={minimalAndroidHeader ? topSafeInset + 24 : 0}
+          layout={{ flex: 1 }}
+          style={{ background: theme.screen }}
+        >
           {minimalAndroidHeader ? null : (
             <NavigationBar
               minimization="automatic"

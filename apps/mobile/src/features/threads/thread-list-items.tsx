@@ -86,6 +86,7 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { WorkingIndicatorIcon } from "../../components/ui/WorkingIndicatorIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -190,6 +191,7 @@ interface StatusLabel {
   readonly icon: AppSymbolName;
   readonly className: string;
   readonly iconTintClassName: string;
+  readonly animatedWorking?: boolean;
 }
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
   connecting: {
@@ -241,12 +243,14 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
     icon: "circle.dashed",
     className: "text-adaptive-sky-600-400",
     iconTintClassName: "accent-adaptive-sky-600-400",
+    animatedWorking: true,
   },
   working: {
     label: msg({ context: "thread status" })`Working`,
     icon: "circle.dashed",
     className: "text-adaptive-sky-600-400",
     iconTintClassName: "accent-adaptive-sky-600-400",
+    animatedWorking: true,
   },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,
@@ -371,23 +375,28 @@ export function ThreadRowStatus(props: {
     );
   }
   const { label } = value;
+  const colorClassName = selected ? selectedThreadRowColors.foregroundClassName : label.className;
+  const tintColorClassName = selected
+    ? selectedThreadRowColors.iconTintClassName
+    : label.iconTintClassName;
   return (
     <View className="flex-row items-center gap-1">
-      <SymbolView
-        name={label.icon}
-        size={STATUS_ICON_SIZE}
-        tintColorClassName={
-          selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
-        }
-        type="monochrome"
-        weight="semibold"
-      />
-      <Text
-        className={cn(
-          "text-xs font-t3-bold",
-          selected ? selectedThreadRowColors.foregroundClassName : label.className,
-        )}
-      >
+      {label.animatedWorking ? (
+        <WorkingIndicatorIcon
+          size={STATUS_ICON_SIZE}
+          colorClassName={colorClassName}
+          tintColorClassName={tintColorClassName}
+        />
+      ) : (
+        <SymbolView
+          name={label.icon}
+          size={STATUS_ICON_SIZE}
+          tintColorClassName={tintColorClassName}
+          type="monochrome"
+          weight="semibold"
+        />
+      )}
+      <Text className={cn("text-xs font-t3-bold", colorClassName)}>
         {label.label === null ? null : m(label.label)}
         {value.timerStartedAt === null ? null : (
           <ThreadListDuration

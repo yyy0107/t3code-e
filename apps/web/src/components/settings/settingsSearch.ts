@@ -432,6 +432,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "working-indicator-animation",
+    title: msg("Working animation"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "loading spinner status indicator working sidebar motion animation dots pulse bars ring static",
+      ),
+    ],
+  },
+  {
     id: "effort-display",
     title: msg("Effort display"),
     to: "/settings/appearance",

@@ -378,6 +378,18 @@ export type HtmlPreviewWidth = typeof HtmlPreviewWidth.Type;
 export const EffortDisplay = Schema.Literals(["label", "bars"]);
 export type EffortDisplay = typeof EffortDisplay.Type;
 
+/** Animation style for the "Working" status indicator in thread rows and group headings. */
+export const WorkingIndicatorAnimation = Schema.Literals([
+  "spinner",
+  "dashed",
+  "pulse",
+  "dots",
+  "bars",
+  "none",
+]);
+export type WorkingIndicatorAnimation = typeof WorkingIndicatorAnimation.Type;
+export const DEFAULT_WORKING_INDICATOR_ANIMATION: WorkingIndicatorAnimation = "spinner";
+
 export const ToolCallVisibility = Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"]);
 export type ToolCallVisibility = typeof ToolCallVisibility.Type;
 
@@ -481,6 +493,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
+  workingIndicatorAnimation: WorkingIndicatorAnimation.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKING_INDICATOR_ANIMATION)),
+  ),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   appearanceContrast: AppearanceContrast.pipe(

@@ -8,6 +8,7 @@ import {
   type HtmlPreviewWidth,
   type EffortDisplay,
   type EnvironmentIdentificationMode,
+  WorkingIndicatorAnimation,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
@@ -15,6 +16,11 @@ import {
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
 } from "@t3tools/contracts/settings";
+import {
+  WORKING_INDICATOR_ANIMATION_LABELS,
+  WORKING_INDICATOR_ANIMATION_OPTIONS,
+} from "@t3tools/client-runtime/working-indicator-animation";
+import * as Schema from "effect/Schema";
 import {
   resolveSidebarStageBackdropVariant,
   type SidebarStageBackdropVariant,
@@ -39,6 +45,9 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import { WorkingIndicatorIcon } from "../sidebar/WorkingIndicatorIcon";
+
+const isWorkingIndicatorAnimation = Schema.is(WorkingIndicatorAnimation);
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -366,6 +375,71 @@ export function AppearanceSettingsPanel() {
         />
         <ThreadDetailsItemsRow />
         <SidebarRowLayoutRow />
+        <SettingsRow
+          {...searchableSetting("working-indicator-animation")}
+          description={gt`Choose the animation shown next to Working threads in the sidebar.`}
+          resetAction={
+            settings.workingIndicatorAnimation !==
+            DEFAULT_UNIFIED_SETTINGS.workingIndicatorAnimation ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset working animation to default`}
+                onClick={() =>
+                  updateSettings({
+                    workingIndicatorAnimation: DEFAULT_UNIFIED_SETTINGS.workingIndicatorAnimation,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full items-center justify-end gap-2.5 sm:w-auto">
+              <span
+                aria-hidden
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium text-info-foreground"
+              >
+                <WorkingIndicatorIcon animation={settings.workingIndicatorAnimation} />
+                {gt({ context: "thread status" })`Working`}
+              </span>
+              <div className="w-full min-w-0 sm:w-40">
+                <Select
+                  value={settings.workingIndicatorAnimation}
+                  onValueChange={(value) => {
+                    if (isWorkingIndicatorAnimation(value)) {
+                      updateSettings({ workingIndicatorAnimation: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full min-w-0"
+                    aria-label={gt`Working animation`}
+                  >
+                    <SelectValue>
+                      {m(WORKING_INDICATOR_ANIMATION_LABELS[settings.workingIndicatorAnimation])}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {WORKING_INDICATOR_ANIMATION_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        <span className="inline-flex items-center gap-2">
+                          <WorkingIndicatorIcon
+                            animation={option.value}
+                            className="text-info-foreground"
+                          />
+                          <span>
+                            {option.value === DEFAULT_UNIFIED_SETTINGS.workingIndicatorAnimation
+                              ? gt`${{ name: m(option.label) }} (default)`
+                              : m(option.label)}
+                          </span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+            </div>
+          }
+        />
         <SettingsRow
           {...searchableSetting("effort-display")}
           description={gt`Show reasoning effort in the composer as its name, such as High, or as bars.`}

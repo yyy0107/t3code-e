@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { WORKING_INDICATOR_ANIMATION_OPTIONS } from "@t3tools/client-runtime/working-indicator-animation";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   getMobileThemePreviewColors,
@@ -36,6 +37,7 @@ import {
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { WorkingIndicatorIcon } from "../../ui/WorkingIndicatorIcon.tsx";
 import {
   isSystemColorsAvailable,
   readSystemColorPalettes,
@@ -686,6 +688,30 @@ export function AppearanceScreen() {
                   "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
                 ),
               )}
+            </Note>
+          </View>
+
+          <View key="working-animation" layout={{ gap: 8 }}>
+            <GroupedSection title={m(msg("Working animation"))}>
+              {WORKING_INDICATOR_ANIMATION_OPTIONS.map((option) => (
+                <ChoiceRow
+                  key={option.value}
+                  leading={
+                    <WorkingIndicatorIcon
+                      animation={option.value}
+                      size={18}
+                      color={theme.working}
+                    />
+                  }
+                  title={m(option.label)}
+                  disabled={!preferencesLoaded}
+                  selected={preferences.workingIndicatorAnimation === option.value}
+                  onPress={() => void savePreferences({ workingIndicatorAnimation: option.value })}
+                />
+              ))}
+            </GroupedSection>
+            <Note>
+              {m(msg("Choose the animation shown next to Working threads in the thread list."))}
             </Note>
           </View>
 

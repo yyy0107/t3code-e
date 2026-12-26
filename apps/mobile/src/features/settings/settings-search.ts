@@ -72,6 +72,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`work log`,
     msg({ context: "settings search keyword" })`zen`,
     msg({ context: "settings search keyword" })`final answers only`,
+    msg({ context: "settings search keyword" })`working animation`,
+    msg({ context: "settings search keyword" })`loading spinner`,
+    msg({ context: "settings search keyword" })`status indicator`,
   ],
   SettingsThreadRows: [
     msg("Swipe actions"),

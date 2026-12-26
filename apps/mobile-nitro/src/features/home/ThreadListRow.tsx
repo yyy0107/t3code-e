@@ -83,6 +83,7 @@ import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadLis
 import { environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
+import { WorkingIndicatorIcon } from "../../ui/WorkingIndicatorIcon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -466,6 +467,7 @@ type StatusEntry = {
   readonly label: string | Msg;
   readonly icon: string;
   readonly color: (theme: Theme) => string;
+  readonly animatedWorking?: boolean;
 };
 
 const CONNECTION_STATUS = { icon: "wifi.slash", color: (theme: Theme) => theme.muted };
@@ -503,11 +505,13 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
     label: msg({ context: "thread status, its workspace is being set up" })`Setting up`,
     icon: "circle.dashed",
     color: (theme) => theme.working,
+    animatedWorking: true,
   },
   working: {
     label: msg({ context: "thread status" })`Working`,
     icon: "circle.dashed",
     color: (theme) => theme.working,
+    animatedWorking: true,
   },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,
@@ -529,6 +533,7 @@ const GOAL_STATUS: StatusEntry = {
   label: msg({ context: "thread status, working toward a goal" })`Goal`,
   icon: "circle.dashed",
   color: (theme) => theme.working,
+  animatedWorking: true,
 };
 const DONE_STATUS: StatusEntry = {
   label: msg({ context: "thread status, turn finished" })`Done`,
@@ -896,12 +901,16 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             }}
             layout={ROW_CENTER_LAYOUT}
           >
-            <Icon
-              name={card.showsWoke ? "alarm.fill" : card.entry!.icon}
-              size={13}
-              color={statusColor}
-              opacity={fadeOpacity}
-            />
+            {!card.showsWoke && card.entry?.animatedWorking ? (
+              <WorkingIndicatorIcon size={13} color={statusColor} opacity={fadeOpacity} />
+            ) : (
+              <Icon
+                name={card.showsWoke ? "alarm.fill" : card.entry!.icon}
+                size={13}
+                color={statusColor}
+                opacity={fadeOpacity}
+              />
+            )}
             <Text
               fontSize={13}
               fontWeight="bold"
@@ -986,12 +995,16 @@ function renderStatusControl(input: {
       }}
       layout={ROW_CENTER_LAYOUT}
     >
-      <Icon
-        name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
-        size={hasStatus ? 13 : 0}
-        color={color}
-        opacity={fadeOpacity}
-      />
+      {!card.showsWoke && card.entry?.animatedWorking ? (
+        <WorkingIndicatorIcon size={13} color={color} opacity={fadeOpacity} />
+      ) : (
+        <Icon
+          name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
+          size={hasStatus ? 13 : 0}
+          color={color}
+          opacity={fadeOpacity}
+        />
+      )}
       <Text
         fontSize={13}
         fontWeight={hasStatus ? "bold" : "regular"}

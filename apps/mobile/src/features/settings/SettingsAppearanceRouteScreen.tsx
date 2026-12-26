@@ -16,6 +16,7 @@ import { TerminalAppearanceSection } from "./appearance/sections/TerminalAppeara
 import { TextAppearanceSection } from "./appearance/sections/TextAppearanceSection";
 import { ThemeAppearanceSection } from "./appearance/sections/ThemeAppearanceSection";
 import { ToolCallsAppearanceSection } from "./appearance/sections/ToolCallsAppearanceSection";
+import { WorkingAnimationAppearanceSection } from "./appearance/sections/WorkingAnimationAppearanceSection";
 
 export function SettingsAppearanceRouteScreen() {
   const gt = useGT();
@@ -40,6 +41,7 @@ export function SettingsAppearanceRouteScreen() {
         <TerminalAppearanceSection />
         <CodeAppearanceSection />
         <ToolCallsAppearanceSection />
+        <WorkingAnimationAppearanceSection />
         <SettingsSection>
           <SettingsSwitchRow
             label={gt`Show usage consumed`}

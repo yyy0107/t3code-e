@@ -1,3 +1,7 @@
+import {
+  DEFAULT_WORKING_INDICATOR_ANIMATION,
+  type WorkingIndicatorAnimation,
+} from "@t3tools/contracts/settings";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -130,6 +134,12 @@ export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   const preferences = get(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;
   return preferences.value.usageLimitsShowUsed === true;
+});
+
+export const workingIndicatorAnimationAtom = Atom.make((get): WorkingIndicatorAnimation => {
+  const preferences = get(mobilePreferencesAtom);
+  if (!AsyncResult.isSuccess(preferences)) return DEFAULT_WORKING_INDICATOR_ANIMATION;
+  return preferences.value.workingIndicatorAnimation ?? DEFAULT_WORKING_INDICATOR_ANIMATION;
 });
 
 export function resizeImageAttachmentsFromPreferences(

@@ -47,7 +47,6 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
-  CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
@@ -705,9 +704,10 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   ),
 };
 
+import { WorkingIndicatorIcon } from "./WorkingIndicatorIcon";
+
 const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
-  working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
@@ -719,9 +719,12 @@ const TOP_STATUS_ICONS = {
 } as const;
 
 export function TopStatusIcon(props: {
-  icon: keyof typeof TOP_STATUS_ICONS;
+  icon: keyof typeof TOP_STATUS_ICONS | "working";
   className?: string | undefined;
 }) {
+  if (props.icon === "working") {
+    return <WorkingIndicatorIcon className={props.className} />;
+  }
   const Icon = TOP_STATUS_ICONS[props.icon];
   // Icons center on the line box; Inter's caps sit half a pixel above its middle.
   return (

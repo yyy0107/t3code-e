@@ -37,6 +37,7 @@
     "./weekday-label": "./src/weekdayLabel.ts",
     "./thread-row-layout": "./src/threadRowLayout.ts",
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
+    "./working-indicator-animation": "./src/workingIndicatorAnimation.ts",
     "./saved-views": "./src/savedViews.ts",
     "./composerThreadItems": "./src/composerThreadItems.ts",
     "./keybinding-when": "./src/keybindingWhen.ts",

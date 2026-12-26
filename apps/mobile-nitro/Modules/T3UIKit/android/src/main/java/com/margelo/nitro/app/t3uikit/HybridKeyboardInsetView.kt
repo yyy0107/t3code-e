@@ -2,16 +2,27 @@ package com.margelo.nitro.app.t3uikit
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.EndAnchoredList
 import com.margelo.nitro.renderer.HybridListView
@@ -39,6 +50,12 @@ private constructor(
       host.contentRise = value.toFloat()
     }
 
+  override var topEdgeFadeHeight: Double
+    get() = host.topEdgeFadeHeight.toDouble()
+    set(value) {
+      host.topEdgeFadeHeight = value.toFloat()
+    }
+
   init {
     nativeState.bind(this)
   }
@@ -57,13 +74,23 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private val scrollToEndThresholdPx = (320 * density).roundToInt()
   private val scrollToEndMarginPx = (16 * density).roundToInt()
   private val scrollToEndButton = makeScrollToEndButton(context)
+  private val topEdgeBlurView = TopEdgeBlurView(context)
   private var scrollToEndShown = false
 
   private var imeWindowPx = 0
   private var navWindowPx = 0
+  private var statusBarTopPx = 0
   // How far the riding children currently lift for the keyboard.
   private var imeBottomPx = 0
   private var boundList: EndAnchoredList? = null
+  private var boundListView: View? = null
+  private var scrollListenerAttached = false
+  private val scrollChangedListener = ViewTreeObserver.OnScrollChangedListener {
+    if (topEdgeFadeHeight > 0f) topEdgeBlurView.onSourceInvalidated()
+  }
+  private val chromeListener: () -> Unit = {
+    topEdgeBlurView.refreshTheme()
+  }
   private val childLayoutListener =
     View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
       if (top != oldTop || bottom != oldBottom) {
@@ -87,7 +114,19 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       applyInsetsToChildren()
     }
 
+  var topEdgeFadeHeight: Float = 0f
+    set(value) {
+      val clamped = value.coerceAtLeast(0f)
+      if (field == clamped) return
+      field = clamped
+      syncScrollListener()
+      positionTopEdgeBlurView()
+      invalidate()
+    }
+
   init {
+    isChildrenDrawingOrderEnabled = true
+    addView(topEdgeBlurView)
     addView(scrollToEndButton)
     scrollToEndButton.setOnClickListener {
       boundList?.scrollToEnd(animated = true)
@@ -151,17 +190,45 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
+  private fun isNativeOverlay(child: View): Boolean =
+    child === scrollToEndButton || child === topEdgeBlurView
+
+  private fun detachScrollListener() {
+    if (!scrollListenerAttached) return
+    val vto = viewTreeObserver
+    if (vto.isAlive) {
+      vto.removeOnScrollChangedListener(scrollChangedListener)
+    }
+    scrollListenerAttached = false
+  }
+
+  private fun syncScrollListener() {
+    val shouldAttach = isAttachedToWindow && topEdgeFadeHeight > 0f
+    if (shouldAttach == scrollListenerAttached) return
+    if (shouldAttach) {
+      val vto = viewTreeObserver
+      if (vto.isAlive) {
+        vto.addOnScrollChangedListener(scrollChangedListener)
+        scrollListenerAttached = true
+      }
+    } else {
+      detachScrollListener()
+    }
+  }
+
   private fun updateIme(insets: WindowInsetsCompat) {
     val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-    if (imeWindowPx == ime && navWindowPx == nav) return
+    val statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+    if (imeWindowPx == ime && navWindowPx == nav && statusBarTopPx == statusTop) return
     imeWindowPx = ime
     navWindowPx = nav
+    statusBarTopPx = statusTop
     applyInsetsToChildren()
   }
 
   private fun isRiding(child: View): Boolean {
-    if (child === scrollToEndButton || child is HybridListView.ListViewShell) return false
+    if (isNativeOverlay(child) || child is HybridListView.ListViewShell) return false
     val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
     return height > 0 && childHeight > 0 && childHeight < height - (48 * density).roundToInt()
   }
@@ -188,7 +255,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private fun findEndAnchoredList(root: ViewGroup): EndAnchoredList? {
     for (i in 0 until root.childCount) {
       val child = root.getChildAt(i)
-      if (child === scrollToEndButton) continue
+      if (isNativeOverlay(child)) continue
       if (child is HybridListView.ListViewShell) {
         return child.endAnchoredList
       }
@@ -200,8 +267,23 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     return null
   }
 
+  private fun findListRootChild(): View? {
+    for (i in 0 until childCount) {
+      val child = getChildAt(i)
+      if (isNativeOverlay(child)) continue
+      if (child is HybridListView.ListViewShell) return child
+      if (child is ViewGroup && findEndAnchoredList(child) != null) return child
+    }
+    return null
+  }
+
   private fun syncBoundList() {
     val found = findEndAnchoredList(this)
+    val listRoot = findListRootChild()
+    if (listRoot !== boundListView) {
+      boundListView = listRoot
+      topEdgeBlurView.setSourceView(listRoot)
+    }
     if (found !== boundList) {
       boundList?.setOnScrollDistanceFromEndChanged(null)
       boundList = found
@@ -218,7 +300,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     var maxOverlay = 0
     for (i in 0 until childCount) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child.visibility == View.GONE) continue
+      if (isNativeOverlay(child) || child.visibility == View.GONE) continue
       // The first child is typically the scrolling List; subsequent absolute children are overlays (composer).
       if (child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
@@ -250,7 +332,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     val rise = -coveredPx * contentRise
     for (i in 0 until childCount) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child is HybridListView.ListViewShell) continue
+      if (isNativeOverlay(child) || child is HybridListView.ListViewShell) continue
       val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
       if (height > 0 && childHeight >= height - (48 * density).roundToInt()) {
         child.translationY = rise
@@ -261,7 +343,65 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     val extraListBottom = max(overlayHeight + imeBottomPx, coveredPx) + (12 * density).roundToInt()
     boundList?.setExtraBottomPaddingPx(extraListBottom)
 
+    positionTopEdgeBlurView()
     positionScrollToEndButton(overlayHeight)
+  }
+
+  private fun positionTopEdgeBlurView() {
+    val fadeHeightPx = (topEdgeFadeHeight * density).roundToInt().coerceAtLeast(0)
+    if (fadeHeightPx <= 0 || width <= 0 || height <= 0) {
+      if (topEdgeBlurView.visibility != View.GONE) {
+        topEdgeBlurView.visibility = View.GONE
+      }
+      topEdgeBlurView.releaseNodes()
+      return
+    }
+    val clampedHeight = fadeHeightPx.coerceAtMost(height)
+    if (topEdgeBlurView.visibility != View.VISIBLE) {
+      topEdgeBlurView.visibility = View.VISIBLE
+    }
+    topEdgeBlurView.measure(
+      MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+      MeasureSpec.makeMeasureSpec(clampedHeight, MeasureSpec.EXACTLY),
+    )
+    topEdgeBlurView.layout(0, 0, width, clampedHeight)
+    topEdgeBlurView.setSourceView(boundListView)
+    topEdgeBlurView.setStatusBarTopPx(statusBarTopPx)
+    topEdgeBlurView.markDirty()
+  }
+
+  override fun getChildDrawingOrder(childCount: Int, drawingPosition: Int): Int {
+    if (topEdgeFadeHeight <= 0f || topEdgeBlurView.visibility != View.VISIBLE) {
+      return drawingPosition
+    }
+    val blurIndex = indexOfChild(topEdgeBlurView)
+    val listIndex = boundListView?.let { indexOfChild(it) } ?: -1
+    if (blurIndex < 0 || listIndex < 0 || blurIndex == listIndex) return drawingPosition
+    // Draw the top progressive blur immediately after the scrolling list so floating overlays
+    // (browser preview, composer command menu, header buttons) stay sharp above it.
+    return if (blurIndex < listIndex) {
+      when {
+        drawingPosition < blurIndex -> drawingPosition
+        drawingPosition < listIndex -> drawingPosition + 1
+        drawingPosition == listIndex -> blurIndex
+        else -> drawingPosition
+      }
+    } else {
+      when {
+        drawingPosition <= listIndex -> drawingPosition
+        drawingPosition == listIndex + 1 -> blurIndex
+        drawingPosition <= blurIndex -> drawingPosition - 1
+        else -> drawingPosition
+      }
+    }
+  }
+
+  @Suppress("OVERRIDE_DEPRECATION")
+  override fun onDescendantInvalidated(child: View, target: View) {
+    super.onDescendantInvalidated(child, target)
+    if (topEdgeFadeHeight > 0f && !isNativeOverlay(child) && (boundListView == null || child === boundListView)) {
+      topEdgeBlurView.onSourceInvalidated()
+    }
   }
 
   private fun positionScrollToEndButton(overlayHeight: Int) {
@@ -281,13 +421,23 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    AndroidNavigationChrome.addListener(chromeListener)
+    topEdgeBlurView.refreshTheme()
+    syncScrollListener()
     ViewCompat.requestApplyInsets(this)
     post { applyInsetsToChildren() }
   }
 
+  override fun onDetachedFromWindow() {
+    AndroidNavigationChrome.removeListener(chromeListener)
+    detachScrollListener()
+    topEdgeBlurView.releaseNodes()
+    super.onDetachedFromWindow()
+  }
+
   override fun onViewAdded(child: View?) {
     super.onViewAdded(child)
-    if (child != null && child !== scrollToEndButton) {
+    if (child != null && !isNativeOverlay(child)) {
       child.addOnLayoutChangeListener(childLayoutListener)
       post { applyInsetsToChildren() }
     }
@@ -296,7 +446,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   override fun onViewRemoved(child: View?) {
     super.onViewRemoved(child)
     child?.removeOnLayoutChangeListener(childLayoutListener)
-    if (child !== scrollToEndButton) {
+    if (child != null && !isNativeOverlay(child)) {
       post { applyInsetsToChildren() }
     }
   }
@@ -323,6 +473,14 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
         )
         continue
       }
+      if (child === topEdgeBlurView) {
+        val fadeH = (topEdgeFadeHeight * density).roundToInt().coerceIn(0, h)
+        child.measure(
+          MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+          MeasureSpec.makeMeasureSpec(fadeH, MeasureSpec.EXACTLY),
+        )
+        continue
+      }
       val childState = child.tag as? ViewState ?: continue
       val pixelWidth = (childState.layoutFrame.width * childState.density).roundToInt().coerceAtLeast(0)
       val pixelHeight = (childState.layoutFrame.height * childState.density).roundToInt().coerceAtLeast(0)
@@ -336,12 +494,298 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     for (index in 0 until childCount) {
       val child = getChildAt(index)
-      if (child === scrollToEndButton) continue
+      if (isNativeOverlay(child)) continue
       val childState = child.tag as? ViewState ?: continue
       val x = (childState.layoutFrame.x * childState.density).roundToInt()
       val y = (childState.layoutFrame.y * childState.density).roundToInt()
       child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
     }
     applyInsetsToChildren()
+  }
+}
+
+/**
+ * Top progressive blur + smooth background fade overlay for edge-to-edge scrolling threads.
+ *
+ * On Android 12+ (API 31+), renders a two-tier GPU [RenderEffect] blur (soft + deep) masked with
+ * monotonic vertical alpha gradients so scrolled content gradually softens into a creamy frosted
+ * haze before melting into the screen background behind the status bar. On API 26–30 or software
+ * canvases, falls back to a smooth multi-stop background fade.
+ */
+private class TopEdgeBlurView(context: Context) : View(context) {
+  private val density = context.resources.displayMetrics.density
+  private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val softMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+  }
+  private val deepMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+  }
+
+  private var sourceView: View? = null
+  private var statusBarTopPx = 0
+  private var baseScreenBg: Int = AndroidNavigationChrome.paletteFor(context).screenBg
+
+  private var sourceNode: RenderNode? = null
+  private var softBlurNode: RenderNode? = null
+  private var deepBlurNode: RenderNode? = null
+  private var dirty = true
+  private var isRecording = false
+  private var pendingInvalidate = false
+  private var recordedW = -1
+  private var recordedH = -1
+  private var recordedBg = 0
+
+  private var maskShaderH = -1
+  private var maskShaderStatusTop = -1
+  private var scrimShaderH = -1
+  private var scrimShaderStatusTop = -1
+  private var scrimShaderBg = 0
+  private var scrimShaderHasBlur = false
+
+  init {
+    isClickable = false
+    isFocusable = false
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    visibility = View.GONE
+  }
+
+  fun setSourceView(view: View?) {
+    if (sourceView === view) return
+    sourceView = view
+    markDirty()
+  }
+
+  fun setStatusBarTopPx(topPx: Int) {
+    if (statusBarTopPx == topPx) return
+    statusBarTopPx = topPx
+    invalidate()
+  }
+
+  fun refreshTheme() {
+    val nextBg = AndroidNavigationChrome.paletteFor(context).screenBg
+    if (baseScreenBg == nextBg) return
+    baseScreenBg = nextBg
+    markDirty()
+  }
+
+  fun onSourceInvalidated() {
+    if (visibility != View.VISIBLE || isRecording) return
+    dirty = true
+    if (pendingInvalidate || !isAttachedToWindow) return
+    pendingInvalidate = true
+    invalidate()
+  }
+
+  fun markDirty() {
+    dirty = true
+    pendingInvalidate = false
+    if (visibility == View.VISIBLE && isAttachedToWindow) {
+      invalidate()
+    }
+  }
+
+  fun releaseNodes() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      sourceNode?.discardDisplayList()
+      softBlurNode?.discardDisplayList()
+      deepBlurNode?.discardDisplayList()
+    }
+    sourceNode = null
+    softBlurNode = null
+    deepBlurNode = null
+    recordedW = -1
+    recordedH = -1
+    dirty = true
+    pendingInvalidate = false
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    pendingInvalidate = false
+    val w = width
+    val h = height
+    if (w <= 0 || h <= 0) return
+
+    val hasBlur = drawProgressiveBlur(canvas, w, h)
+    ensureScrimShader(h, hasBlur)
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), scrimPaint)
+  }
+
+  private fun computeStops(h: Int): FloatArray {
+    val sb = (statusBarTopPx.toFloat() / h).coerceIn(0.35f, 0.72f)
+    val upperStatus = sb * 0.72f
+    val midTail = (sb + (1f - sb) * 0.48f).coerceIn(sb + 0.08f, 0.88f)
+    return floatArrayOf(0f, upperStatus, sb, midTail, 1f)
+  }
+
+  private fun ensureMaskShaders(h: Int) {
+    if (maskShaderH == h && maskShaderStatusTop == statusBarTopPx) return
+    maskShaderH = h
+    maskShaderStatusTop = statusBarTopPx
+    val stops = computeStops(h)
+    softMaskPaint.shader = LinearGradient(
+      0f, 0f, 0f, h.toFloat(),
+      intArrayOf(
+        Color.argb(0xFF, 0xFF, 0xFF, 0xFF),
+        Color.argb(0xF5, 0xFF, 0xFF, 0xFF),
+        Color.argb(0xB8, 0xFF, 0xFF, 0xFF),
+        Color.argb(0x42, 0xFF, 0xFF, 0xFF),
+        Color.argb(0x00, 0xFF, 0xFF, 0xFF),
+      ),
+      stops,
+      Shader.TileMode.CLAMP,
+    )
+    deepMaskPaint.shader = LinearGradient(
+      0f, 0f, 0f, h.toFloat(),
+      intArrayOf(
+        Color.argb(0xFF, 0xFF, 0xFF, 0xFF),
+        Color.argb(0xD9, 0xFF, 0xFF, 0xFF),
+        Color.argb(0x59, 0xFF, 0xFF, 0xFF),
+        Color.argb(0x00, 0xFF, 0xFF, 0xFF),
+        Color.argb(0x00, 0xFF, 0xFF, 0xFF),
+      ),
+      stops,
+      Shader.TileMode.CLAMP,
+    )
+  }
+
+  private fun ensureScrimShader(h: Int, hasBlur: Boolean) {
+    if (
+      scrimShaderH == h &&
+      scrimShaderStatusTop == statusBarTopPx &&
+      scrimShaderBg == baseScreenBg &&
+      scrimShaderHasBlur == hasBlur
+    ) return
+    scrimShaderH = h
+    scrimShaderStatusTop = statusBarTopPx
+    scrimShaderBg = baseScreenBg
+    scrimShaderHasBlur = hasBlur
+    val rgb = baseScreenBg and 0x00FFFFFF
+    val stops = computeStops(h)
+    val alphas = if (hasBlur) {
+      intArrayOf(0xF0, 0xC7, 0x73, 0x24, 0x00)
+    } else {
+      intArrayOf(0xF7, 0xE0, 0x99, 0x33, 0x00)
+    }
+    scrimPaint.shader = LinearGradient(
+      0f, 0f, 0f, h.toFloat(),
+      IntArray(alphas.size) { i -> rgb or (alphas[i] shl 24) },
+      stops,
+      Shader.TileMode.CLAMP,
+    )
+  }
+
+  private fun drawProgressiveBlur(canvas: Canvas, w: Int, h: Int): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canvas.isHardwareAccelerated) return false
+    val src = sourceView ?: return false
+    if (!src.isLaidOut || src.width <= 0 || src.height <= 0) return false
+    if (!ensureRecordedNodes(src, w, h)) return false
+    val softNode = softBlurNode ?: return false
+    val deepNode = deepBlurNode ?: return false
+    if (!softNode.hasDisplayList() || !deepNode.hasDisplayList()) return false
+
+    ensureMaskShaders(h)
+    val wf = w.toFloat()
+    val hf = h.toFloat()
+
+    val softLayer = canvas.saveLayer(0f, 0f, wf, hf, null)
+    canvas.save()
+    canvas.scale(1f / SCALE, 1f / SCALE)
+    canvas.drawRenderNode(softNode)
+    canvas.restore()
+    canvas.drawRect(0f, 0f, wf, hf, softMaskPaint)
+    canvas.restoreToCount(softLayer)
+
+    val deepLayer = canvas.saveLayer(0f, 0f, wf, hf, null)
+    canvas.save()
+    canvas.scale(1f / SCALE, 1f / SCALE)
+    canvas.drawRenderNode(deepNode)
+    canvas.restore()
+    canvas.drawRect(0f, 0f, wf, hf, deepMaskPaint)
+    canvas.restoreToCount(deepLayer)
+    return true
+  }
+
+  private fun ensureRecordedNodes(src: View, w: Int, h: Int): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    val padPx = (BLUR_EDGE_PAD_DP * density).roundToInt()
+    val captureH = h + padPx
+    val nodeW = max(1, (w * SCALE).roundToInt())
+    val nodeH = max(1, (captureH * SCALE).roundToInt())
+
+    val srcNode = sourceNode ?: RenderNode("T3TopEdgeSource").also { sourceNode = it }
+    val softNode = softBlurNode ?: RenderNode("T3TopEdgeSoftBlur").also { softBlurNode = it }
+    val deepNode = deepBlurNode ?: RenderNode("T3TopEdgeDeepBlur").also { deepBlurNode = it }
+
+    if (
+      !dirty &&
+      recordedW == nodeW &&
+      recordedH == nodeH &&
+      recordedBg == baseScreenBg &&
+      srcNode.hasDisplayList() &&
+      softNode.hasDisplayList() &&
+      deepNode.hasDisplayList()
+    ) {
+      return true
+    }
+    if (isRecording) return softNode.hasDisplayList() && deepNode.hasDisplayList()
+
+    val sizeChanged = recordedW != nodeW || recordedH != nodeH
+    srcNode.setPosition(0, 0, nodeW, nodeH)
+    if (sizeChanged || !softNode.hasDisplayList()) {
+      softNode.setPosition(0, 0, nodeW, nodeH)
+      val softR = max(1f, SOFT_BLUR_RADIUS_DP * density * SCALE)
+      softNode.setRenderEffect(RenderEffect.createBlurEffect(softR, softR, Shader.TileMode.CLAMP))
+    }
+    if (sizeChanged || !deepNode.hasDisplayList()) {
+      deepNode.setPosition(0, 0, nodeW, nodeH)
+      val deepR = max(1f, DEEP_BLUR_RADIUS_DP * density * SCALE)
+      deepNode.setRenderEffect(RenderEffect.createBlurEffect(deepR, deepR, Shader.TileMode.CLAMP))
+    }
+
+    isRecording = true
+    try {
+      val rc = srcNode.beginRecording(nodeW, nodeH)
+      rc.drawColor(baseScreenBg)
+      rc.scale(SCALE, SCALE)
+      rc.translate(src.left + src.translationX, src.top + src.translationY)
+      src.draw(rc)
+    } catch (_: Throwable) {
+      return false
+    } finally {
+      runCatching { srcNode.endRecording() }
+      isRecording = false
+    }
+
+    try {
+      val softRc = softNode.beginRecording(nodeW, nodeH)
+      softRc.drawRenderNode(srcNode)
+    } catch (_: Throwable) {
+      return false
+    } finally {
+      runCatching { softNode.endRecording() }
+    }
+
+    try {
+      val deepRc = deepNode.beginRecording(nodeW, nodeH)
+      deepRc.drawRenderNode(srcNode)
+    } catch (_: Throwable) {
+      return false
+    } finally {
+      runCatching { deepNode.endRecording() }
+    }
+
+    recordedW = nodeW
+    recordedH = nodeH
+    recordedBg = baseScreenBg
+    dirty = false
+    return true
+  }
+
+  companion object {
+    private const val SCALE = 0.5f
+    private const val SOFT_BLUR_RADIUS_DP = 4f
+    private const val DEEP_BLUR_RADIUS_DP = 11f
+    private const val BLUR_EDGE_PAD_DP = 16f
   }
 }

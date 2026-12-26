@@ -7,6 +7,7 @@ export {
 } from "./T3UIKit.nitro";
 export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";
 export { ShimmerView } from "./ShimmerView.nitro";
+export { WorkingIndicatorView } from "./WorkingIndicatorView.nitro";
 export {
   ComposerEditorView,
   type ComposerChip,
