@@ -3,6 +3,7 @@ import { readConnectAuthorizeRequest } from "@t3tools/shared/connectAuth";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
 import {
   buildConnectCliClerkAuthorizeUrl,
   connectCliSignInRedirectUrl,
@@ -22,6 +23,22 @@ const invalidLinkMessage = {
 } as const;
 
 export function ConnectCliAuthorizeSurface() {
+  const gt = useGT();
+  if (hasSelfHostedCloudConfig()) {
+    return (
+      <StandalonePage>
+        <StandalonePageHeader
+          context={gt`Self-hosted T3 Connect`}
+          title={gt`Authorize from your terminal`}
+          description={gt`Self-hosted mode signs in directly in the terminal. Run t3 connect login or t3 connect link --endpoint http://<your-ip>:3773.`}
+        />
+      </StandalonePage>
+    );
+  }
+  return <ClerkConnectCliAuthorizeSurface />;
+}
+
+function ClerkConnectCliAuthorizeSurface() {
   const [request] = useState(() => readConnectAuthorizeRequest(new URL(window.location.href)));
   const gt = useGT();
   const m = useMessages();

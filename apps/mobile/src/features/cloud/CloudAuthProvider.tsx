@@ -4,13 +4,18 @@ import { tokenCache } from "@clerk/expo/token-cache";
 import type { ReactNode } from "react";
 
 import { cloudAccountService, deactivateCloudRelayAccount } from "./cloudAccountService";
-import { resolveCloudPublicConfig } from "./publicConfig";
+import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "./publicConfig";
+import { selfHostedAuthController } from "./selfHostedAuth";
 
 const cloudConfig = resolveCloudPublicConfig();
-// Build-time constant: null when this build has no cloud config.
-const publishableKey = cloudConfig.relay.url ? cloudConfig.clerk.publishableKey : null;
+const selfHostedEnabled = hasSelfHostedCloudConfig(cloudConfig);
+// Build-time constant: null when this build has no Clerk cloud config.
+const publishableKey =
+  !selfHostedEnabled && cloudConfig.relay.url ? cloudConfig.clerk.publishableKey : null;
 
-if (publishableKey) {
+if (selfHostedEnabled) {
+  void selfHostedAuthController.hydrate();
+} else if (publishableKey) {
   // The same native singleton ClerkProvider renders with, so the service
   // observes it for the app's lifetime without a React subscription. Clerk
   // reads the resource cache only when this creates the singleton; without
@@ -25,7 +30,7 @@ if (publishableKey) {
 }
 
 export function CloudAuthProvider(props: { readonly children: ReactNode }) {
-  if (!publishableKey) {
+  if (selfHostedEnabled || !publishableKey) {
     return props.children;
   }
 

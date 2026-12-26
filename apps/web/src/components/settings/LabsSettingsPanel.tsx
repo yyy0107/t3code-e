@@ -2,7 +2,7 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import { useAuth } from "@clerk/react";
+import { useCloudAuth } from "~/cloud/useCloudAuth";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import {
@@ -283,7 +283,7 @@ function ThreadPopoutWindowsRow() {
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { isSignedIn } = useAuth();
+  const { isSignedIn } = useCloudAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // `isSignedIn` is undefined until Clerk loads.
   if (isSignedIn !== false) return <GuestLinksRow />;

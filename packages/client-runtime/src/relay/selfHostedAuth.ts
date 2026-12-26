@@ -1,0 +1,385 @@
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+
+export interface SelfHostedAuthUser {
+  readonly id: string;
+  readonly username: string;
+  readonly displayName: string;
+}
+
+export interface SelfHostedAuthSession {
+  readonly relayUrl: string;
+  readonly accessToken: string;
+  readonly refreshToken: string;
+  readonly expiresAt: string;
+  readonly user: SelfHostedAuthUser;
+}
+
+export interface SelfHostedAuthSnapshot {
+  readonly isLoaded: boolean;
+  readonly isSignedIn: boolean;
+  readonly session: SelfHostedAuthSession | null;
+  readonly user: SelfHostedAuthUser | null;
+}
+
+export interface SelfHostedAuthStorage {
+  readonly read: () => Promise<string | null> | string | null;
+  readonly write: (value: string) => Promise<void> | void;
+  readonly remove: () => Promise<void> | void;
+}
+
+interface SelfHostedAuthResponse {
+  readonly accessToken: string;
+  readonly refreshToken: string;
+  readonly expiresAt: string;
+  readonly user: SelfHostedAuthUser;
+}
+
+const REFRESH_EARLY_MS = 5 * 60 * 1000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function parseSession(raw: string | null): SelfHostedAuthSession | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !isRecord(parsed.user)) return null;
+    const relayUrl =
+      typeof parsed.relayUrl === "string" ? normalizeSecureRelayUrl(parsed.relayUrl) : null;
+    if (
+      !relayUrl ||
+      typeof parsed.accessToken !== "string" ||
+      typeof parsed.refreshToken !== "string" ||
+      typeof parsed.expiresAt !== "string" ||
+      typeof parsed.user.id !== "string" ||
+      typeof parsed.user.username !== "string" ||
+      typeof parsed.user.displayName !== "string"
+    ) {
+      return null;
+    }
+    return {
+      relayUrl,
+      accessToken: parsed.accessToken,
+      refreshToken: parsed.refreshToken,
+      expiresAt: parsed.expiresAt,
+      user: {
+        id: parsed.user.id,
+        username: parsed.user.username,
+        displayName: parsed.user.displayName,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const data: unknown = await response.json();
+    if (isRecord(data) && typeof data.message === "string" && data.message.trim().length > 0) {
+      return data.message;
+    }
+  } catch {
+    // Ignore non-JSON error payloads.
+  }
+  return fallback;
+}
+
+export async function loginSelfHostedAuth(input: {
+  readonly relayUrl: string;
+  readonly username: string;
+  readonly password: string;
+  readonly deviceLabel?: string;
+  readonly fetch?: typeof globalThis.fetch;
+}): Promise<SelfHostedAuthSession> {
+  const relayUrl = normalizeSecureRelayUrl(input.relayUrl);
+  if (!relayUrl) {
+    throw new Error("Invalid relay server URL. Use https://<domain> or http://<ip>:<port>.");
+  }
+  const fetchImpl = input.fetch ?? globalThis.fetch;
+  const response = await fetchImpl(`${relayUrl}/v1/self-auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: input.username.trim(),
+      password: input.password,
+      ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, `Sign in failed (HTTP ${response.status}).`));
+  }
+  const body = (await response.json()) as SelfHostedAuthResponse;
+  return {
+    relayUrl,
+    accessToken: body.accessToken,
+    refreshToken: body.refreshToken,
+    expiresAt: body.expiresAt,
+    user: body.user,
+  };
+}
+
+export async function refreshSelfHostedAuth(input: {
+  readonly relayUrl: string;
+  readonly refreshToken: string;
+  readonly fetch?: typeof globalThis.fetch;
+}): Promise<SelfHostedAuthSession | null> {
+  const relayUrl = normalizeSecureRelayUrl(input.relayUrl);
+  if (!relayUrl) return null;
+  const fetchImpl = input.fetch ?? globalThis.fetch;
+  const response = await fetchImpl(`${relayUrl}/v1/self-auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refreshToken: input.refreshToken }),
+  });
+  if (response.status === 401 || response.status === 403) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, `Refresh failed (HTTP ${response.status}).`));
+  }
+  const body = (await response.json()) as SelfHostedAuthResponse;
+  return {
+    relayUrl,
+    accessToken: body.accessToken,
+    refreshToken: body.refreshToken,
+    expiresAt: body.expiresAt,
+    user: body.user,
+  };
+}
+
+export async function logoutSelfHostedAuth(input: {
+  readonly relayUrl: string;
+  readonly refreshToken: string;
+  readonly fetch?: typeof globalThis.fetch;
+}): Promise<void> {
+  const relayUrl = normalizeSecureRelayUrl(input.relayUrl);
+  if (!relayUrl) return;
+  const fetchImpl = input.fetch ?? globalThis.fetch;
+  try {
+    await fetchImpl(`${relayUrl}/v1/self-auth/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: input.refreshToken }),
+    });
+  } catch {
+    // Best-effort revocation; local session still clears.
+  }
+}
+
+export async function changeSelfHostedPassword(input: {
+  readonly relayUrl: string;
+  readonly accessToken: string;
+  readonly currentPassword: string;
+  readonly newPassword: string;
+  readonly fetch?: typeof globalThis.fetch;
+}): Promise<void> {
+  const relayUrl = normalizeSecureRelayUrl(input.relayUrl);
+  if (!relayUrl) {
+    throw new Error("Invalid relay server URL.");
+  }
+  const fetchImpl = input.fetch ?? globalThis.fetch;
+  const response = await fetchImpl(`${relayUrl}/v1/self-auth/password`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${input.accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(
+      await readErrorMessage(response, `Failed to update password (HTTP ${response.status}).`),
+    );
+  }
+}
+
+export interface SelfHostedAuthController {
+  readonly getSnapshot: () => SelfHostedAuthSnapshot;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly hydrate: () => Promise<SelfHostedAuthSnapshot>;
+  readonly signIn: (input: {
+    readonly relayUrl?: string;
+    readonly username: string;
+    readonly password: string;
+    readonly deviceLabel?: string;
+  }) => Promise<SelfHostedAuthSession>;
+  readonly signOut: () => Promise<void>;
+  readonly changePassword: (input: {
+    readonly currentPassword: string;
+    readonly newPassword: string;
+  }) => Promise<void>;
+  readonly readAccessToken: () => Promise<string | null>;
+}
+
+export function createSelfHostedAuthController(options: {
+  readonly defaultRelayUrl: string | null;
+  readonly storage: SelfHostedAuthStorage;
+  readonly fetch?: typeof globalThis.fetch;
+  readonly now?: () => number;
+  readonly onSessionChange?: (session: SelfHostedAuthSession | null) => void;
+}): SelfHostedAuthController {
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const now = options.now ?? Date.now;
+  const listeners = new Set<() => void>();
+  let snapshot: SelfHostedAuthSnapshot = {
+    isLoaded: false,
+    isSignedIn: false,
+    session: null,
+    user: null,
+  };
+  let hydratePromise: Promise<SelfHostedAuthSnapshot> | null = null;
+  let refreshPromise: Promise<string | null> | null = null;
+
+  const emit = (next: SelfHostedAuthSnapshot) => {
+    const prevSession = snapshot.session;
+    snapshot = next;
+    if (
+      prevSession?.user.id !== next.session?.user.id ||
+      prevSession?.relayUrl !== next.session?.relayUrl ||
+      (prevSession === null) !== (next.session === null)
+    ) {
+      options.onSessionChange?.(next.session);
+    }
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  const persist = async (session: SelfHostedAuthSession | null) => {
+    if (session === null) {
+      await options.storage.remove();
+    } else {
+      await options.storage.write(JSON.stringify(session));
+    }
+  };
+
+  const hydrate = (): Promise<SelfHostedAuthSnapshot> => {
+    if (hydratePromise) return hydratePromise;
+    hydratePromise = Promise.resolve()
+      .then(async () => {
+        const raw = await options.storage.read();
+        const restored = parseSession(raw);
+        emit({
+          isLoaded: true,
+          isSignedIn: restored !== null,
+          session: restored,
+          user: restored?.user ?? null,
+        });
+        return snapshot;
+      })
+      .catch(() => {
+        emit({ isLoaded: true, isSignedIn: false, session: null, user: null });
+        return snapshot;
+      });
+    return hydratePromise;
+  };
+
+  const signIn: SelfHostedAuthController["signIn"] = async (input) => {
+    const targetUrl = input.relayUrl ?? options.defaultRelayUrl ?? "";
+    const session = await loginSelfHostedAuth({
+      relayUrl: targetUrl,
+      username: input.username,
+      password: input.password,
+      ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
+      fetch: fetchImpl,
+    });
+    await persist(session);
+    emit({
+      isLoaded: true,
+      isSignedIn: true,
+      session,
+      user: session.user,
+    });
+    return session;
+  };
+
+  const signOut = async () => {
+    const current = snapshot.session;
+    await persist(null);
+    emit({
+      isLoaded: true,
+      isSignedIn: false,
+      session: null,
+      user: null,
+    });
+    if (current) {
+      await logoutSelfHostedAuth({
+        relayUrl: current.relayUrl,
+        refreshToken: current.refreshToken,
+        fetch: fetchImpl,
+      });
+    }
+  };
+
+  const readAccessToken = async (): Promise<string | null> => {
+    if (!snapshot.isLoaded) {
+      await hydrate();
+    }
+    const current = snapshot.session;
+    if (!current) return null;
+    const expiresAtMs = Date.parse(current.expiresAt);
+    if (Number.isFinite(expiresAtMs) && expiresAtMs - now() > REFRESH_EARLY_MS) {
+      return current.accessToken;
+    }
+    if (!refreshPromise) {
+      refreshPromise = refreshSelfHostedAuth({
+        relayUrl: current.relayUrl,
+        refreshToken: current.refreshToken,
+        fetch: fetchImpl,
+      })
+        .then(async (next) => {
+          if (next === null) {
+            await persist(null);
+            emit({ isLoaded: true, isSignedIn: false, session: null, user: null });
+            return null;
+          }
+          await persist(next);
+          emit({ isLoaded: true, isSignedIn: true, session: next, user: next.user });
+          return next.accessToken;
+        })
+        .catch(() => {
+          // Transient network failure: return existing token if not yet expired.
+          return Number.isFinite(expiresAtMs) && expiresAtMs > now() ? current.accessToken : null;
+        })
+        .finally(() => {
+          refreshPromise = null;
+        });
+    }
+    return refreshPromise;
+  };
+
+  const changePassword: SelfHostedAuthController["changePassword"] = async (input) => {
+    const accessToken = await readAccessToken();
+    const current = snapshot.session;
+    if (!accessToken || !current) {
+      throw new Error("Not signed in.");
+    }
+    await changeSelfHostedPassword({
+      relayUrl: current.relayUrl,
+      accessToken,
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+      fetch: fetchImpl,
+    });
+  };
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    hydrate,
+    signIn,
+    signOut,
+    changePassword,
+    readAccessToken,
+  };
+}

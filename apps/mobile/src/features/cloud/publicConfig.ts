@@ -73,9 +73,18 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
   } satisfies CloudPublicConfig;
 }
 
+export function hasSelfHostedCloudConfig(
+  config: CloudPublicConfig = resolveCloudPublicConfig(),
+): boolean {
+  return Boolean(config.relay.url && !config.clerk.publishableKey);
+}
+
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
-  return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
+  return Boolean(
+    config.relay.url &&
+    (hasSelfHostedCloudConfig(config) || (config.clerk.publishableKey && config.clerk.jwtTemplate)),
+  );
 }
 
 type Configured<T> = {

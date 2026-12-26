@@ -51,9 +51,13 @@ function endpointLabel(
   environment: RelayClientEnvironmentRecord,
   resolve: MessageResolver,
 ): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
+  if (environment.endpoint.providerKind === "cloudflare_tunnel") {
+    return resolve(msg("Managed tunnel"));
+  }
+  if (environment.endpoint.providerKind === "manual") {
+    return environment.endpoint.httpBaseUrl;
+  }
+  return resolve(msg("Activity publishing only"));
 }
 
 function T3ConnectEnvironmentRow(props: {

@@ -33,8 +33,10 @@ import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cloudCliOAuthConfig,
   hostedAppUrlConfig,
+  relayUrlConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
+import { isSelfHostedCloudAuth } from "./hasCloudPublicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
 
 const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
@@ -127,8 +129,21 @@ const PersistedToken = Schema.Struct({
   refreshToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
   identity: Schema.optional(Schema.String),
+  mode: Schema.optional(Schema.Literals(["clerk", "self-hosted"])),
+  relayUrl: Schema.optional(Schema.String),
 });
 export type PersistedToken = typeof PersistedToken.Type;
+
+const SelfHostedAuthResponse = Schema.Struct({
+  accessToken: Schema.String,
+  refreshToken: Schema.String,
+  expiresAt: Schema.String,
+  user: Schema.Struct({
+    id: Schema.String,
+    username: Schema.String,
+    displayName: Schema.String,
+  }),
+});
 
 const PersistedTokenJson = Schema.fromJsonString(PersistedToken);
 const decodePersistedToken = Schema.decodeUnknownEffect(PersistedTokenJson);
@@ -437,6 +452,41 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
   }
 });
 
+export const selfHostedLogin = Effect.fn("cloud.cli_token.self_hosted_login")(function* (input: {
+  readonly username: string;
+  readonly password: string;
+  readonly deviceLabel?: string;
+}) {
+  const relayUrl = yield* relayUrlConfig;
+  const httpClient = yield* HttpClient.HttpClient;
+  const request = yield* HttpClientRequest.post(`${relayUrl}/v1/self-auth/login`).pipe(
+    HttpClientRequest.bodyJson({
+      username: input.username.trim(),
+      password: input.password,
+      ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
+    }),
+  );
+  const response = yield* httpClient.execute(request).pipe(Effect.timeout(OAUTH_REQUEST_TIMEOUT));
+  if (response.status >= 400) {
+    const bodyText = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+    return yield* new CloudCliAuthorizationError({
+      cause: new Error(bodyText || `Self-hosted sign-in failed (HTTP ${response.status})`),
+    });
+  }
+  const body = yield* HttpClientResponse.schemaBodyJson(SelfHostedAuthResponse)(response);
+  return {
+    token: {
+      accessToken: body.accessToken,
+      refreshToken: body.refreshToken,
+      expiresAtEpochMs: Date.parse(body.expiresAt),
+      identity: body.user.username,
+      mode: "self-hosted" as const,
+      relayUrl,
+    } satisfies PersistedToken,
+    identity: body.user.username,
+  };
+});
+
 export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_authorization_login")(
   function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
     const metadata = yield* cloudCliOAuthConfig;
@@ -501,7 +551,35 @@ export const make = Effect.gen(function* () {
     return Option.some(yield* decodePersistedToken(bytesToString(encoded.value)));
   });
 
+  const refreshSelfHosted = Effect.fn("cloud.cli_token.refresh_self_hosted")(function* (
+    token: PersistedToken,
+  ) {
+    const relayUrl = token.relayUrl ?? (yield* relayUrlConfig);
+    const request = yield* HttpClientRequest.post(`${relayUrl}/v1/self-auth/refresh`).pipe(
+      HttpClientRequest.bodyJson({ refreshToken: token.refreshToken }),
+    );
+    const response = yield* httpClient.execute(request).pipe(Effect.timeout(OAUTH_REQUEST_TIMEOUT));
+    if (response.status >= 400) {
+      return yield* new CloudCliCredentialRefreshError({
+        cause: new Error(`Self-hosted token refresh failed (${response.status})`),
+        status: response.status,
+      });
+    }
+    const body = yield* HttpClientResponse.schemaBodyJson(SelfHostedAuthResponse)(response);
+    return {
+      accessToken: body.accessToken,
+      refreshToken: body.refreshToken,
+      expiresAtEpochMs: Date.parse(body.expiresAt),
+      identity: body.user.username,
+      mode: "self-hosted" as const,
+      relayUrl,
+    } satisfies PersistedToken;
+  });
+
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
+    if (token.mode === "self-hosted" || isSelfHostedCloudAuth) {
+      return yield* refreshSelfHosted(token);
+    }
     const metadata = yield* cloudCliOAuthConfig;
     const { token: refreshed } = yield* exchangeToken(metadata, {
       grant_type: "refresh_token",

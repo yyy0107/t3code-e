@@ -1,0 +1,19 @@
+[Unit]
+Description=T3 Code Self-Hosted Auth & Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/t3-self-hosted-relay
+Environment=HOST=0.0.0.0
+Environment=PORT=8787
+Environment=DB_PATH=/opt/t3-self-hosted-relay/data/relay.sqlite
+# 建议填阿里云 EasyTier 虚拟 IP 或公网 IP（不要带末尾 /）
+# Environment=RELAY_PUBLIC_URL=http://10.222.222.10:8787
+ExecStart=/usr/bin/env node /opt/t3-self-hosted-relay/src/server.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

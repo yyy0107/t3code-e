@@ -3005,12 +3005,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
   };
+  const customUpdateUrl = Option.getOrUndefined(
+    yield* Config.String("T3CODE_DESKTOP_UPDATE_URL").pipe(Config.option),
+  )?.trim();
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
-    if (publishConfig) {
+    if (customUpdateUrl) {
+      buildConfig.publish = [
+        {
+          provider: "generic",
+          url: customUpdateUrl,
+          ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
+        },
+      ];
+    } else if (publishConfig) {
       buildConfig.publish = [publishConfig];
     } else if (mockUpdates) {
       buildConfig.publish = [

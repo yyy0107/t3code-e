@@ -38,6 +38,7 @@ import {
   RELAY_MINT_RESPONSE_TYP,
 } from "@t3tools/shared/relayJwt";
 import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -82,6 +83,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  CLOUD_MANUAL_ENDPOINT_SECRET,
   CLOUD_MINT_KEY_MANIFEST,
   CLOUD_MINT_PUBLIC_KEY,
   decodeConfirmedOrigin,
@@ -935,17 +937,20 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     relayUrl: string,
     challenge: string,
     managedTunnelsEnabled: boolean,
-  ) =>
-    makeCloudLinkProof({
+    manualEndpoint?: ReturnType<typeof parseManagedEndpointLocalOrigin> | null,
+  ) => {
+    const endpointSource = !managedTunnelsEnabled && manualEndpoint ? manualEndpoint : parsedOrigin;
+    return makeCloudLinkProof({
       challenge,
       relayIssuer: relayUrl,
       endpoint: {
-        httpBaseUrl: parsedOrigin.httpBaseUrl,
-        wsBaseUrl: parsedOrigin.wsBaseUrl,
+        httpBaseUrl: endpointSource.httpBaseUrl,
+        wsBaseUrl: endpointSource.wsBaseUrl,
         providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
       },
       origin: parsedOrigin.origin,
     });
+  };
 
   /** Installs the credentials from a relay link response. The caller holds the link-state lock. */
   const installLink = (
@@ -983,7 +988,25 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         ),
       );
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
-      const managedTunnelsEnabled = mode !== "publish_only";
+      const manualEndpointBytes = yield* secrets.get(CLOUD_MANUAL_ENDPOINT_SECRET);
+      const envManualEndpoint = Option.getOrUndefined(
+        yield* Config.String("T3CODE_CLOUD_ENDPOINT").pipe(
+          Config.option,
+          Effect.orElseSucceed(() => Option.none<string>()),
+        ),
+      )?.trim();
+      const manualEndpointRaw =
+        Option.isSome(manualEndpointBytes) && manualEndpointBytes.value.length > 0
+          ? bytesToString(manualEndpointBytes.value).trim()
+          : (envManualEndpoint ?? "");
+      const manualEndpoint =
+        manualEndpointRaw.length > 0
+          ? yield* Effect.try({
+              try: () => parseManagedEndpointLocalOrigin(manualEndpointRaw),
+              catch: () => new CloudLinkOriginInvalidError({ origin: "endpoint" }),
+            })
+          : null;
+      const managedTunnelsEnabled = mode !== "publish_only" && manualEndpoint === null;
       const relayUrl = yield* requireRelayUrl;
       const challenge = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-link-challenges`,
@@ -1000,6 +1023,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         relayUrl,
         challenge.challenge,
         managedTunnelsEnabled,
+        manualEndpoint,
       );
       const link = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-links`,

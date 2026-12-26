@@ -6,7 +6,11 @@ import "@fontsource-variable/inter";
 import "./index.css";
 
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
+import {
+  hasCloudPublicConfig,
+  hasSelfHostedCloudConfig,
+  resolveCloudPublicConfig,
+} from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
@@ -20,15 +24,20 @@ const router = startAppServices();
 
 const cloudConfig = resolveCloudPublicConfig();
 const { clerkPublishableKey } = cloudConfig;
+const selfHostedAuth = hasSelfHostedCloudConfig(cloudConfig);
 
 const app = <AppRoot router={router} />;
 
 // Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
-const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
-  ? isElectron
-    ? import("./components/clerk/ElectronManagedAuthShell")
-    : import("./components/clerk/BrowserManagedAuthShell")
+const selfHostedAuthShellModule = selfHostedAuth
+  ? import("./components/cloud/SelfHostedAuthShell")
   : null;
+const managedAuthShellModule =
+  !selfHostedAuth && hasCloudPublicConfig(cloudConfig)
+    ? isElectron
+      ? import("./components/clerk/ElectronManagedAuthShell")
+      : import("./components/clerk/BrowserManagedAuthShell")
+    : null;
 
 const initialRouteLoad = router.load();
 if (isElectron) {
@@ -41,16 +50,19 @@ if (isElectron) {
 }
 
 export const startup = Promise.all([
+  selfHostedAuthShellModule?.then((module) => module.default) ?? null,
   managedAuthShellModule?.then((module) => module.default) ?? null,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
 ])
-  .then(([ManagedAuthShell]) => {
+  .then(([SelfHostedAuthShell, ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.
     if (chunkLoadState.reloadScheduled) return;
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
-        {ManagedAuthShell && clerkPublishableKey ? (
+        {SelfHostedAuthShell ? (
+          <SelfHostedAuthShell>{app}</SelfHostedAuthShell>
+        ) : ManagedAuthShell && clerkPublishableKey ? (
           <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
         ) : (
           app

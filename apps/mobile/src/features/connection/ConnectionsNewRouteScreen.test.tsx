@@ -104,7 +104,19 @@ vi.mock("../settings/settings-navigation", () => ({
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
-vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
+vi.mock("../cloud/publicConfig", () => ({
+  hasCloudPublicConfig: () => false,
+  hasSelfHostedCloudConfig: () => false,
+}));
+vi.mock("../cloud/useCloudAuth", () => ({
+  useCloudAuth: () => ({
+    isLoaded: false,
+    isSignedIn: false,
+    userId: null,
+    getToken: async () => null,
+    getRelayToken: async () => null,
+  }),
+}));
 vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
 vi.mock("./environmentSections", () => ({

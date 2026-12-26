@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useAuth } from "@clerk/react";
+import { useCloudAuth } from "./useCloudAuth";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type CloudLinkDesiredState, reconcileCloudLink } from "@t3tools/client-runtime/cloud-link";
@@ -28,11 +28,10 @@ import {
   cloudChangeReplacesLink,
   isManagedTunnelActive,
 } from "@t3tools/client-runtime/t3-connect-state";
-import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const m = useMessages();
-  const { getToken, isSignedIn } = useAuth();
+  const { getRelayToken, isSignedIn } = useCloudAuth();
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -111,7 +110,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         canConfigureRelay: () => readEnvironmentCanConfigureRelay(target.environmentId),
         readState: () => readCachedCloudLinkState(target),
         refreshState: cloudLinkState.refresh,
-        readClerkToken: () => getToken(resolveRelayClerkTokenOptions()),
+        readClerkToken: () => getRelayToken(),
         link: linkEnvironment,
         unlink: unlinkEnvironment,
         updatePreferences: updateEnvironmentPreferences,

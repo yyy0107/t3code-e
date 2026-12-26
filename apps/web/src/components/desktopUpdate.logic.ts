@@ -36,18 +36,27 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
   return state.downloadedVersion ?? state.availableVersion;
 }
 
+function customDesktopUpdateUrl(): string | null {
+  const configured = import.meta.env.T3CODE_DESKTOP_UPDATE_URL?.trim() ?? "";
+  return configured.length > 0 ? configured.replace(/\/+$/u, "") : null;
+}
+
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
+  const customUrl = customDesktopUpdateUrl();
+  if (customUrl) return `${customUrl}/`;
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string {
+  const customUrl = customDesktopUpdateUrl();
+  if (customUrl) return `${customUrl}/`;
   return desktopReleaseRepositoryUrl(repository);
 }
 

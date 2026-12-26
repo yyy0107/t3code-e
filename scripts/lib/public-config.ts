@@ -102,24 +102,33 @@ export function loadRepoEnv({
 }
 
 function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicConfig {
+  const selfHosted =
+    firstNonEmpty(sources, "T3CODE_SELF_HOSTED_AUTH") === "1" ||
+    firstNonEmpty(sources, "T3CODE_SELF_HOSTED_AUTH")?.toLowerCase() === "true";
   return {
-    clerkPublishableKey: firstNonEmpty(
-      sources,
-      "T3CODE_CLERK_PUBLISHABLE_KEY",
-      "VITE_CLERK_PUBLISHABLE_KEY",
-      "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
-    ),
-    clerkJwtTemplate: firstNonEmpty(
-      sources,
-      "T3CODE_CLERK_JWT_TEMPLATE",
-      "VITE_CLERK_JWT_TEMPLATE",
-      "EXPO_PUBLIC_CLERK_JWT_TEMPLATE",
-    ),
-    clerkCliOAuthClientId: firstNonEmpty(
-      sources,
-      "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
-      "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
-    ),
+    clerkPublishableKey: selfHosted
+      ? undefined
+      : firstNonEmpty(
+          sources,
+          "T3CODE_CLERK_PUBLISHABLE_KEY",
+          "VITE_CLERK_PUBLISHABLE_KEY",
+          "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
+        ),
+    clerkJwtTemplate: selfHosted
+      ? undefined
+      : firstNonEmpty(
+          sources,
+          "T3CODE_CLERK_JWT_TEMPLATE",
+          "VITE_CLERK_JWT_TEMPLATE",
+          "EXPO_PUBLIC_CLERK_JWT_TEMPLATE",
+        ),
+    clerkCliOAuthClientId: selfHosted
+      ? undefined
+      : firstNonEmpty(
+          sources,
+          "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+          "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
+        ),
     relayUrl: firstNonEmpty(sources, "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL"),
     mobileOtlpTracesUrl: firstNonEmpty(
       sources,

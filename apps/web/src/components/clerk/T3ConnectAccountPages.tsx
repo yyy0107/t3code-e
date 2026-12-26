@@ -4,6 +4,8 @@ import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
+import { openSelfHostedAccount, useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
 import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
@@ -33,8 +35,19 @@ export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number][
 
 type PortalTargets = Readonly<Record<string, HTMLDivElement | undefined>>;
 
+function useSelfHostedAccountPage(): {
+  readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
+  readonly portals: ReactNode;
+} {
+  const snapshot = useSelfHostedAuthSnapshot();
+  return {
+    open: snapshot.isSignedIn ? () => openSelfHostedAccount() : null,
+    portals: null,
+  };
+}
+
 /** Keep portals rendered while the modal can open; Clerk owns the custom-page DOM nodes. */
-export function useT3ConnectAccountPage(): {
+function useClerkT3ConnectAccountPage(): {
   readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
   readonly portals: ReactNode;
 } {
@@ -70,3 +83,8 @@ export function useT3ConnectAccountPage(): {
 
   return { open: isSignedIn ? open : null, portals };
 }
+
+export const useT3ConnectAccountPage: () => {
+  readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
+  readonly portals: ReactNode;
+} = hasSelfHostedCloudConfig() ? useSelfHostedAccountPage : useClerkT3ConnectAccountPage;

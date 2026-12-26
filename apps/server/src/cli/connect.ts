@@ -25,6 +25,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -51,11 +52,14 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  CLOUD_MANUAL_ENDPOINT_SECRET,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
+import { isSelfHostedCloudAuth } from "../cloud/hasCloudPublicConfig.ts";
+import { parseManagedEndpointLocalOrigin } from "../cloud/linkChecks.ts";
 import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
@@ -115,6 +119,46 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
+  if (isSelfHostedCloudAuth) {
+    const existing = yield* tokens.getExisting.pipe(
+      Effect.catchTags({
+        CloudCliCredentialRefreshError: () =>
+          Console.log("Self-hosted sign-in expired. Sign in again.").pipe(Effect.as(Option.none())),
+      }),
+    );
+    if (Option.isSome(existing)) {
+      return existing.value.identity ?? null;
+    }
+    const envUser = Option.getOrUndefined(
+      yield* Config.String("T3CODE_CONNECT_USERNAME").pipe(Config.option),
+    )?.trim();
+    const envPassRedacted = Option.getOrUndefined(
+      yield* Config.Redacted("T3CODE_CONNECT_PASSWORD").pipe(Config.option),
+    );
+    const envPass = envPassRedacted ? Redacted.value(envPassRedacted) : undefined;
+    const username =
+      envUser && envUser.length > 0
+        ? envUser
+        : yield* Prompt.run(Prompt.String({ message: "Self-hosted relay username:" }));
+    const password =
+      envPass !== undefined && envPass.length > 0
+        ? envPass
+        : Redacted.value(
+            yield* Prompt.run(Prompt.Password({ message: "Self-hosted relay password:" })),
+          );
+    const { token, identity } = yield* CliTokenManager.selfHostedLogin({
+      username,
+      password,
+    }).pipe(
+      Effect.mapError((cause) =>
+        CliTokenManager.isCloudCliTokenManagerError(cause)
+          ? cause
+          : new CliTokenManager.CloudCliAuthorizationError({ cause }),
+      ),
+    );
+    yield* tokens.store(token);
+    return identity;
+  }
   // Without a terminal, no key press can open a browser, so sign in with a code.
   const useOutOfBandOAuth =
     options.headless ||
@@ -596,10 +640,29 @@ function formatRelayClientReady(version: string): string {
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
+  readonly endpoint?: Option.Option<string>;
   /** For `t3 up`, where the user already chose T3 Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
 }) {
-  const publishOnly = options.publishOnly ?? false;
+  const envEndpoint = Option.getOrUndefined(
+    yield* Config.String("T3CODE_CLOUD_ENDPOINT").pipe(Config.option),
+  )?.trim();
+  const manualEndpointRaw =
+    options.endpoint && Option.isSome(options.endpoint)
+      ? options.endpoint.value.trim()
+      : (envEndpoint ?? "");
+  const hasManualEndpoint = manualEndpointRaw.length > 0;
+  if (hasManualEndpoint) {
+    yield* Effect.try({
+      try: () => parseManagedEndpointLocalOrigin(manualEndpointRaw),
+      catch: () =>
+        new CliError.UserError({
+          cause: new Error("Invalid endpoint URL"),
+          userMessage: `Invalid --endpoint URL "${manualEndpointRaw}". Use http://<easytier-ip>:<port> or https://<host>.`,
+        }),
+    });
+  }
+  const publishOnly = (options.publishOnly ?? false) || hasManualEndpoint || isSelfHostedCloudAuth;
   if (!publishOnly) {
     const relayClient = yield* RelayClient.RelayClient;
     const installed = yield* acquireRelayClientForLink(
@@ -626,8 +689,13 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link T3 Connect revoked.");
   }
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  if (hasManualEndpoint) {
+    yield* secrets.set(CLOUD_MANUAL_ENDPOINT_SECRET, stringToBytes(manualEndpointRaw));
+  } else {
+    yield* secrets.remove(CLOUD_MANUAL_ENDPOINT_SECRET);
+  }
   if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;
@@ -655,6 +723,12 @@ const connectLoginCommand = Command.make("login", {
 const connectLinkCommand = Command.make("link", {
   ...projectLocationFlags,
   headless: headlessFlag,
+  endpoint: Flag.String("endpoint").pipe(
+    Flag.withDescription(
+      "Manual endpoint origin (e.g. EasyTier IP http://10.x.x.2:3773) to register with a self-hosted relay instead of a Cloudflare tunnel.",
+    ),
+    Flag.optional,
+  ),
   publishOnly: Flag.Boolean("publish-only").pipe(
     Flag.withDescription(
       "Link to publish agent activity only, with no managed tunnel. Reach this environment out of band (e.g. Tailscale).",

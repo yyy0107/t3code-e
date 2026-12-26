@@ -133,7 +133,14 @@ export function resolveRelayTracingConfig() {
     : null;
 }
 
+export function hasSelfHostedCloudConfig(config = resolveCloudPublicConfig()): boolean {
+  return Boolean(config.relayUrl && !config.clerkPublishableKey);
+}
+
 export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
+  if (hasSelfHostedCloudConfig(config)) {
+    return true;
+  }
   if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
     return false;
   }

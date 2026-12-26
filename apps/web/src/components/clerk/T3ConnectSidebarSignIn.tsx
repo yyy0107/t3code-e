@@ -1,8 +1,11 @@
-import { UserButton, useAuth } from "@clerk/react";
+import { UserButton } from "@clerk/react";
 import { T, useMessages } from "gt-react";
-import { LogInIcon, RotateCwIcon } from "lucide-react";
+import { LogInIcon, RotateCwIcon, UserIcon } from "lucide-react";
 
-import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { hasCloudPublicConfig, hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
+import { openSelfHostedAccount, useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
+import { useCloudAuth } from "../../cloud/useCloudAuth";
+import { Button } from "../ui/button";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
 import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
@@ -17,11 +20,36 @@ export function T3ConnectSidebarSignIn() {
 export function T3ConnectSidebarAvatar() {
   if (!hasCloudPublicConfig()) return null;
 
-  return <ConfiguredT3ConnectSidebarAvatar />;
+  return hasSelfHostedCloudConfig() ? (
+    <SelfHostedSidebarAvatar />
+  ) : (
+    <ConfiguredT3ConnectSidebarAvatar />
+  );
+}
+
+function SelfHostedSidebarAvatar() {
+  const snapshot = useSelfHostedAuthSnapshot();
+
+  if (!snapshot.isLoaded || !snapshot.isSignedIn || !snapshot.user) return null;
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={openSelfHostedAccount}
+      title={snapshot.user.displayName || snapshot.user.username}
+    >
+      <UserIcon className="size-4" />
+      <span className="max-w-28 truncate">
+        {snapshot.user.displayName || snapshot.user.username}
+      </span>
+    </Button>
+  );
 }
 
 function ConfiguredT3ConnectSidebarAvatar() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn } = useCloudAuth();
   const m = useMessages();
 
   if (!isLoaded || !isSignedIn) return null;
@@ -51,7 +79,7 @@ function ConfiguredT3ConnectSidebarAvatar() {
 }
 
 function ConfiguredT3ConnectSidebarSignIn() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn } = useCloudAuth();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
 
