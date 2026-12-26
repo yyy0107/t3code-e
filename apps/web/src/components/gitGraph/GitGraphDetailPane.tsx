@@ -31,7 +31,7 @@ import {
   TagIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -61,10 +61,13 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { GitGraphFileDiffView } from "./GitGraphFileDiffView";
 import {
+  clampDetailSplitPercent,
   copyTextToClipboard,
   gitGraphFileStatusMeta,
   isValidGitBranchName,
   normalizePath,
+  readGitGraphPreferences,
+  writeGitGraphPreferences,
   type GitGraphLayoutMode,
 } from "./gitGraphPreferences";
 
@@ -502,6 +505,95 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
   };
 
   const isFullscreen = props.layoutMode === "fullscreen";
+  const detailSplitRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const [splitPrefs, setSplitPrefs] = useState(() => {
+    const prefs = readGitGraphPreferences();
+    return {
+      vertical: prefs.detailVerticalSplitPercent,
+      fullscreen: prefs.detailFullscreenSplitPercent,
+    };
+  });
+
+  const activeDetailSplitPercent = isFullscreen ? splitPrefs.fullscreen : splitPrefs.vertical;
+
+  const updateDetailSplitFromPointer = (clientX: number, clientY: number, persist: boolean) => {
+    const container = detailSplitRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    if (isFullscreen) {
+      if (rect.width <= 0) return;
+      const next = clampDetailSplitPercent(((clientX - rect.left) / rect.width) * 100, 28);
+      setSplitPrefs((current) => ({ ...current, fullscreen: next }));
+      if (persist) {
+        writeGitGraphPreferences({ detailFullscreenSplitPercent: next });
+      }
+      return;
+    }
+    if (rect.height <= 0) return;
+    const next = clampDetailSplitPercent(((clientY - rect.top) / rect.height) * 100, 44);
+    setSplitPrefs((current) => ({ ...current, vertical: next }));
+    if (persist) {
+      writeGitGraphPreferences({ detailVerticalSplitPercent: next });
+    }
+  };
+
+  const handleDetailResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    draggingRef.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    updateDetailSplitFromPointer(event.clientX, event.clientY, false);
+  };
+
+  const handleDetailResizePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    updateDetailSplitFromPointer(event.clientX, event.clientY, false);
+  };
+
+  const handleDetailResizePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    updateDetailSplitFromPointer(event.clientX, event.clientY, true);
+  };
+
+  const handleDetailResizeDoubleClick = () => {
+    if (isFullscreen) {
+      setSplitPrefs((current) => ({ ...current, fullscreen: 28 }));
+      writeGitGraphPreferences({ detailFullscreenSplitPercent: 28 });
+    } else {
+      setSplitPrefs((current) => ({ ...current, vertical: 44 }));
+      writeGitGraphPreferences({ detailVerticalSplitPercent: 44 });
+    }
+  };
+
+  const detailFilesPaneStyle = isFullscreen
+    ? { width: `${activeDetailSplitPercent}%`, flexShrink: 0 }
+    : { height: `${activeDetailSplitPercent}%`, flexShrink: 0 };
+
+  const detailResizeHandle = (
+    <div
+      role="separator"
+      aria-orientation={isFullscreen ? "vertical" : "horizontal"}
+      aria-label={gt`Resize files and diff pane`}
+      onPointerDown={handleDetailResizePointerDown}
+      onPointerMove={handleDetailResizePointerMove}
+      onPointerUp={handleDetailResizePointerUp}
+      onDoubleClick={handleDetailResizeDoubleClick}
+      className={cn(
+        "group relative shrink-0 touch-none select-none bg-border/70 transition-colors hover:bg-primary/50 active:bg-primary",
+        isFullscreen ? "w-1 cursor-col-resize" : "h-1 cursor-row-resize",
+      )}
+    >
+      <div
+        aria-hidden
+        className={cn(
+          "absolute",
+          isFullscreen ? "inset-y-0 -left-1 -right-1" : "inset-x-0 -top-1 -bottom-1",
+        )}
+      />
+    </div>
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -572,16 +664,15 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
           </Empty>
         ) : commit && commitDetail ? (
           <div
+            ref={detailSplitRef}
             className={cn(
               "flex min-h-0 flex-1 overflow-hidden",
               isFullscreen ? "flex-row" : "flex-col",
             )}
           >
             <div
-              className={cn(
-                "flex min-h-0 flex-col border-border/60",
-                isFullscreen ? "w-80 shrink-0 border-r" : "max-h-[48%] shrink-0 border-b",
-              )}
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+              style={detailFilesPaneStyle}
             >
               <ScrollArea className="min-h-0 flex-1">
                 <div className="space-y-3 p-3">
@@ -910,6 +1001,8 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
               </ScrollArea>
             </div>
 
+            {detailResizeHandle}
+
             {activeFile ? (
               <GitGraphFileDiffView
                 key={activeFile.key}
@@ -952,16 +1045,15 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
         </Empty>
       ) : workingTree ? (
         <div
+          ref={detailSplitRef}
           className={cn(
             "flex min-h-0 flex-1 overflow-hidden",
             isFullscreen ? "flex-row" : "flex-col",
           )}
         >
           <div
-            className={cn(
-              "flex min-h-0 flex-col border-border/60",
-              isFullscreen ? "w-80 shrink-0 border-r" : "max-h-[42%] shrink-0 border-b",
-            )}
+            className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+            style={detailFilesPaneStyle}
           >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/40 px-3 py-2 text-xs">
               <div className="flex min-w-0 items-center gap-2">
@@ -1013,6 +1105,8 @@ export function GitGraphDetailPane(props: GitGraphDetailPaneProps) {
               </div>
             </ScrollArea>
           </div>
+
+          {detailResizeHandle}
 
           {activeFile ? (
             <GitGraphFileDiffView

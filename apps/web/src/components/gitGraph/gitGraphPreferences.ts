@@ -34,6 +34,8 @@ export interface GitGraphPreferences {
   readonly layoutMode: GitGraphLayoutMode;
   readonly rightSplitPercent: number;
   readonly bottomSplitPercent: number;
+  readonly detailVerticalSplitPercent: number;
+  readonly detailFullscreenSplitPercent: number;
 }
 
 const STORAGE_KEY = "t3code:git-graph-preferences:v1";
@@ -42,6 +44,8 @@ const DEFAULT_PREFERENCES: GitGraphPreferences = {
   layoutMode: "right",
   rightSplitPercent: 52,
   bottomSplitPercent: 52,
+  detailVerticalSplitPercent: 44,
+  detailFullscreenSplitPercent: 28,
 };
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
@@ -54,6 +58,8 @@ const GitGraphPreferencesSchema = Schema.Struct({
   layoutMode: Schema.Literals(["right", "bottom", "fullscreen"]),
   rightSplitPercent: Schema.Number,
   bottomSplitPercent: Schema.Number,
+  detailVerticalSplitPercent: Schema.optionalKey(Schema.Number),
+  detailFullscreenSplitPercent: Schema.optionalKey(Schema.Number),
 });
 
 const decodePreferences = Schema.decodeUnknownOption(GitGraphPreferencesSchema);
@@ -61,6 +67,11 @@ const decodePreferences = Schema.decodeUnknownOption(GitGraphPreferencesSchema);
 export function clampSplitPercent(value: number): number {
   if (!Number.isFinite(value)) return 52;
   return Math.min(78, Math.max(24, Math.round(value)));
+}
+
+export function clampDetailSplitPercent(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(78, Math.max(18, Math.round(value)));
 }
 
 export function readGitGraphPreferences(): GitGraphPreferences {
@@ -75,6 +86,15 @@ export function readGitGraphPreferences(): GitGraphPreferences {
       ...decoded.value,
       rightSplitPercent: clampSplitPercent(decoded.value.rightSplitPercent),
       bottomSplitPercent: clampSplitPercent(decoded.value.bottomSplitPercent),
+      detailVerticalSplitPercent: clampDetailSplitPercent(
+        decoded.value.detailVerticalSplitPercent ?? DEFAULT_PREFERENCES.detailVerticalSplitPercent,
+        DEFAULT_PREFERENCES.detailVerticalSplitPercent,
+      ),
+      detailFullscreenSplitPercent: clampDetailSplitPercent(
+        decoded.value.detailFullscreenSplitPercent ??
+          DEFAULT_PREFERENCES.detailFullscreenSplitPercent,
+        DEFAULT_PREFERENCES.detailFullscreenSplitPercent,
+      ),
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -97,6 +117,14 @@ export function writeGitGraphPreferences(patch: Partial<GitGraphPreferences>): G
     layoutMode: patch.layoutMode ?? current.layoutMode,
     rightSplitPercent: clampSplitPercent(patch.rightSplitPercent ?? current.rightSplitPercent),
     bottomSplitPercent: clampSplitPercent(patch.bottomSplitPercent ?? current.bottomSplitPercent),
+    detailVerticalSplitPercent: clampDetailSplitPercent(
+      patch.detailVerticalSplitPercent ?? current.detailVerticalSplitPercent,
+      DEFAULT_PREFERENCES.detailVerticalSplitPercent,
+    ),
+    detailFullscreenSplitPercent: clampDetailSplitPercent(
+      patch.detailFullscreenSplitPercent ?? current.detailFullscreenSplitPercent,
+      DEFAULT_PREFERENCES.detailFullscreenSplitPercent,
+    ),
   };
   if (typeof window !== "undefined") {
     try {

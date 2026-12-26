@@ -11240,6 +11240,7 @@
   "ceeeb795b5064996": "Commit or stash your changes before checking out the new branch.",
   "3134831c91d26017": "Could not create branch",
   "58259b0788992091": "Branch creation failed.",
+  "7349a4d48d2c9b16": "Resize files and diff pane",
   "2043d898e81e7a22": "Exit fullscreen",
   "bf0d72f1d1aae1e4": "Close details",
   "4fb9e969810100b6": ["Checkout ", ["branch"]],
