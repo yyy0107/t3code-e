@@ -1,3 +1,4 @@
+import { normalizeSelfHostedRelayInput } from "@t3tools/client-runtime/relay";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
@@ -13,7 +14,8 @@ import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
 export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
   const gt = useGT();
   const snapshot = useSelfHostedAuthSnapshot();
-  const defaultRelayUrl = resolveCloudPublicConfig().relay.url ?? "";
+  const defaultRelayUrl = snapshot.relayUrl ?? resolveCloudPublicConfig().relay.url ?? "";
+  const [serverUrl, setServerUrl] = useState(defaultRelayUrl);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -26,12 +28,18 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
   const [changingPassword, setChangingPassword] = useState(false);
 
   const handleSignIn = () => {
-    if (submitting || !username.trim() || !password) return;
+    if (submitting) return;
+    const normalizedServerUrl = normalizeSelfHostedRelayInput(serverUrl);
+    if (!normalizedServerUrl) {
+      setError(gt`Enter a valid server address, e.g. http://47.100.0.130 or 192.168.1.10:8787.`);
+      return;
+    }
+    if (!username.trim() || !password) return;
     setSubmitting(true);
     setError(null);
     void selfHostedAuthController
       .signIn({
-        relayUrl: defaultRelayUrl,
+        relayUrl: normalizedServerUrl,
         username: username.trim(),
         password,
         deviceLabel: Platform.OS === "android" ? "Android" : "iOS",
@@ -169,7 +177,22 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
       <ScrollView contentContainerClassName="gap-4 px-6 py-6" keyboardShouldPersistTaps="handled">
         <View className="gap-1">
           <Text className="text-lg font-t3-bold text-foreground">{gt`Self-hosted Relay`}</Text>
-          <Text className="text-xs text-foreground-muted">{defaultRelayUrl}</Text>
+        </View>
+
+        <View className="gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">{gt`Server Address`}</Text>
+          <AppTextInput
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!submitting}
+            keyboardType="url"
+            placeholder="http://47.100.0.130:8787"
+            value={serverUrl}
+            onChangeText={(value) => {
+              setServerUrl(value);
+              setError(null);
+            }}
+          />
         </View>
 
         <View className="gap-1.5">
@@ -205,7 +228,7 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
             label={submitting ? gt`Signing in…` : gt`Sign in`}
             tone="primary"
             loading={submitting}
-            disabled={submitting || !username.trim() || !password}
+            disabled={submitting || !serverUrl.trim() || !username.trim() || !password}
             onPress={() => void handleSignIn()}
           />
         </View>

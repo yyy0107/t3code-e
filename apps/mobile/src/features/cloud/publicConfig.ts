@@ -56,14 +56,22 @@ function normalizeSecureUrl(value: unknown): string | null {
   }
 }
 
+let selfHostedRelayUrlOverride: string | null = null;
+
+export function setSelfHostedRelayUrlOverride(relayUrl: string | null): void {
+  selfHostedRelayUrlOverride = relayUrl ? normalizeSecureRelayUrl(relayUrl) : null;
+}
+
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
+  const publishableKey = trimNonEmpty(extra?.clerk?.publishableKey);
+  const configuredRelayUrl = normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? "");
   return {
     clerk: {
-      publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),
+      publishableKey,
       jwtTemplate: trimNonEmpty(extra?.clerk?.jwtTemplate),
     },
     relay: {
-      url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
+      url: (!publishableKey ? selfHostedRelayUrlOverride : null) ?? configuredRelayUrl,
     },
     observability: {
       tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),

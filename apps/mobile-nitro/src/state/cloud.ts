@@ -36,8 +36,10 @@ import {
 import {
   CLERK_PUBLISHABLE_KEY,
   CLERK_RELAY_JWT_TEMPLATE,
+  getActiveRelayUrl,
   IS_SELF_HOSTED_AUTH,
   RELAY_URL,
+  setActiveRelayUrl,
 } from "../cloud/config.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
@@ -128,11 +130,23 @@ let clerk: T3Clerk | undefined;
 const nativeClerk = () => (clerk ??= new T3Clerk());
 
 const SELF_HOSTED_SESSION_KEY = "t3code.self-hosted-auth.session.v1";
+const SELF_HOSTED_RELAY_URL_KEY = "t3code.self-hosted-auth.relay-url.v1";
+
+export const selfHostedRelayUrlAtom = Atom.make<string>(RELAY_URL).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:self-hosted-relay-url"),
+);
+
+function syncActiveSelfHostedRelayUrl(relayUrl: string | null): void {
+  setActiveRelayUrl(relayUrl);
+  appAtomRegistry.set(selfHostedRelayUrlAtom, getActiveRelayUrl());
+}
 
 let selfHostedAuth: SelfHostedAuthController | undefined;
 function getSelfHostedAuth(): SelfHostedAuthController {
   selfHostedAuth ??= createSelfHostedAuthController({
     defaultRelayUrl: RELAY_URL,
+    initialRelayUrl: t3Platform().getSecureItem(SELF_HOSTED_RELAY_URL_KEY) ?? null,
     storage: {
       read: () => t3Platform().getSecureItem(SELF_HOSTED_SESSION_KEY) ?? null,
       write: (value) => {
@@ -140,6 +154,15 @@ function getSelfHostedAuth(): SelfHostedAuthController {
       },
       remove: () => {
         t3Platform().removeSecureItem(SELF_HOSTED_SESSION_KEY);
+      },
+    },
+    relayUrlStorage: {
+      read: () => t3Platform().getSecureItem(SELF_HOSTED_RELAY_URL_KEY) ?? null,
+      write: (value) => {
+        t3Platform().setSecureItem(SELF_HOSTED_RELAY_URL_KEY, value);
+      },
+      remove: () => {
+        t3Platform().removeSecureItem(SELF_HOSTED_RELAY_URL_KEY);
       },
     },
   });
@@ -233,7 +256,9 @@ function restoreClerkSession(): Promise<void> {
   if (IS_SELF_HOSTED_AUTH) {
     return getSelfHostedAuth()
       .hydrate()
-      .then(() => undefined);
+      .then((snapshot) => {
+        syncActiveSelfHostedRelayUrl(snapshot.relayUrl);
+      });
   }
   markStartupPhase("Clerk restore started");
   return nativeClerk()
@@ -257,14 +282,22 @@ export function startCloudAccount(): Promise<void> {
 }
 
 export async function signInSelfHostedAccount(input: {
+  readonly relayUrl?: string;
   readonly username: string;
   readonly password: string;
 }): Promise<SelfHostedAuthUser> {
+  const previousRelayUrl = getActiveRelayUrl();
   const session = await getSelfHostedAuth().signIn({
     ...input,
     // oxlint-disable-next-line t3code/no-untranslated-copy -- device identifier sent to self-hosted relay
     deviceLabel: "T3 Code Nitro",
   });
+  syncActiveSelfHostedRelayUrl(session.relayUrl);
+  if (previousRelayUrl !== session.relayUrl) {
+    for (const command of [environmentCatalog.removeRelayEnvironments, resetRelayTokenCache]) {
+      await runAtomCommand(appAtomRegistry, command, undefined);
+    }
+  }
   activateSelfHostedUser(session.user);
   appAtomRegistry.set(cloudAccountLoadedAtom, true);
   return session.user;

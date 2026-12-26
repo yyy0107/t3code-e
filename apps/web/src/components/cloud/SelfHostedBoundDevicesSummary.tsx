@@ -134,7 +134,8 @@ export function SelfHostedConnectSettingsSection() {
 function ConfiguredSelfHostedConnectSettingsSection() {
   const gt = useGT();
   const snapshot = useSelfHostedAuthSnapshot();
-  const relayUrl = resolveCloudPublicConfig().relayUrl;
+  const relayUrl =
+    snapshot.session?.relayUrl ?? snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl;
   const { isPending, refresh } = useSelfHostedBoundCounts();
 
   return (

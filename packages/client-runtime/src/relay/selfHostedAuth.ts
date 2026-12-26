@@ -17,8 +17,25 @@ export interface SelfHostedAuthSession {
 export interface SelfHostedAuthSnapshot {
   readonly isLoaded: boolean;
   readonly isSignedIn: boolean;
+  readonly relayUrl: string | null;
   readonly session: SelfHostedAuthSession | null;
   readonly user: SelfHostedAuthUser | null;
+}
+
+/**
+ * Normalizes user-entered self-hosted relay addresses.
+ * Accepts full origins (`http://47.100.0.130:8787`, `https://relay.example.com`) as well as
+ * bare `ip[:port]` / `localhost[:port]` (defaults to `http://`) and bare domains (defaults to `https://`).
+ */
+export function normalizeSelfHostedRelayInput(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed)) {
+    return normalizeSecureRelayUrl(trimmed);
+  }
+  return (
+    normalizeSecureRelayUrl(`http://${trimmed}`) ?? normalizeSecureRelayUrl(`https://${trimmed}`)
+  );
 }
 
 export interface SelfHostedAuthStorage {
@@ -93,7 +110,7 @@ export async function loginSelfHostedAuth(input: {
   readonly deviceLabel?: string;
   readonly fetch?: typeof globalThis.fetch;
 }): Promise<SelfHostedAuthSession> {
-  const relayUrl = normalizeSecureRelayUrl(input.relayUrl);
+  const relayUrl = normalizeSelfHostedRelayInput(input.relayUrl);
   if (!relayUrl) {
     throw new Error("Invalid relay server URL. Use https://<domain> or http://<ip>:<port>.");
   }
@@ -200,6 +217,7 @@ export async function changeSelfHostedPassword(input: {
 
 export interface SelfHostedAuthController {
   readonly getSnapshot: () => SelfHostedAuthSnapshot;
+  readonly getRelayUrl: () => string | null;
   readonly subscribe: (listener: () => void) => () => void;
   readonly hydrate: () => Promise<SelfHostedAuthSnapshot>;
   readonly signIn: (input: {
@@ -218,7 +236,9 @@ export interface SelfHostedAuthController {
 
 export function createSelfHostedAuthController(options: {
   readonly defaultRelayUrl: string | null;
+  readonly initialRelayUrl?: string | null;
   readonly storage: SelfHostedAuthStorage;
+  readonly relayUrlStorage?: SelfHostedAuthStorage;
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => number;
   readonly onSessionChange?: (session: SelfHostedAuthSession | null) => void;
@@ -226,9 +246,16 @@ export function createSelfHostedAuthController(options: {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const now = options.now ?? Date.now;
   const listeners = new Set<() => void>();
+  const normalizedDefaultRelayUrl = options.defaultRelayUrl
+    ? normalizeSelfHostedRelayInput(options.defaultRelayUrl)
+    : null;
+  let configuredRelayUrl =
+    (options.initialRelayUrl ? normalizeSelfHostedRelayInput(options.initialRelayUrl) : null) ??
+    normalizedDefaultRelayUrl;
   let snapshot: SelfHostedAuthSnapshot = {
     isLoaded: false,
     isSignedIn: false,
+    relayUrl: configuredRelayUrl,
     session: null,
     user: null,
   };
@@ -258,29 +285,51 @@ export function createSelfHostedAuthController(options: {
     }
   };
 
+  const persistRelayUrl = async (relayUrl: string | null) => {
+    configuredRelayUrl = relayUrl ?? normalizedDefaultRelayUrl;
+    if (!options.relayUrlStorage) return;
+    if (relayUrl === null) {
+      await options.relayUrlStorage.remove();
+    } else {
+      await options.relayUrlStorage.write(relayUrl);
+    }
+  };
+
   const hydrate = (): Promise<SelfHostedAuthSnapshot> => {
     if (hydratePromise) return hydratePromise;
     hydratePromise = Promise.resolve()
       .then(async () => {
-        const raw = await options.storage.read();
+        const [raw, rawRelayUrl] = await Promise.all([
+          options.storage.read(),
+          options.relayUrlStorage ? options.relayUrlStorage.read() : Promise.resolve(null),
+        ]);
         const restored = parseSession(raw);
+        const savedRelayUrl = rawRelayUrl ? normalizeSelfHostedRelayInput(rawRelayUrl) : null;
+        configuredRelayUrl = restored?.relayUrl ?? savedRelayUrl ?? configuredRelayUrl;
         emit({
           isLoaded: true,
           isSignedIn: restored !== null,
+          relayUrl: restored?.relayUrl ?? configuredRelayUrl,
           session: restored,
           user: restored?.user ?? null,
         });
         return snapshot;
       })
       .catch(() => {
-        emit({ isLoaded: true, isSignedIn: false, session: null, user: null });
+        emit({
+          isLoaded: true,
+          isSignedIn: false,
+          relayUrl: configuredRelayUrl,
+          session: null,
+          user: null,
+        });
         return snapshot;
       });
     return hydratePromise;
   };
 
   const signIn: SelfHostedAuthController["signIn"] = async (input) => {
-    const targetUrl = input.relayUrl ?? options.defaultRelayUrl ?? "";
+    const targetUrl = input.relayUrl ?? configuredRelayUrl ?? normalizedDefaultRelayUrl ?? "";
     const session = await loginSelfHostedAuth({
       relayUrl: targetUrl,
       username: input.username,
@@ -288,10 +337,11 @@ export function createSelfHostedAuthController(options: {
       ...(input.deviceLabel ? { deviceLabel: input.deviceLabel } : {}),
       fetch: fetchImpl,
     });
-    await persist(session);
+    await Promise.all([persist(session), persistRelayUrl(session.relayUrl)]);
     emit({
       isLoaded: true,
       isSignedIn: true,
+      relayUrl: session.relayUrl,
       session,
       user: session.user,
     });
@@ -304,6 +354,7 @@ export function createSelfHostedAuthController(options: {
     emit({
       isLoaded: true,
       isSignedIn: false,
+      relayUrl: configuredRelayUrl,
       session: null,
       user: null,
     });
@@ -335,11 +386,23 @@ export function createSelfHostedAuthController(options: {
         .then(async (next) => {
           if (next === null) {
             await persist(null);
-            emit({ isLoaded: true, isSignedIn: false, session: null, user: null });
+            emit({
+              isLoaded: true,
+              isSignedIn: false,
+              relayUrl: configuredRelayUrl,
+              session: null,
+              user: null,
+            });
             return null;
           }
           await persist(next);
-          emit({ isLoaded: true, isSignedIn: true, session: next, user: next.user });
+          emit({
+            isLoaded: true,
+            isSignedIn: true,
+            relayUrl: next.relayUrl,
+            session: next,
+            user: next.user,
+          });
           return next.accessToken;
         })
         .catch(() => {
@@ -370,6 +433,7 @@ export function createSelfHostedAuthController(options: {
 
   return {
     getSnapshot: () => snapshot,
+    getRelayUrl: () => snapshot.session?.relayUrl ?? configuredRelayUrl,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

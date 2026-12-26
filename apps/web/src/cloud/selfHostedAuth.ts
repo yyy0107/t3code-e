@@ -19,7 +19,11 @@ import {
   activateManagedRelayAuthentication,
   deactivateManagedRelayAuthentication,
 } from "./managedAuth";
-import { resolveCloudPublicConfig } from "./publicConfig";
+import {
+  readStoredSelfHostedRelayUrl,
+  resolveCloudPublicConfig,
+  writeStoredSelfHostedRelayUrl,
+} from "./publicConfig";
 
 const STORAGE_KEY = "t3code:self-hosted-auth:v1";
 
@@ -51,7 +55,18 @@ const webStorage: SelfHostedAuthStorage = {
   },
 };
 
+const relayUrlStorage: SelfHostedAuthStorage = {
+  read: () => readStoredSelfHostedRelayUrl(),
+  write: (value) => {
+    writeStoredSelfHostedRelayUrl(value);
+  },
+  remove: () => {
+    writeStoredSelfHostedRelayUrl(null);
+  },
+};
+
 let activeAccountId: string | null = null;
+let activeRelayUrl: string | null = null;
 
 async function cleanUpSignedOutEnvironments(): Promise<void> {
   const [removal, tokenReset] = await Promise.all([
@@ -71,22 +86,31 @@ async function cleanUpSignedOutEnvironments(): Promise<void> {
 
 export const selfHostedAuthController = createSelfHostedAuthController({
   defaultRelayUrl: resolveCloudPublicConfig().relayUrl,
+  initialRelayUrl: readStoredSelfHostedRelayUrl(),
   storage: webStorage,
+  relayUrlStorage,
   onSessionChange: (session) => {
     const previousAccountId = activeAccountId;
+    const previousRelayUrl = activeRelayUrl;
     if (!session) {
       activeAccountId = null;
+      activeRelayUrl = null;
       deactivateManagedRelayAuthentication();
       if (previousAccountId !== null) {
         void cleanUpSignedOutEnvironments();
       }
       return;
     }
-    if (previousAccountId !== null && previousAccountId !== session.user.id) {
+    writeStoredSelfHostedRelayUrl(session.relayUrl);
+    if (
+      (previousAccountId !== null && previousAccountId !== session.user.id) ||
+      (previousRelayUrl !== null && previousRelayUrl !== session.relayUrl)
+    ) {
       deactivateManagedRelayAuthentication();
       void cleanUpSignedOutEnvironments();
     }
     activeAccountId = session.user.id;
+    activeRelayUrl = session.relayUrl;
     activateManagedRelayAuthentication(session.user.id, () =>
       selfHostedAuthController.readAccessToken(),
     );

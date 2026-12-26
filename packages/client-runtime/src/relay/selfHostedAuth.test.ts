@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createSelfHostedAuthController,
+  normalizeSelfHostedRelayInput,
   type SelfHostedAuthSession,
   type SelfHostedAuthStorage,
 } from "./selfHostedAuth.ts";
@@ -58,6 +59,7 @@ describe("createSelfHostedAuthController", () => {
     expect(controller.getSnapshot()).toEqual({
       isLoaded: true,
       isSignedIn: false,
+      relayUrl: "http://10.144.0.1:8787",
       session: null,
       user: null,
     });
@@ -117,7 +119,73 @@ describe("createSelfHostedAuthController", () => {
 
     await controller.hydrate();
     expect(controller.getSnapshot().isSignedIn).toBe(true);
+    expect(controller.getSnapshot().relayUrl).toBe("http://10.144.0.1:8787");
     expect(controller.getSnapshot().user?.username).toBe("bob");
     expect(await controller.readAccessToken()).toBe("jwt-saved");
+  });
+
+  it("normalizes user-entered IP:port and domain relay addresses", () => {
+    expect(normalizeSelfHostedRelayInput("47.100.0.130:8787")).toBe("http://47.100.0.130:8787");
+    expect(normalizeSelfHostedRelayInput("47.100.0.130")).toBe("http://47.100.0.130");
+    expect(normalizeSelfHostedRelayInput(" 192.168.1.20:9000/ ")).toBe("http://192.168.1.20:9000");
+    expect(normalizeSelfHostedRelayInput("localhost:8787")).toBe("http://localhost:8787");
+    expect(normalizeSelfHostedRelayInput("relay.example.com")).toBe("https://relay.example.com");
+    expect(normalizeSelfHostedRelayInput("https://relay.example.com:8443/")).toBe(
+      "https://relay.example.com:8443",
+    );
+    expect(normalizeSelfHostedRelayInput("http://relay.example.com")).toBeNull();
+    expect(normalizeSelfHostedRelayInput("")).toBeNull();
+  });
+
+  it("remembers a custom configured relay IP:port across sign-out and hydrate", async () => {
+    const storage = memoryStorage();
+    const relayUrlStorage = memoryStorage();
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const controller = createSelfHostedAuthController({
+      defaultRelayUrl: "http://47.100.0.130",
+      storage,
+      relayUrlStorage,
+      fetch: fetchMock,
+      now: () => FIXED_NOW,
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      makeResponse({
+        accessToken: "jwt-custom",
+        expiresAt: LATER_EXPIRY_ISO,
+        refreshToken: "rt-custom",
+        user: { id: "user_9", username: "wy", displayName: "WY" },
+      }),
+    );
+
+    const session = await controller.signIn({
+      relayUrl: "192.168.1.88:8787",
+      username: "wy",
+      password: "secret",
+    });
+    expect(session.relayUrl).toBe("http://192.168.1.88:8787");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://192.168.1.88:8787/v1/self-auth/login",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(relayUrlStorage.value).toBe("http://192.168.1.88:8787");
+    expect(controller.getRelayUrl()).toBe("http://192.168.1.88:8787");
+
+    fetchMock.mockResolvedValueOnce(makeResponse({ ok: true }));
+    await controller.signOut();
+    expect(controller.getSnapshot().isSignedIn).toBe(false);
+    expect(controller.getSnapshot().relayUrl).toBe("http://192.168.1.88:8787");
+
+    const restoredController = createSelfHostedAuthController({
+      defaultRelayUrl: "http://47.100.0.130",
+      storage,
+      relayUrlStorage,
+      fetch: fetchMock,
+      now: () => FIXED_NOW,
+    });
+    await restoredController.hydrate();
+    expect(restoredController.getSnapshot().relayUrl).toBe("http://192.168.1.88:8787");
+    expect(restoredController.getRelayUrl()).toBe("http://192.168.1.88:8787");
   });
 });

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   managedRelaySessionAtom,
+  normalizeSelfHostedRelayInput,
   readManagedRelaySnapshotState,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -18,7 +19,7 @@ import { useState } from "react";
 import { createStackNavigator, NavigationContainer } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { IS_SELF_HOSTED_AUTH, RELAY_URL } from "../../cloud/config.ts";
+import { IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
 import {
@@ -27,6 +28,7 @@ import {
   deregisterRelayEnvironment,
   managedRelayQueries,
   relayEnvironmentDiscovery,
+  selfHostedRelayUrlAtom,
   signInSelfHostedAccount,
   signOutOfConnect,
 } from "../../state/cloud.ts";
@@ -57,12 +59,14 @@ function SelfHostedAccountContent() {
   const theme = useTheme();
   const m = useMessages();
   const account = useAtomValue(cloudAccountAtom);
+  const activeRelayUrl = useAtomValue(selfHostedRelayUrlAtom);
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
   const envsResult = useAtomValue(
     accountId === null ? EMPTY_ENVS_ATOM : managedRelayQueries.environmentsAtom(accountId),
   );
   const envsState = readManagedRelaySnapshotState(envsResult);
 
+  const [serverUrl, setServerUrl] = useState(activeRelayUrl);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [signingIn, setSigningIn] = useState(false);
@@ -82,6 +86,13 @@ function SelfHostedAccountContent() {
 
   const handleSignIn = async () => {
     if (signingIn) return;
+    const normalizedServerUrl = normalizeSelfHostedRelayInput(serverUrl);
+    if (!normalizedServerUrl) {
+      setSignInError(
+        mNow(msg("Enter a valid server address, e.g. http://47.100.0.130 or 192.168.1.10:8787.")),
+      );
+      return;
+    }
     const trimmedUser = username.trim();
     if (!trimmedUser || !password) {
       setSignInError(mNow(msg("Enter both username and password.")));
@@ -92,6 +103,7 @@ function SelfHostedAccountContent() {
     setSignInError(null);
     try {
       const user = await signInSelfHostedAccount({
+        relayUrl: normalizedServerUrl,
         username: trimmedUser,
         password,
       });
@@ -235,12 +247,21 @@ function SelfHostedAccountContent() {
             : undefined
         }
       >
-        <GroupedSection title={m(msg("Relay Server"))}>
-          <GroupedRow icon="server.rack" title={m(msg("Relay Server"))} subtitle={RELAY_URL} />
-        </GroupedSection>
-
         {account === null ? (
           <>
+            <GroupedSection title={m(msg("Relay Server"))}>
+              <FieldRow
+                label={m(msg("Server Address"))}
+                placeholder="http://47.100.0.130:8787"
+                defaultValue={serverUrl}
+                verbatim
+                disabled={signingIn}
+                onChange={(value) => {
+                  setServerUrl(value);
+                  setSignInError(null);
+                }}
+              />
+            </GroupedSection>
             <GroupedSection title={m(msg("Sign in"))}>
               <FieldRow
                 label={m(msg("Username"))}
@@ -270,12 +291,24 @@ function SelfHostedAccountContent() {
               label={signingIn ? m(msg("Signing in…")) : m(msg("Sign in"))}
               tone="primary"
               fullWidth
-              disabled={signingIn || username.trim().length === 0 || password.length === 0}
+              disabled={
+                signingIn ||
+                serverUrl.trim().length === 0 ||
+                username.trim().length === 0 ||
+                password.length === 0
+              }
               onPress={() => void handleSignIn()}
             />
           </>
         ) : (
           <>
+            <GroupedSection title={m(msg("Relay Server"))}>
+              <GroupedRow
+                icon="server.rack"
+                title={m(msg("Relay Server"))}
+                subtitle={activeRelayUrl}
+              />
+            </GroupedSection>
             <GroupedSection title={m(msg("T3 Account"))}>
               <GroupedRow
                 icon="person.crop.circle"

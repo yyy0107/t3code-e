@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
-import { RELAY_URL } from "../cloud/config.ts";
+import { getActiveRelayUrl } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { t3Platform } from "../platform/native.ts";
@@ -30,7 +30,6 @@ const tracedConnectionRequests = new Map([
   ["/api/orchestration/shell", "HTTP shell snapshot"],
 ]);
 
-const relayOrigin = new URL(RELAY_URL).origin;
 const relayConnectPath = /^\/v1\/environments\/[^/]+\/connect$/;
 let tracedRequestCount = 0;
 
@@ -82,9 +81,10 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const url = typeof input === "string" || input instanceof URL ? input : input.url;
   const endpoint = URL.parse(url);
   if (endpoint === null) return platformFetch(input, init);
+  const relayOrigin = URL.parse(getActiveRelayUrl())?.origin ?? null;
   const path = endpoint.pathname;
   const request =
-    endpoint.origin === relayOrigin
+    relayOrigin !== null && endpoint.origin === relayOrigin
       ? path === "/v1/client/dpop-token"
         ? "T3 Connect DPoP token"
         : relayConnectPath.test(path)

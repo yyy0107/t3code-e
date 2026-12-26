@@ -57,12 +57,41 @@ function resolveConnectConfig() {
   return { clerkPublishableKey, clerkJwtTemplate, relayUrl };
 }
 
+export const SELF_HOSTED_RELAY_URL_STORAGE_KEY = "t3code:self-hosted-relay-url:v1";
+
+export function readStoredSelfHostedRelayUrl(): string | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem(SELF_HOSTED_RELAY_URL_STORAGE_KEY);
+    return raw ? normalizeSecureRelayUrl(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredSelfHostedRelayUrl(relayUrl: string | null): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (!relayUrl) {
+      window.localStorage.removeItem(SELF_HOSTED_RELAY_URL_STORAGE_KEY);
+      return;
+    }
+    const normalized = normalizeSecureRelayUrl(relayUrl);
+    if (normalized) {
+      window.localStorage.setItem(SELF_HOSTED_RELAY_URL_STORAGE_KEY, normalized);
+    }
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
+
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   const { clerkPublishableKey, clerkJwtTemplate, relayUrl } = resolveConnectConfig();
+  const storedSelfHostedRelayUrl = !clerkPublishableKey ? readStoredSelfHostedRelayUrl() : null;
   return {
     clerkPublishableKey,
     clerkJwtTemplate,
-    relayUrl: normalizeSecureRelayUrl(relayUrl ?? ""),
+    relayUrl: storedSelfHostedRelayUrl ?? normalizeSecureRelayUrl(relayUrl ?? ""),
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
         (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",

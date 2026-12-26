@@ -26,7 +26,7 @@ import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect } from "react";
 
-import { RELAY_URL } from "../../cloud/config.ts";
+import { getActiveRelayUrl } from "../../cloud/config.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
@@ -66,7 +66,11 @@ const {
   commands: createCloudLinkCommands(
     connectionAtomRuntime,
     "nitro",
-    Effect.sync(() => ({ relayUrl: RELAY_URL, m: mNow, prepareTunnel: requireRelayClient(mNow) })),
+    Effect.sync(() => ({
+      relayUrl: getActiveRelayUrl(),
+      m: mNow,
+      prepareTunnel: requireRelayClient(mNow),
+    })),
   ),
   updateSettings: serverEnvironment.updateSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,

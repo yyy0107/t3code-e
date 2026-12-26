@@ -10,9 +10,10 @@ const layerRelayDpopSigner = DpopProof.layerSigner({
   loadOrCreateKey: loadOrCreateProofKey(),
 });
 
-export const layer = (relayUrl: string) =>
+export const layer = (relayUrl: string, resolveRelayUrl?: () => string | null | undefined) =>
   ManagedRelay.layer({
     relayUrl,
+    ...(resolveRelayUrl ? { resolveRelayUrl } : {}),
     clientId: RelayMobileClientId,
     accessTokenStore: managedRelayAccessTokenStore,
   }).pipe(Layer.provideMerge(layerRelayDpopSigner));

@@ -1,3 +1,4 @@
+import { normalizeSelfHostedRelayInput } from "@t3tools/client-runtime/relay";
 import { T, useGT } from "gt-react";
 import { KeyRoundIcon, LogOutIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
@@ -65,16 +66,27 @@ function SelfHostedAuthDialog() {
 
 function SignInPopup() {
   const gt = useGT();
-  const relayUrl = resolveCloudPublicConfig().relayUrl;
+  const snapshot = useSelfHostedAuthSnapshot();
+  const initialRelayUrl = snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl ?? "";
+  const serverUrlId = useId();
   const usernameId = useId();
   const passwordId = useId();
+  const [serverUrl, setServerUrl] = useState(initialRelayUrl);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const normalizedServerUrl = normalizeSelfHostedRelayInput(serverUrl);
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!normalizedServerUrl) {
+      setError(
+        gt`Please enter a valid server address, e.g. http://47.100.0.130 or 192.168.1.10:8787.`,
+      );
+      return;
+    }
     if (!username.trim() || !password) {
       setError(gt`Please enter your username and password.`);
       return;
@@ -83,6 +95,7 @@ function SignInPopup() {
     setError(null);
     try {
       await selfHostedAuthController.signIn({
+        relayUrl: normalizedServerUrl,
         username: username.trim(),
         password,
       });
@@ -97,19 +110,36 @@ function SignInPopup() {
 
   return (
     <DialogPopup className="max-w-md">
-      <form onSubmit={(event) => void handleSubmit(event)}>
+      <form className="flex min-h-0 flex-col" onSubmit={(event) => void handleSubmit(event)}>
         <DialogHeader>
           <DialogTitle>
             <T>Sign in to T3 Connect</T>
           </DialogTitle>
           <DialogDescription>
-            {relayUrl
-              ? gt`Self-hosted server: ${{ relayUrl }}`
-              : gt`Self-hosted relay URL is not configured.`}
+            <T>Configure your self-hosted server address and sign in with your account.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor={serverUrlId}>
+                <T>Server address (IP:port)</T>
+              </Label>
+              <Input
+                id={serverUrlId}
+                type="text"
+                inputMode="url"
+                value={serverUrl}
+                onChange={(event) => {
+                  setServerUrl(event.currentTarget.value);
+                  setError(null);
+                }}
+                autoComplete="url"
+                spellCheck={false}
+                disabled={submitting}
+                placeholder="http://47.100.0.130:8787"
+              />
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor={usernameId}>
                 <T>Username</T>
@@ -117,9 +147,12 @@ function SignInPopup() {
               <Input
                 id={usernameId}
                 value={username}
-                onChange={(event) => setUsername(event.currentTarget.value)}
+                onChange={(event) => {
+                  setUsername(event.currentTarget.value);
+                  setError(null);
+                }}
                 autoComplete="username"
-                autoFocus
+                autoFocus={Boolean(initialRelayUrl)}
                 disabled={submitting}
                 placeholder="admin"
               />
@@ -132,7 +165,10 @@ function SignInPopup() {
                 id={passwordId}
                 type="password"
                 value={password}
-                onChange={(event) => setPassword(event.currentTarget.value)}
+                onChange={(event) => {
+                  setPassword(event.currentTarget.value);
+                  setError(null);
+                }}
                 autoComplete="current-password"
                 disabled={submitting}
                 placeholder="••••••••"
@@ -150,7 +186,10 @@ function SignInPopup() {
           >
             <T>Cancel</T>
           </Button>
-          <Button type="submit" disabled={submitting || !username.trim() || !password}>
+          <Button
+            type="submit"
+            disabled={submitting || !serverUrl.trim() || !username.trim() || !password}
+          >
             {submitting ? gt`Signing in…` : gt`Sign in`}
           </Button>
         </DialogFooter>
@@ -162,7 +201,8 @@ function SignInPopup() {
 function SignedInAccountPopup() {
   const gt = useGT();
   const snapshot = useSelfHostedAuthSnapshot();
-  const relayUrl = resolveCloudPublicConfig().relayUrl;
+  const relayUrl =
+    snapshot.session?.relayUrl ?? snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl;
   const currentPasswordId = useId();
   const newPasswordId = useId();
   const [signingOut, setSigningOut] = useState(false);

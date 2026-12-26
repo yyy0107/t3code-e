@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 
-import { RELAY_URL } from "../../cloud/config.ts";
+import { getActiveRelayUrl } from "../../cloud/config.ts";
 import { loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
@@ -186,7 +186,7 @@ const linkEnvironmentToCloudWithPreference = Effect.fn(
     target._tag === "PrimaryConnectionTarget"
       ? target.wsBaseUrl
       : httpBaseUrl.replace(/^http/, "ws");
-  const relayUrl = RELAY_URL;
+  const relayUrl = getActiveRelayUrl();
 
   yield* executeConnectedEnvironmentHttpRequest({
     group: "connect",
