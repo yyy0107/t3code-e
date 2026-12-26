@@ -88,6 +88,15 @@ function requestOrigin(req, configuredIssuer) {
   return `${proto}://${host}`;
 }
 
+function clientIp(req) {
+  const forwarded = String(req.headers["x-forwarded-for"] || "")
+    .split(",")[0]
+    .trim();
+  const realIp = String(req.headers["x-real-ip"] || "").trim();
+  const raw = forwarded || realIp || req.socket?.remoteAddress || "";
+  return raw.replace(/^::ffff:/u, "") || "unknown";
+}
+
 function parseBearer(req) {
   const header = String(req.headers.authorization || "").trim();
   const match = /^Bearer\s+(.+)$/iu.exec(header);
@@ -114,6 +123,21 @@ export function createSelfHostedRelayServer(options = {}) {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const store = new RelayStore(dbPath);
   const mintKeys = store.getOrCreateMintKeyPair();
+
+  function recordAudit(entry) {
+    const saved = store.appendAuditLog(entry);
+    const parts = [
+      `[${saved.createdAt}]`,
+      `[${saved.category}.${saved.event}]`,
+      `status=${saved.outcome}`,
+      saved.username ? `user=${saved.username}` : null,
+      saved.ip ? `ip=${saved.ip}` : null,
+      saved.target ? `target=${JSON.stringify(saved.target)}` : null,
+      saved.detail ? `detail=${JSON.stringify(saved.detail)}` : null,
+    ].filter(Boolean);
+    console.log(`[self-hosted-relay] ${parts.join(" ")}`);
+    return saved;
+  }
 
   if (options.initUsername && options.initPassword) {
     store.ensureUser({
@@ -232,6 +256,7 @@ export function createSelfHostedRelayServer(options = {}) {
     }
     return {
       userId: user.id,
+      username: user.username,
       proofKeyThumbprint: dpop.thumbprint,
       scopes,
     };
@@ -288,6 +313,7 @@ export function createSelfHostedRelayServer(options = {}) {
     }
 
     const origin = requestOrigin(req, configuredIssuer);
+    const ip = clientIp(req);
     const parsedUrl = new URL(req.url || "/", origin);
     const pathname = parsedUrl.pathname;
     const fullUrl = `${origin}${pathname}`;
@@ -344,8 +370,19 @@ export function createSelfHostedRelayServer(options = {}) {
       // ─── Self-hosted User Authentication ───────────────────────────────
       if (req.method === "POST" && pathname === "/v1/self-auth/login") {
         const body = await readParsedBody(req);
-        const user = store.authenticateUser(body.username || "", body.password || "");
+        const attemptedUser = String(body.username || "").trim();
+        const deviceLabel = body.deviceLabel ? String(body.deviceLabel) : null;
+        const user = store.authenticateUser(attemptedUser, body.password || "");
         if (!user) {
+          recordAudit({
+            category: "auth",
+            event: "login",
+            outcome: "fail",
+            username: attemptedUser || null,
+            ip,
+            target: deviceLabel,
+            detail: "invalid_credentials",
+          });
           sendJson(res, 401, {
             code: "invalid_credentials",
             message: "Invalid username or password.",
@@ -355,8 +392,17 @@ export function createSelfHostedRelayServer(options = {}) {
         const issued = issueUserAccessToken(user, origin);
         const refresh = store.createRefreshToken({
           userId: user.id,
-          deviceLabel: body.deviceLabel || null,
+          deviceLabel,
           ttlSeconds: REFRESH_TOKEN_TTL_SECONDS,
+        });
+        recordAudit({
+          category: "auth",
+          event: "login",
+          outcome: "ok",
+          userId: user.id,
+          username: user.username,
+          ip,
+          target: deviceLabel,
         });
         sendJson(res, 200, {
           ...issued,
@@ -373,6 +419,13 @@ export function createSelfHostedRelayServer(options = {}) {
           REFRESH_TOKEN_TTL_SECONDS,
         );
         if (!rotated) {
+          recordAudit({
+            category: "auth",
+            event: "refresh",
+            outcome: "fail",
+            ip,
+            detail: "invalid_refresh_token",
+          });
           sendJson(res, 401, {
             code: "invalid_refresh_token",
             message: "Session expired. Sign in again.",
@@ -380,6 +433,14 @@ export function createSelfHostedRelayServer(options = {}) {
           return;
         }
         const issued = issueUserAccessToken(rotated.user, origin);
+        recordAudit({
+          category: "auth",
+          event: "refresh",
+          outcome: "ok",
+          userId: rotated.user.id,
+          username: rotated.user.username,
+          ip,
+        });
         sendJson(res, 200, {
           ...issued,
           refreshToken: rotated.refreshToken,
@@ -393,7 +454,24 @@ export function createSelfHostedRelayServer(options = {}) {
         if (body.refreshToken) {
           store.revokeRefreshToken(body.refreshToken);
         }
+        recordAudit({
+          category: "auth",
+          event: "logout",
+          outcome: "ok",
+          ip,
+        });
         sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/v1/self-auth/audit-logs") {
+        const principal = requireUserBearer(req, res);
+        if (!principal) return;
+        const category = parsedUrl.searchParams.get("category") || "all";
+        const limit = Number(parsedUrl.searchParams.get("limit") || "50");
+        sendJson(res, 200, {
+          logs: store.listAuditLogs({ category, userId: principal.userId, limit }),
+        });
         return;
       }
 
@@ -415,6 +493,15 @@ export function createSelfHostedRelayServer(options = {}) {
         if (!principal) return;
         const body = await readParsedBody(req);
         if (!store.authenticateUser(principal.username, body.currentPassword || "")) {
+          recordAudit({
+            category: "auth",
+            event: "password_change",
+            outcome: "fail",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            detail: "invalid_current_password",
+          });
           sendJson(res, 401, {
             code: "invalid_credentials",
             message: "Current password is incorrect.",
@@ -424,9 +511,26 @@ export function createSelfHostedRelayServer(options = {}) {
         try {
           store.updatePassword(principal.username, body.newPassword || "");
         } catch (err) {
+          recordAudit({
+            category: "auth",
+            event: "password_change",
+            outcome: "fail",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            detail: err.message,
+          });
           sendJson(res, 400, { code: "invalid_password", message: err.message });
           return;
         }
+        recordAudit({
+          category: "auth",
+          event: "password_change",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+        });
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -446,6 +550,14 @@ export function createSelfHostedRelayServer(options = {}) {
         try {
           user = verifyUserBearerToken(body.subject_token || "");
         } catch {
+          recordAudit({
+            category: "auth",
+            event: "dpop_token",
+            outcome: "fail",
+            ip,
+            target: body.client_id || null,
+            detail: "invalid_bearer",
+          });
           sendAuthError(res, "invalid_bearer");
           return;
         }
@@ -457,6 +569,16 @@ export function createSelfHostedRelayServer(options = {}) {
             expectedUrl: fullUrl,
           });
         } catch {
+          recordAudit({
+            category: "auth",
+            event: "dpop_token",
+            outcome: "fail",
+            userId: user.userId,
+            username: user.username,
+            ip,
+            target: body.client_id || null,
+            detail: "invalid_dpop_proof",
+          });
           sendAuthError(res, "invalid_dpop", "invalid_proof");
           return;
         }
@@ -485,6 +607,16 @@ export function createSelfHostedRelayServer(options = {}) {
             iat: now,
             exp: now + DPOP_ACCESS_TOKEN_TTL_SECONDS,
           },
+        });
+        recordAudit({
+          category: "auth",
+          event: "dpop_token",
+          outcome: "ok",
+          userId: user.userId,
+          username: user.username,
+          ip,
+          target: body.client_id || "t3-web",
+          detail: scope,
         });
         sendJson(res, 200, {
           access_token: accessToken,
@@ -666,6 +798,17 @@ export function createSelfHostedRelayServer(options = {}) {
           return;
         }
 
+        recordAudit({
+          category: "env",
+          event: "link",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: label,
+          detail: `${endpoint.httpBaseUrl} (${environmentId})`,
+        });
+
         sendJson(res, 200, {
           ok: true,
           cloudUserId: principal.userId,
@@ -684,7 +827,18 @@ export function createSelfHostedRelayServer(options = {}) {
         const principal = requireUserBearer(req, res);
         if (!principal) return;
         const environmentId = decodeURIComponent(unlinkMatch[1]);
+        const existingLink = store.getEnvironmentLinkById(environmentId);
         store.deleteEnvironmentLink({ environmentId, userId: principal.userId });
+        recordAudit({
+          category: "env",
+          event: "unlink",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: existingLink?.label || environmentId,
+          detail: environmentId,
+        });
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -769,6 +923,16 @@ export function createSelfHostedRelayServer(options = {}) {
           ) {
             throw new Error("Health proof mismatch");
           }
+          recordAudit({
+            category: "connect",
+            event: "status",
+            outcome: "ok",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: link.label,
+            detail: `online (${link.httpBaseUrl})`,
+          });
           sendJson(res, 200, {
             environmentId,
             endpoint,
@@ -777,6 +941,16 @@ export function createSelfHostedRelayServer(options = {}) {
             descriptor: resp.json.descriptor,
           });
         } catch (err) {
+          recordAudit({
+            category: "connect",
+            event: "status",
+            outcome: "fail",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: link.label,
+            detail: `${classifyEndpointError(err)}: ${err?.message || "unreachable"}`,
+          });
           sendJson(res, 200, {
             environmentId,
             endpoint,
@@ -878,6 +1052,16 @@ export function createSelfHostedRelayServer(options = {}) {
             });
             return;
           }
+          recordAudit({
+            category: "connect",
+            event: "mint",
+            outcome: "ok",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: link.label,
+            detail: `${link.httpBaseUrl}${body.deviceId ? ` device=${body.deviceId}` : ""}`,
+          });
           sendJson(res, 200, {
             environmentId,
             endpoint: {
@@ -890,6 +1074,16 @@ export function createSelfHostedRelayServer(options = {}) {
           });
         } catch (err) {
           const failure = classifyEndpointError(err);
+          recordAudit({
+            category: "connect",
+            event: "mint",
+            outcome: "fail",
+            userId: principal.userId,
+            username: principal.username,
+            ip,
+            target: link.label,
+            detail: `${failure}: ${err?.message || "endpoint_request_failed"}`,
+          });
           if (failure === "timeout") {
             sendJson(res, 504, {
               _tag: "RelayEnvironmentEndpointTimedOutError",
@@ -915,6 +1109,16 @@ export function createSelfHostedRelayServer(options = {}) {
         if (!principal) return;
         const body = await readParsedBody(req);
         store.upsertMobileDevice(principal.userId, body);
+        recordAudit({
+          category: "device",
+          event: "register",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: body.label || body.deviceId || null,
+          detail: `${body.platform || "unknown"}${body.appVersion ? ` v${body.appVersion}` : ""}`,
+        });
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -937,7 +1141,17 @@ export function createSelfHostedRelayServer(options = {}) {
       if (req.method === "DELETE" && unregisterDeviceMatch) {
         const principal = requireDpopClient(req, res, "mobile:registration", fullUrl);
         if (!principal) return;
-        store.deleteMobileDevice(principal.userId, decodeURIComponent(unregisterDeviceMatch[1]));
+        const deviceId = decodeURIComponent(unregisterDeviceMatch[1]);
+        store.deleteMobileDevice(principal.userId, deviceId);
+        recordAudit({
+          category: "device",
+          event: "unregister",
+          outcome: "ok",
+          userId: principal.userId,
+          username: principal.username,
+          ip,
+          target: deviceId,
+        });
         sendJson(res, 200, { ok: true });
         return;
       }

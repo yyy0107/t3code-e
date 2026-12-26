@@ -11,17 +11,42 @@ function usage() {
   node src/cli.mjs user passwd <username> <newPassword>
   node src/cli.mjs user rm <username>
   node src/cli.mjs user list
-  node src/cli.mjs env list`);
+  node src/cli.mjs env list
+  node src/cli.mjs logs [all|auth|connect|env|device] [limit]`);
 }
 
-if (!group || !action) {
+if (!group) {
   usage();
   process.exit(1);
 }
 
 const store = new RelayStore(dbPath);
 try {
-  if (group === "user" && action === "add") {
+  if (group === "logs") {
+    const maybeCategory = action && !/^\d+$/u.test(action) ? action : "all";
+    const maybeLimit = action && /^\d+$/u.test(action) ? Number(action) : Number(args[0] || 50);
+    const logs = store.listAuditLogs({ category: maybeCategory, limit: maybeLimit });
+    if (logs.length === 0) {
+      console.log("(no audit logs)");
+    } else {
+      for (const row of logs) {
+        console.log(
+          [
+            row.createdAt,
+            `${row.category}.${row.event}`,
+            row.outcome,
+            row.username || "-",
+            row.ip || "-",
+            row.target || "-",
+            row.detail || "-",
+          ].join("\t"),
+        );
+      }
+    }
+  } else if (!action) {
+    usage();
+    process.exit(1);
+  } else if (group === "user" && action === "add") {
     const [username, password, displayName] = args;
     const created = store.createUser({ username, password, displayName });
     console.log(`Created user: ${created.username} (${created.id})`);

@@ -85,6 +85,25 @@ export class RelayStore {
         updated_at TEXT NOT NULL,
         PRIMARY KEY (user_id, device_id)
       );
+
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        category TEXT NOT NULL,
+        event TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        user_id TEXT,
+        username TEXT,
+        ip TEXT,
+        target TEXT,
+        detail TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at
+        ON audit_logs (id DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_category_id
+        ON audit_logs (category, id DESC);
     `);
   }
 
@@ -517,5 +536,84 @@ export class RelayStore {
     this.db
       .prepare("DELETE FROM mobile_devices WHERE user_id = ? AND device_id = ?")
       .run(userId, deviceId);
+  }
+
+  appendAuditLog({
+    category,
+    event,
+    outcome = "ok",
+    userId = null,
+    username = null,
+    ip = null,
+    target = null,
+    detail = null,
+  }) {
+    const createdAt = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `INSERT INTO audit_logs (created_at, category, event, outcome, user_id, username, ip, target, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        createdAt,
+        String(category),
+        String(event),
+        String(outcome),
+        userId ? String(userId) : null,
+        username ? String(username) : null,
+        ip ? String(ip) : null,
+        target ? String(target) : null,
+        detail ? String(detail) : null,
+      );
+    const insertedId = Number(res.lastInsertRowid || 0);
+    if (insertedId > 5000 && insertedId % 100 === 0) {
+      this.db.prepare("DELETE FROM audit_logs WHERE id <= ?").run(insertedId - 5000);
+    }
+    return {
+      id: insertedId,
+      createdAt,
+      category,
+      event,
+      outcome,
+      userId,
+      username,
+      ip,
+      target,
+      detail,
+    };
+  }
+
+  listAuditLogs({ category = null, userId = null, limit = 50 } = {}) {
+    const safeLimit = Math.max(1, Math.min(500, Number(limit) || 50));
+    const conditions = [];
+    const params = [];
+    if (category && category !== "all") {
+      conditions.push("category = ?");
+      params.push(String(category));
+    }
+    if (userId) {
+      conditions.push("user_id = ?");
+      params.push(String(userId));
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    params.push(safeLimit);
+    return this.db
+      .prepare(
+        `SELECT id, created_at, category, event, outcome, user_id, username, ip, target, detail
+         FROM audit_logs ${where} ORDER BY id DESC LIMIT ?`,
+      )
+      .all(...params)
+      .map((row) => ({
+        id: row.id,
+        createdAt: row.created_at,
+        category: row.category,
+        event: row.event,
+        outcome: row.outcome,
+        userId: row.user_id,
+        username: row.username,
+        ip: row.ip,
+        target: row.target,
+        detail: row.detail,
+      }));
   }
 }
