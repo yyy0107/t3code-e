@@ -307,6 +307,7 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as GitGraphService from "./git/GitGraphService.ts";
 import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
@@ -3502,6 +3503,7 @@ const layerWsRpc = (
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+        const gitGraph = yield* GitGraphService.GitGraphService;
         const review = yield* ReviewService.ReviewService;
         const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
         const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
@@ -5055,6 +5057,34 @@ const layerWsRpc = (
               .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
           [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
           [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
+          [WS_METHODS.gitGraphLog]: (input) => gitGraph.getLog(input),
+          [WS_METHODS.gitGraphCommitDetail]: (input) => gitGraph.getCommitDetail(input),
+          [WS_METHODS.gitGraphWorkingTree]: (input) => gitGraph.getWorkingTree(input),
+          [WS_METHODS.gitGraphFileDiff]: (input) => gitGraph.getFileDiff(input),
+          [WS_METHODS.gitGraphFetch]: (input) =>
+            gitGraph.fetch(input).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.gitGraphCreateBranch]: (input) =>
+            (input.checkout
+              ? captureBeforeCheckout("GitGraphService.createBranch", input.cwd).pipe(
+                  Effect.flatMap((beforeCheckout) =>
+                    gitGraph.createBranch(input, { beforeCheckout }),
+                  ),
+                )
+              : gitGraph.createBranch(input)
+            ).pipe(
+              Effect.tap(() =>
+                input.checkout
+                  ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
+                  : refreshStatusForCwd(input.cwd),
+              ),
+            ),
+          [WS_METHODS.gitGraphCheckoutBranch]: (input) =>
+            captureBeforeCheckout("GitGraphService.checkoutBranch", input.cwd).pipe(
+              Effect.flatMap((beforeCheckout) =>
+                gitGraph.checkoutBranch(input, { beforeCheckout }),
+              ),
+              Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
+            ),
           [WS_METHODS.previewOpen]: (input) => previewManager.open(input),
           [WS_METHODS.previewResize]: (input) => previewManager.resize(input),
           [WS_METHODS.previewAdjust]: (input) => previewManager.adjust(input),
