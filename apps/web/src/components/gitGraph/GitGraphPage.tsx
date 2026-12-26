@@ -39,10 +39,12 @@ import { toastManager } from "../ui/toast";
 import { GitGraphCommitList, type GitGraphSelection } from "./GitGraphCommitList";
 import { GitGraphDetailPane } from "./GitGraphDetailPane";
 import { GitGraphHeader, type GitGraphProjectGroup } from "./GitGraphHeader";
+import { GitGraphTreeSidebar } from "./GitGraphTreeSidebar";
 import { CreateWorktreeDialog, RemoveWorktreeDialog } from "./GitGraphWorktreeDialogs";
 import {
   clampSplitPercent,
   mergeGitGraphCommits,
+  normalizePath,
   readGitGraphPreferences,
   resolveEffectiveCwd,
   resolveSelectedGitGraphProject,
@@ -246,6 +248,13 @@ export function GitGraphPage() {
     worktrees,
     threads: projectThreads,
   });
+
+  const threadCountByWorktree = new Map<string, number>();
+  for (const thread of projectThreads) {
+    if (!thread.worktreePath) continue;
+    const key = normalizePath(thread.worktreePath);
+    threadCountByWorktree.set(key, (threadCountByWorktree.get(key) ?? 0) + 1);
+  }
 
   const selection: GitGraphSelection = search.commit
     ? { kind: "commit", sha: search.commit }
@@ -623,6 +632,13 @@ export function GitGraphPage() {
           }}
           canRemoveWorktree={canRemoveWorktree}
           onRemoveWorktree={(worktree) => setRemoveWorktreeTarget(worktree)}
+          showTreeSidebar={savedPreferences.showTreeSidebar}
+          onToggleTreeSidebar={() => {
+            const nextPrefs = writeGitGraphPreferences({
+              showTreeSidebar: !savedPreferences.showTreeSidebar,
+            });
+            setSavedPreferences(nextPrefs);
+          }}
           refs={logData?.refs ?? []}
           refFilter={search.refFilter}
           onRefFilterChange={(refFilter) => {
@@ -723,57 +739,137 @@ export function GitGraphPage() {
             </EmptyHeader>
           </Empty>
         ) : (
-          <div
-            ref={splitContainerRef}
-            className={cn(
-              "flex min-h-0 flex-1 overflow-hidden",
-              layoutMode === "bottom" ? "flex-col" : "flex-row",
-            )}
-          >
-            {!(selection !== null && layoutMode === "fullscreen") ? (
-              <div
-                className="flex min-h-0 min-w-0 flex-col overflow-hidden"
-                style={
-                  selection !== null
-                    ? layoutMode === "bottom"
-                      ? { height: `${splitPercent}%`, flexShrink: 0 }
-                      : { width: `${splitPercent}%`, flexShrink: 0 }
-                    : { flex: "1 1 0%" }
-                }
-              >
-                {layout.rows.length === 0 ? (
-                  <Empty>
-                    <EmptyMedia variant="icon">
-                      <GitGraphIcon aria-hidden />
-                    </EmptyMedia>
-                    <EmptyHeader>
-                      <EmptyTitle>
-                        <T>No commits found</T>
-                      </EmptyTitle>
-                      <EmptyDescription>
-                        {hasActiveFilters ? (
-                          <T>No commits match your current filters.</T>
-                        ) : (
-                          <T>This repository does not have any commits yet.</T>
-                        )}
-                      </EmptyDescription>
-                    </EmptyHeader>
-                    {hasActiveFilters ? (
-                      <Button variant="outline" size="xs" onClick={handleClearFilters}>
-                        <T>Clear filters</T>
-                      </Button>
-                    ) : null}
-                  </Empty>
-                ) : (
-                  <GitGraphCommitList
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {savedPreferences.showTreeSidebar &&
+            worktrees.length > 0 &&
+            !(selection !== null && layoutMode === "fullscreen") ? (
+              <GitGraphTreeSidebar
+                projectTitle={selectedProject.title}
+                projectWorkspaceRoot={selectedProject.workspaceRoot}
+                worktrees={worktrees}
+                effectiveCwd={effectiveCwd}
+                refs={logData?.refs ?? []}
+                refFilter={search.refFilter}
+                threadCountByWorktree={threadCountByWorktree}
+                canCreateWorktree={canCreateWorktree}
+                canRemoveWorktree={canRemoveWorktree}
+                onSelectWorktree={handleSelectWorktree}
+                onCreateWorktree={() => {
+                  const baseRef = logData?.currentBranch ?? logData?.headSha;
+                  if (!baseRef) return;
+                  setCreateWorktreeTarget({
+                    refName: baseRef,
+                    label: logData?.currentBranch ?? baseRef.slice(0, 7),
+                  });
+                }}
+                onRemoveWorktree={(worktree) => setRemoveWorktreeTarget(worktree)}
+                onToggleRefFilter={(nextRef) => {
+                  setExtraPages(null);
+                  updateSearch({ refFilter: nextRef });
+                }}
+              />
+            ) : null}
+
+            <div
+              ref={splitContainerRef}
+              className={cn(
+                "flex min-h-0 min-w-0 flex-1 overflow-hidden",
+                layoutMode === "bottom" ? "flex-col" : "flex-row",
+              )}
+            >
+              {!(selection !== null && layoutMode === "fullscreen") ? (
+                <div
+                  className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                  style={
+                    selection !== null
+                      ? layoutMode === "bottom"
+                        ? { height: `${splitPercent}%`, flexShrink: 0 }
+                        : { width: `${splitPercent}%`, flexShrink: 0 }
+                      : { flex: "1 1 0%" }
+                  }
+                >
+                  {layout.rows.length === 0 ? (
+                    <Empty>
+                      <EmptyMedia variant="icon">
+                        <GitGraphIcon aria-hidden />
+                      </EmptyMedia>
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          <T>No commits found</T>
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          {hasActiveFilters ? (
+                            <T>No commits match your current filters.</T>
+                          ) : (
+                            <T>This repository does not have any commits yet.</T>
+                          )}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      {hasActiveFilters ? (
+                        <Button variant="outline" size="xs" onClick={handleClearFilters}>
+                          <T>Clear filters</T>
+                        </Button>
+                      ) : null}
+                    </Empty>
+                  ) : (
+                    <GitGraphCommitList
+                      environmentId={selectedProject.environmentId}
+                      layout={layout}
+                      workingTreeSummary={workingTreeSummary}
+                      threadsByCommit={threadsByCommit}
+                      selection={selection}
+                      onSelectWorkingTree={() =>
+                        updateSearch({ workingTree: true, commit: undefined })
+                      }
+                      onSelectCommit={(sha) =>
+                        updateSearch({ commit: sha, workingTree: undefined })
+                      }
+                      onOpenThread={(threadId) => {
+                        void navigate({
+                          to: "/$environmentId/$threadId",
+                          params: {
+                            environmentId: selectedProject.environmentId,
+                            threadId,
+                          },
+                        });
+                      }}
+                      hasMore={hasMore}
+                      isLoadingMore={isLoadingMore}
+                      onLoadMore={handleLoadMore}
+                    />
+                  )}
+                </div>
+              ) : null}
+
+              {selection !== null && layoutMode !== "fullscreen" ? (
+                <div
+                  role="separator"
+                  aria-orientation={layoutMode === "bottom" ? "horizontal" : "vertical"}
+                  aria-label={gt`Resize commit details pane`}
+                  onPointerDown={handleResizePointerDown}
+                  onPointerMove={handleResizePointerMove}
+                  onPointerUp={handleResizePointerUp}
+                  className={cn(
+                    "shrink-0 bg-border/70 transition-colors hover:bg-primary/50 active:bg-primary",
+                    layoutMode === "bottom"
+                      ? "h-1 w-full cursor-row-resize"
+                      : "h-full w-1 cursor-col-resize",
+                  )}
+                />
+              ) : null}
+
+              {selection !== null && effectiveCwd !== null ? (
+                <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                  <GitGraphDetailPane
                     environmentId={selectedProject.environmentId}
-                    layout={layout}
-                    workingTreeSummary={workingTreeSummary}
-                    threadsByCommit={threadsByCommit}
+                    project={selectedProject}
+                    cwd={effectiveCwd}
+                    currentBranch={logData?.currentBranch ?? null}
                     selection={selection}
-                    onSelectWorkingTree={() =>
-                      updateSearch({ workingTree: true, commit: undefined })
-                    }
+                    threadsByCommit={threadsByCommit}
+                    layoutMode={layoutMode}
+                    onExitFullscreen={() => handleLayoutModeChange("right")}
+                    onClose={() => updateSearch({ commit: undefined, workingTree: undefined })}
                     onSelectCommit={(sha) => updateSearch({ commit: sha, workingTree: undefined })}
                     onOpenThread={(threadId) => {
                       void navigate({
@@ -784,65 +880,19 @@ export function GitGraphPage() {
                         },
                       });
                     }}
-                    hasMore={hasMore}
-                    isLoadingMore={isLoadingMore}
-                    onLoadMore={handleLoadMore}
+                    canCreateWorktree={canCreateWorktree}
+                    onCreateWorktreeFromCommit={(refName, label) =>
+                      setCreateWorktreeTarget({ refName, label })
+                    }
+                    onSelectWorktree={handleSelectWorktree}
+                    onGraphMutated={() => {
+                      setExtraPages(null);
+                      logQuery.refresh();
+                    }}
                   />
-                )}
-              </div>
-            ) : null}
-
-            {selection !== null && layoutMode !== "fullscreen" ? (
-              <div
-                role="separator"
-                aria-orientation={layoutMode === "bottom" ? "horizontal" : "vertical"}
-                aria-label={gt`Resize commit details pane`}
-                onPointerDown={handleResizePointerDown}
-                onPointerMove={handleResizePointerMove}
-                onPointerUp={handleResizePointerUp}
-                className={cn(
-                  "shrink-0 bg-border/70 transition-colors hover:bg-primary/50 active:bg-primary",
-                  layoutMode === "bottom"
-                    ? "h-1 w-full cursor-row-resize"
-                    : "h-full w-1 cursor-col-resize",
-                )}
-              />
-            ) : null}
-
-            {selection !== null && effectiveCwd !== null ? (
-              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                <GitGraphDetailPane
-                  environmentId={selectedProject.environmentId}
-                  project={selectedProject}
-                  cwd={effectiveCwd}
-                  currentBranch={logData?.currentBranch ?? null}
-                  selection={selection}
-                  threadsByCommit={threadsByCommit}
-                  layoutMode={layoutMode}
-                  onExitFullscreen={() => handleLayoutModeChange("right")}
-                  onClose={() => updateSearch({ commit: undefined, workingTree: undefined })}
-                  onSelectCommit={(sha) => updateSearch({ commit: sha, workingTree: undefined })}
-                  onOpenThread={(threadId) => {
-                    void navigate({
-                      to: "/$environmentId/$threadId",
-                      params: {
-                        environmentId: selectedProject.environmentId,
-                        threadId,
-                      },
-                    });
-                  }}
-                  canCreateWorktree={canCreateWorktree}
-                  onCreateWorktreeFromCommit={(refName, label) =>
-                    setCreateWorktreeTarget({ refName, label })
-                  }
-                  onSelectWorktree={handleSelectWorktree}
-                  onGraphMutated={() => {
-                    setExtraPages(null);
-                    logQuery.refresh();
-                  }}
-                />
-              </div>
-            ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
         )}
       </div>

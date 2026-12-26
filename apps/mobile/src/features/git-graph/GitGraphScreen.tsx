@@ -364,6 +364,7 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
 
   const [extraPages, setExtraPages] = useState<PaginatedExtraState | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [worktreeTreeExpanded, setWorktreeTreeExpanded] = useState(false);
 
   const activeExtra = extraPages?.queryKey === queryKey ? extraPages : null;
 
@@ -777,6 +778,113 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
 
       {selectedProject && logResult?.isRepo !== false ? (
         <>
+          {worktrees.length > 0 && activeProjectKey ? (
+            <View className="rounded-xl border border-border-subtle bg-card/70 px-3 py-2">
+              <View className="flex-row items-center justify-between gap-2">
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setWorktreeTreeExpanded((open) => !open)}
+                  className="flex-1 flex-row items-center gap-1.5 py-0.5 active:opacity-70"
+                >
+                  <SymbolView
+                    name={worktreeTreeExpanded ? "chevron.down" : "chevron.right"}
+                    size={11}
+                    tintColorClassName="accent-foreground-muted"
+                  />
+                  <SymbolView
+                    name="square.on.square"
+                    size={13}
+                    tintColorClassName="accent-foreground-muted"
+                  />
+                  <Text className="text-xs font-t3-medium text-foreground">
+                    {gt`Worktrees (${{ count: worktrees.length }})`}
+                  </Text>
+                </Pressable>
+                {canCreateWorktree ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Create worktree`}
+                    onPress={handleCreateWorktree}
+                    className="rounded-lg px-2 py-0.5 active:opacity-70"
+                  >
+                    <SymbolView
+                      name="plus"
+                      size={13}
+                      tintColorClassName="accent-foreground-muted"
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              {worktreeTreeExpanded ? (
+                <View className="mt-2 gap-1">
+                  {worktrees.map((wt) => {
+                    const isActive = wt.path === activeCwd;
+                    const removable =
+                      canRemoveWorktree && !wt.isMain && wt.path !== selectedProject.workspaceRoot;
+                    return (
+                      <View
+                        key={wt.path}
+                        className={cn(
+                          "flex-row items-center gap-2 rounded-lg px-2 py-1.5",
+                          !wt.isMain && "ml-3 border-l border-border-subtle pl-3",
+                          isActive && "bg-card-hover",
+                        )}
+                      >
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setWorktreeSelection({ projectKey: activeProjectKey, cwd: wt.path });
+                            setRefFilter(null);
+                            setExtraPages(null);
+                          }}
+                          className="flex-1 flex-row items-center gap-2 active:opacity-70"
+                        >
+                          <View
+                            className={cn(
+                              "size-1.5 rounded-full",
+                              isActive ? "bg-primary" : "bg-foreground-muted/40",
+                            )}
+                          />
+                          <View className="flex-1">
+                            <Text
+                              numberOfLines={1}
+                              className={cn(
+                                "text-xs text-foreground",
+                                isActive ? "font-t3-semibold" : "font-t3-medium",
+                              )}
+                            >
+                              {wt.isMain
+                                ? gt`${{ name: worktreeDisplayLabel(wt) }} (main)`
+                                : worktreeDisplayLabel(wt)}
+                            </Text>
+                            <Text numberOfLines={1} className="text-2xs text-foreground-muted">
+                              {wt.path}
+                            </Text>
+                          </View>
+                        </Pressable>
+                        {removable ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={gt`Remove worktree`}
+                            onPress={() => handleRemoveWorktree(wt)}
+                            className="p-1 active:opacity-70"
+                          >
+                            <SymbolView
+                              name="trash"
+                              size={13}
+                              tintColorClassName="accent-foreground-muted"
+                            />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
           <SearchField
             inputRef={searchInputRef}
             autoFocus={false}

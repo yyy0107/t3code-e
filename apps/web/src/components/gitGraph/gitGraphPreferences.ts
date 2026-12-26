@@ -36,6 +36,7 @@ export interface GitGraphPreferences {
   readonly bottomSplitPercent: number;
   readonly detailVerticalSplitPercent: number;
   readonly detailFullscreenSplitPercent: number;
+  readonly showTreeSidebar: boolean;
 }
 
 const STORAGE_KEY = "t3code:git-graph-preferences:v1";
@@ -46,6 +47,7 @@ const DEFAULT_PREFERENCES: GitGraphPreferences = {
   bottomSplitPercent: 52,
   detailVerticalSplitPercent: 44,
   detailFullscreenSplitPercent: 28,
+  showTreeSidebar: true,
 };
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
@@ -60,6 +62,7 @@ const GitGraphPreferencesSchema = Schema.Struct({
   bottomSplitPercent: Schema.Number,
   detailVerticalSplitPercent: Schema.optionalKey(Schema.Number),
   detailFullscreenSplitPercent: Schema.optionalKey(Schema.Number),
+  showTreeSidebar: Schema.optionalKey(Schema.Boolean),
 });
 
 const decodePreferences = Schema.decodeUnknownOption(GitGraphPreferencesSchema);
@@ -95,6 +98,7 @@ export function readGitGraphPreferences(): GitGraphPreferences {
           DEFAULT_PREFERENCES.detailFullscreenSplitPercent,
         DEFAULT_PREFERENCES.detailFullscreenSplitPercent,
       ),
+      showTreeSidebar: decoded.value.showTreeSidebar ?? DEFAULT_PREFERENCES.showTreeSidebar,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -125,6 +129,7 @@ export function writeGitGraphPreferences(patch: Partial<GitGraphPreferences>): G
       patch.detailFullscreenSplitPercent ?? current.detailFullscreenSplitPercent,
       DEFAULT_PREFERENCES.detailFullscreenSplitPercent,
     ),
+    showTreeSidebar: patch.showTreeSidebar ?? current.showTreeSidebar,
   };
   if (typeof window !== "undefined") {
     try {

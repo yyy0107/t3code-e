@@ -452,6 +452,7 @@ export function GitGraphScreen() {
   const [skips, setSkips] = useState<ReadonlyArray<number>>([0]);
   const [refreshing, setRefreshing] = useState(false);
   const [fetching, setFetching] = useState(false);
+  const [worktreeTreeExpanded, setWorktreeTreeExpanded] = useState(false);
 
   const activeCwd = selectedWorktreePath ?? selectedProject?.workspaceRoot ?? null;
   const activeEnvironmentId = selectedProject?.environmentId ?? null;
@@ -813,142 +814,256 @@ export function GitGraphScreen() {
   const activeWorktree = worktrees.find((wt) => wt.path === activeCwd) ?? worktrees[0] ?? null;
 
   const filtersNode = (
-    <ChipRow>
-      {projectOptions.length > 0 ? (
-        <FilterMenuChip
-          key="project"
-          label={selectedProject?.title ?? m(msg({ context: "filter menu" })`Project`)}
-          active={selectedProject !== null}
-          accessibilityTitle={m(msg("Choose project"))}
-          items={projectOptions.map((option) => ({
-            id: option.key,
-            title: option.title,
-            group: option.environmentLabel,
-            on: option.key === selectedProject?.key,
-          }))}
-          onSelect={selectProject}
-        />
-      ) : null}
-      {isRepo && worktrees.length > 0 ? (
-        <FilterMenuChip
-          key="worktree"
-          label={activeWorktree ? worktreeDisplayLabel(activeWorktree, m) : m(msg("Worktree"))}
-          active={selectedWorktreePath !== null}
-          accessibilityTitle={m(msg("Choose worktree"))}
-          items={[
-            ...worktrees.map((wt) => ({
-              id: wt.path,
-              title: worktreeDisplayLabel(wt, m),
-              group: m(msg("Worktrees")),
-              on: wt.path === (activeWorktree?.path ?? activeCwd),
-            })),
-            ...(canWrite
-              ? [
-                  {
-                    id: "__create_worktree__",
-                    title: m(msg("Create worktree…")),
-                    group: m(msg("Actions")),
-                    on: false,
-                  },
-                ]
-              : []),
-            ...(canWrite &&
-            activeWorktree &&
-            !activeWorktree.isMain &&
-            selectedProject &&
-            activeWorktree.path !== selectedProject.workspaceRoot
-              ? [
-                  {
-                    id: "__remove_worktree__",
-                    title: m(msg("Remove current worktree")),
-                    group: m(msg("Actions")),
-                    on: false,
-                  },
-                ]
-              : []),
-          ]}
-          onSelect={(actionId) => {
-            if (actionId === "__create_worktree__") {
-              void handleCreateWorktree();
-              return;
-            }
-            if (actionId === "__remove_worktree__" && activeWorktree) {
-              void handleRemoveWorktree(activeWorktree);
-              return;
-            }
-            selectWorktree(actionId);
-          }}
-        />
-      ) : null}
-      {isRepo && selectedProject !== null ? (
-        <FilterMenuChip
-          key="branch"
-          label={refFilter ?? m(msg("All branches"))}
-          active={refFilter !== null}
-          accessibilityTitle={m(msg("Filter by branch"))}
-          items={[
-            {
-              id: "__all__",
-              title: m(msg("All branches")),
-              group: m(msg("Branches")),
-              on: refFilter === null,
-            },
-            ...branchOptions.map((option) => ({
-              id: option.refName,
-              title: option.label,
-              group: option.isRemote ? m(msg("Remotes")) : m(msg("Local branches")),
-              on: refFilter === option.refName,
-            })),
-          ]}
-          onSelect={(id) => {
-            setRefFilter(id === "__all__" ? null : id);
-            setSkips([0]);
-          }}
-        />
-      ) : null}
-      {isRepo && selectedProject !== null ? (
-        <ButtonChip
-          key="remotes"
-          chip={{
-            id: "remotes",
-            label: m(msg("Remotes")),
-            icon: "globe",
-            active: includeRemotes,
-            onPress: () => {
-              setIncludeRemotes((current) => !current);
+    <View layout={{ flexDirection: "column" }}>
+      <ChipRow>
+        {projectOptions.length > 0 ? (
+          <FilterMenuChip
+            key="project"
+            label={selectedProject?.title ?? m(msg({ context: "filter menu" })`Project`)}
+            active={selectedProject !== null}
+            accessibilityTitle={m(msg("Choose project"))}
+            items={projectOptions.map((option) => ({
+              id: option.key,
+              title: option.title,
+              group: option.environmentLabel,
+              on: option.key === selectedProject?.key,
+            }))}
+            onSelect={selectProject}
+          />
+        ) : null}
+        {isRepo && worktrees.length > 0 ? (
+          <FilterMenuChip
+            key="worktree"
+            label={activeWorktree ? worktreeDisplayLabel(activeWorktree, m) : m(msg("Worktree"))}
+            active={selectedWorktreePath !== null}
+            accessibilityTitle={m(msg("Choose worktree"))}
+            items={[
+              ...worktrees.map((wt) => ({
+                id: wt.path,
+                title: worktreeDisplayLabel(wt, m),
+                group: m(msg("Worktrees")),
+                on: wt.path === (activeWorktree?.path ?? activeCwd),
+              })),
+              ...(canWrite
+                ? [
+                    {
+                      id: "__create_worktree__",
+                      title: m(msg("Create worktree…")),
+                      group: m(msg("Actions")),
+                      on: false,
+                    },
+                  ]
+                : []),
+              ...(canWrite &&
+              activeWorktree &&
+              !activeWorktree.isMain &&
+              selectedProject &&
+              activeWorktree.path !== selectedProject.workspaceRoot
+                ? [
+                    {
+                      id: "__remove_worktree__",
+                      title: m(msg("Remove current worktree")),
+                      group: m(msg("Actions")),
+                      on: false,
+                    },
+                  ]
+                : []),
+            ]}
+            onSelect={(actionId) => {
+              if (actionId === "__create_worktree__") {
+                void handleCreateWorktree();
+                return;
+              }
+              if (actionId === "__remove_worktree__" && activeWorktree) {
+                void handleRemoveWorktree(activeWorktree);
+                return;
+              }
+              selectWorktree(actionId);
+            }}
+          />
+        ) : null}
+        {isRepo && selectedProject !== null ? (
+          <FilterMenuChip
+            key="branch"
+            label={refFilter ?? m(msg("All branches"))}
+            active={refFilter !== null}
+            accessibilityTitle={m(msg("Filter by branch"))}
+            items={[
+              {
+                id: "__all__",
+                title: m(msg("All branches")),
+                group: m(msg("Branches")),
+                on: refFilter === null,
+              },
+              ...branchOptions.map((option) => ({
+                id: option.refName,
+                title: option.label,
+                group: option.isRemote ? m(msg("Remotes")) : m(msg("Local branches")),
+                on: refFilter === option.refName,
+              })),
+            ]}
+            onSelect={(id) => {
+              setRefFilter(id === "__all__" ? null : id);
               setSkips([0]);
-            },
+            }}
+          />
+        ) : null}
+        {isRepo && selectedProject !== null ? (
+          <ButtonChip
+            key="remotes"
+            chip={{
+              id: "remotes",
+              label: m(msg("Remotes")),
+              icon: "globe",
+              active: includeRemotes,
+              onPress: () => {
+                setIncludeRemotes((current) => !current);
+                setSkips([0]);
+              },
+            }}
+          />
+        ) : null}
+        {isRepo && selectedProject !== null ? (
+          <ButtonChip
+            key="tags"
+            chip={{
+              id: "tags",
+              label: m(msg("Tags")),
+              icon: "tag",
+              active: includeTags,
+              onPress: () => {
+                setIncludeTags((current) => !current);
+                setSkips([0]);
+              },
+            }}
+          />
+        ) : null}
+        {isRepo && selectedProject !== null && hasRemotes && canWrite ? (
+          <ButtonChip
+            key="fetch"
+            chip={{
+              id: "fetch",
+              label: fetching ? m(msg("Fetching…")) : m(msg("Fetch")),
+              icon: "arrow.down.circle",
+              active: fetching,
+              onPress: () => void handleFetch(),
+            }}
+          />
+        ) : null}
+      </ChipRow>
+      {isRepo && selectedProject !== null && worktrees.length > 0 ? (
+        <View
+          layout={{
+            flexDirection: "column",
+            marginHorizontal: 14,
+            marginBottom: 8,
+            paddingHorizontal: 10,
+            paddingVertical: 8,
+            gap: 6,
+            borderWidth: 1,
           }}
-        />
-      ) : null}
-      {isRepo && selectedProject !== null ? (
-        <ButtonChip
-          key="tags"
-          chip={{
-            id: "tags",
-            label: m(msg("Tags")),
-            icon: "tag",
-            active: includeTags,
-            onPress: () => {
-              setIncludeTags((current) => !current);
-              setSkips([0]);
-            },
+          style={{
+            background: theme.card,
+            cornerRadius: 10,
+            borderColor: theme.separator,
           }}
-        />
+        >
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <Pressable
+              onPress={() => setWorktreeTreeExpanded((open) => !open)}
+              layout={{ flexDirection: "row", alignItems: "center", gap: 6, flexGrow: 1 }}
+            >
+              <Icon
+                name={worktreeTreeExpanded ? "chevron.down" : "chevron.right"}
+                size={12}
+                color={theme.secondary}
+              />
+              <Text fontSize={12} fontWeight="semibold" color={theme.foreground}>
+                {m(msg`Worktrees (${{ count: worktrees.length }})`)}
+              </Text>
+            </Pressable>
+            {canWrite ? (
+              <Pressable
+                onPress={() => void handleCreateWorktree()}
+                layout={{ paddingHorizontal: 6, paddingVertical: 2 }}
+              >
+                <Icon name="plus" size={13} color={theme.secondary} />
+              </Pressable>
+            ) : null}
+          </View>
+          {worktreeTreeExpanded ? (
+            <View layout={{ flexDirection: "column", gap: 4 }}>
+              {worktrees.map((wt) => {
+                const isActive = wt.path === (activeWorktree?.path ?? activeCwd);
+                const removable =
+                  canWrite && !wt.isMain && wt.path !== selectedProject.workspaceRoot;
+                return (
+                  <View
+                    key={wt.path}
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      paddingHorizontal: 8,
+                      paddingVertical: 5,
+                      marginLeft: wt.isMain ? 0 : 12,
+                    }}
+                    style={{
+                      background: isActive ? colorWithAlpha(theme.working, 0.12) : "transparent",
+                      cornerRadius: 8,
+                    }}
+                  >
+                    {wt.isMain ? null : (
+                      <View
+                        layout={{ width: 1, alignSelf: "stretch" }}
+                        style={{ background: theme.separator }}
+                      />
+                    )}
+                    <Pressable
+                      onPress={() => selectWorktree(wt.path)}
+                      layout={{ flexDirection: "column", flexGrow: 1, flexShrink: 1, gap: 1 }}
+                    >
+                      <Text
+                        fontSize={12}
+                        fontWeight={isActive ? "semibold" : "medium"}
+                        color={isActive ? theme.working : theme.foreground}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {worktreeDisplayLabel(wt, m)}
+                      </Text>
+                      <Text
+                        fontSize={10}
+                        color={theme.tertiary}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                      >
+                        {wt.path}
+                      </Text>
+                    </Pressable>
+                    {removable ? (
+                      <Pressable
+                        onPress={() => void handleRemoveWorktree(wt)}
+                        layout={{ paddingHorizontal: 4, paddingVertical: 4 }}
+                      >
+                        <Icon name="trash" size={13} color={theme.secondary} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
       ) : null}
-      {isRepo && selectedProject !== null && hasRemotes && canWrite ? (
-        <ButtonChip
-          key="fetch"
-          chip={{
-            id: "fetch",
-            label: fetching ? m(msg("Fetching…")) : m(msg("Fetch")),
-            icon: "arrow.down.circle",
-            active: fetching,
-            onPress: () => void handleFetch(),
-          }}
-        />
-      ) : null}
-    </ChipRow>
+    </View>
   );
 
   const [rows] = useState(

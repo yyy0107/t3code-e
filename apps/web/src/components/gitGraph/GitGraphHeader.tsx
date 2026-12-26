@@ -62,6 +62,8 @@ interface GitGraphHeaderProps {
   readonly onCreateWorktree: () => void;
   readonly canRemoveWorktree: boolean;
   readonly onRemoveWorktree: (worktree: GitGraphWorktree) => void;
+  readonly showTreeSidebar: boolean;
+  readonly onToggleTreeSidebar: () => void;
   readonly refs: ReadonlyArray<GitGraphRef>;
   readonly refFilter: string | undefined;
   readonly onRefFilterChange: (refFilter: string | undefined) => void;
@@ -232,6 +234,22 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
                   </SelectPopup>
                 </Select>
               </div>
+
+              <SharedTooltipTrigger
+                label={props.showTreeSidebar ? gt`Hide repository tree` : gt`Show repository tree`}
+                render={
+                  <Toggle
+                    size="sm"
+                    variant="outline"
+                    pressed={props.showTreeSidebar}
+                    onPressedChange={() => props.onToggleTreeSidebar()}
+                    aria-label={gt`Toggle repository tree`}
+                  />
+                }
+              >
+                <FolderTreeIcon aria-hidden className="size-3.5" />
+                <span className="tabular-nums">{props.worktrees.length}</span>
+              </SharedTooltipTrigger>
 
               <SharedTooltipTrigger
                 label={

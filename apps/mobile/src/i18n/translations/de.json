@@ -1831,6 +1831,7 @@
   "a9c744b211a180ea": "Tags",
   "bcf7d35e101f401e": "Fetching…",
   "39b05ba1f3c7555e": "Fetch",
+  "4a5a78e333a5d402": ["Worktrees (", ["count"], ")"],
   "bc8eac5a8919c85d": "Wartung",
   "e6535d88f90039cc": "Übernehmen",
   "750644884d474a34": "Die t3.json des Repositorys oder den aktuellen Checkout verwenden.",
