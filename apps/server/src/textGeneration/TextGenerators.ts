@@ -1,4 +1,5 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type ListTextGeneratorModelsInput,
@@ -35,6 +36,13 @@ export class TextGenerators extends Context.Service<
     readonly runner: (
       id: ProviderInstanceId,
     ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
+    /** Generates plain text directly without JSON schema wrapping, or undefined when id is not a text generator. */
+    readonly generatePlainText: (input: {
+      readonly modelSelection: ModelSelection;
+      readonly prompt: string;
+      readonly system?: string;
+      readonly temperature?: number;
+    }) => Effect.Effect<string | undefined, TextGenerationError>;
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
@@ -125,6 +133,43 @@ export const make = Effect.gen(function* () {
     return TextGenerationOperations.withoutInvestigation(label, runnerFor(config));
   });
 
+  const generatePlainText = Effect.fn("TextGenerators.generatePlainText")(function* (input: {
+    readonly modelSelection: ModelSelection;
+    readonly prompt: string;
+    readonly system?: string;
+    readonly temperature?: number;
+  }) {
+    const config = yield* readConfig(input.modelSelection.instanceId).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (config === undefined) return undefined;
+    const label = generatorLabel(config);
+    if (!config.enabled) {
+      return yield* new TextGenerationError({
+        operation: "generateTranscriptionPostProcessing",
+        detail: `${label} is off. Turn it on in Settings → Providers.`,
+      });
+    }
+    const driver = TEXT_GENERATOR_DRIVERS[config.kind];
+    return yield* connect(config).pipe(
+      Effect.flatMap((connection) =>
+        driver.generate(connection, input.modelSelection.model, input.prompt, {
+          ...(input.system !== undefined ? { system: input.system } : {}),
+          ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+        }),
+      ),
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.mapError(
+        (error) =>
+          new TextGenerationError({
+            operation: "generateTranscriptionPostProcessing",
+            detail: error.detail,
+            cause: error,
+          }),
+      ),
+    );
+  });
+
   const listModels = Effect.fn("TextGenerators.listModels")(
     function* (input: ListTextGeneratorModelsInput) {
       if (allowListed) {
@@ -192,7 +237,7 @@ export const make = Effect.gen(function* () {
     Effect.mapError((error) => new TextGeneratorError({ detail: error.detail })),
   );
 
-  return TextGenerators.of({ runner, listModels });
+  return TextGenerators.of({ runner, generatePlainText, listModels });
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(

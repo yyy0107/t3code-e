@@ -2,6 +2,7 @@ import {
   BearerConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -22,12 +23,15 @@ import { environmentSession } from "../state/session";
 import {
   normalizeOpenAiCompletionsUrl,
   requestAssistantMessageTranslation,
+  resetTranslationClientRuntimeForTests,
   resolveTranslationExecutionMode,
+  resolveTranslationTargetEnvironmentId,
   testTranslationConnection,
   toContractModelSelection,
   translateAssistantToChinese,
   translateOutgoingToEnglish,
 } from "./translationClient";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import {
   DEFAULT_AUTO_TRANSLATION_SETTINGS,
   isAutoTranslationSettingsDefault,
@@ -104,6 +108,7 @@ function stubT3EnvironmentRuntime(options: {
 
 describe("translationClient", () => {
   beforeEach(() => {
+    resetTranslationClientRuntimeForTests();
     useTranslationStore.getState().clearAllTranslations();
     resetAutoTranslationSettings();
   });
@@ -481,6 +486,586 @@ describe("translationClient", () => {
           model: "gpt-5-mini",
         }),
       ).toBe("text-generation");
+    });
+  });
+
+  describe("fast code-preserving translation, chunking, lease concurrency, and structured-output retry", () => {
+    it("strips fenced code, inline code, and file URLs from LLM payload and preserves exact Markdown", async () => {
+      const sentBodies: Array<string> = [];
+      const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        const content = body.messages[1]?.content ?? "";
+        sentBodies.push(content);
+        const translated = content
+          .replace("Summary of changes", "改动摘要")
+          .replace("Updated", "已更新")
+          .replace("and verified the build.", "并验证了构建。")
+          .replace("Done.", "完成。");
+        return new Response(JSON.stringify({ choices: [{ message: { content: translated } }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const source = [
+        "### Summary of changes",
+        "",
+        "Updated `runPinnedT3PostProcess` and ``escape `backtick` helper`` in [translationClient.ts](file:///Volumes/sn580/projects/t3code-e/apps/web/src/translation/translationClient.ts) and verified the build.",
+        "",
+        "```ts",
+        "export function keepVerbatim(value: string) {",
+        "  return `English comment: ${value}`;",
+        "}",
+        "```",
+        "",
+        "Done.",
+      ].join("\n");
+
+      const result = await translateAssistantToChinese({
+        text: source,
+        environmentId: ENV_ID,
+        settings: OPENAI_SETTINGS,
+      });
+
+      expect(sentBodies).toHaveLength(1);
+      expect(sentBodies[0]).not.toContain("keepVerbatim");
+      expect(sentBodies[0]).not.toContain("runPinnedT3PostProcess");
+      expect(sentBodies[0]).not.toContain("file:///Volumes/sn580");
+      expect(sentBodies[0]!.length).toBeLessThan(source.length * 0.5);
+
+      expect(result.translated).toBe(true);
+      expect(result.text).toBe(
+        [
+          "### 改动摘要",
+          "",
+          "已更新 `runPinnedT3PostProcess` and ``escape `backtick` helper`` in [translationClient.ts](file:///Volumes/sn580/projects/t3code-e/apps/web/src/translation/translationClient.ts) 并验证了构建。",
+          "",
+          "```ts",
+          "export function keepVerbatim(value: string) {",
+          "  return `English comment: ${value}`;",
+          "}",
+          "```",
+          "",
+          "完成。",
+        ].join("\n"),
+      );
+    });
+
+    it("falls back to per-segment translation if a model drops a verbatim block placeholder", async () => {
+      let callCount = 0;
+      const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        callCount += 1;
+        const body = JSON.parse(String(init?.body)) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        const content = body.messages[1]?.content ?? "";
+        // First call simulates a model that accidentally drops the [[T3P_B0]] code block placeholder.
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: "先看下面的代码。\n\n然后运行测试。" } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        const translated = content
+          .replace("Look at this code first.", "先看下面的代码。")
+          .replace("Then run the test suite.", "然后运行测试。");
+        return new Response(JSON.stringify({ choices: [{ message: { content: translated } }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const source = [
+        "Look at this code first.",
+        "",
+        "```ts",
+        "export const intact = true;",
+        "```",
+        "",
+        "Then run the test suite.",
+      ].join("\n");
+
+      const result = await translateAssistantToChinese({
+        text: source,
+        environmentId: ENV_ID,
+        settings: OPENAI_SETTINGS,
+      });
+
+      expect(callCount).toBe(3);
+      expect(result.text).toBe(
+        [
+          "先看下面的代码。",
+          "",
+          "```ts",
+          "export const intact = true;",
+          "```",
+          "",
+          "然后运行测试。",
+        ].join("\n"),
+      );
+    });
+
+    it("splits long assistant replies into parallel chunks and reassembles them in exact order", async () => {
+      const resolvers: Array<() => void> = [];
+      const seenChunks: Array<string> = [];
+
+      const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        const content = body.messages[1]?.content ?? "";
+        const chunkIndex = seenChunks.length;
+        seenChunks.push(content);
+        return new Promise<Response>((resolve) => {
+          resolvers[chunkIndex] = () => {
+            resolve(
+              new Response(
+                JSON.stringify({
+                  choices: [
+                    {
+                      message: {
+                        content: content.replaceAll("Section", "章节"),
+                      },
+                    },
+                  ],
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+              ),
+            );
+          };
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const paragraph = (n: number) =>
+        `### Section ${n}\n\n` +
+        `This is Section ${n} explaining the architecture details and verification steps. `.repeat(
+          16,
+        );
+      const source = [
+        paragraph(1),
+        "",
+        "```ts",
+        "export const middleCode = 42;",
+        "```",
+        "",
+        paragraph(2),
+      ].join("\n");
+
+      const promise = translateAssistantToChinese({
+        text: source,
+        environmentId: ENV_ID,
+        settings: OPENAI_SETTINGS,
+      });
+
+      await vi.waitFor(() => {
+        expect(resolvers.length).toBeGreaterThanOrEqual(2);
+      });
+
+      // Resolve chunks in reverse order to prove concurrent execution + deterministic ordering.
+      for (let i = resolvers.length - 1; i >= 0; i -= 1) {
+        resolvers[i]?.();
+      }
+
+      const result = await promise;
+      expect(seenChunks.join("\n")).not.toContain("middleCode");
+      expect(result.text).toContain("### 章节 1");
+      expect(result.text).toContain("```ts\nexport const middleCode = 42;\n```");
+      expect(result.text).toContain("### 章节 2");
+      expect(result.text.indexOf("### 章节 1")).toBeLessThan(
+        result.text.indexOf("export const middleCode = 42;"),
+      );
+      expect(result.text.indexOf("export const middleCode = 42;")).toBeLessThan(
+        result.text.indexOf("### 章节 2"),
+      );
+    });
+
+    it("retries once with reinforced JSON instructions on transient invalid structured output", async () => {
+      const capturedInstructions: Array<string> = [];
+      let attempt = 0;
+
+      const client = HttpClient.make((request) => {
+        attempt += 1;
+        if (request.body._tag === "Uint8Array") {
+          const parsed = JSON.parse(new TextDecoder().decode(request.body.body)) as {
+            options: { speechPostProcessingPrompt: { customInstructions: string } };
+          };
+          capturedInstructions.push(parsed.options.speechPostProcessingPrompt.customInstructions);
+        }
+        if (attempt === 1) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json(
+                {
+                  _tag: "EnvironmentInternalError",
+                  code: "internal_error",
+                  reason: "internal_error",
+                  detail: "deepseek returned invalid structured output.",
+                  traceId: "trace-retry-1",
+                },
+                { status: 500 },
+              ),
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ text: "你好！请问有什么我可以帮你的？" }),
+          ),
+        );
+      });
+
+      stubT3EnvironmentRuntime({ prepared: PREPARED_CONNECTION, client });
+
+      const result = await translateAssistantToChinese({
+        text: "Hello! How can I help you with T3 Code today?",
+        environmentId: ENV_ID,
+        settings: T3_SETTINGS,
+      });
+
+      expect(attempt).toBe(2);
+      expect(capturedInstructions[0]).not.toContain("CRITICAL OUTPUT FORMAT:");
+      expect(capturedInstructions[1]).toContain("CRITICAL OUTPUT FORMAT:");
+      expect(result).toEqual({
+        translated: true,
+        text: "你好！请问有什么我可以帮你的？",
+      });
+    });
+
+    it("stops after one retry and surfaces a clear error when structured output remains invalid", async () => {
+      let attempts = 0;
+      const client = HttpClient.make((request) => {
+        attempts += 1;
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              {
+                _tag: "EnvironmentInternalError",
+                code: "internal_error",
+                reason: "internal_error",
+                detail: "deepseek returned invalid structured output.",
+                traceId: `trace-fail-${attempts}`,
+              },
+              { status: 500 },
+            ),
+          ),
+        );
+      });
+
+      stubT3EnvironmentRuntime({ prepared: PREPARED_CONNECTION, client });
+
+      await expect(
+        translateAssistantToChinese({
+          text: "Hello! How can I help you with T3 Code today?",
+          environmentId: ENV_ID,
+          settings: T3_SETTINGS,
+        }),
+      ).rejects.toThrow(
+        "deepseek returned invalid structured output (automatic retry also failed; the model did not return valid JSON).",
+      );
+      expect(attempts).toBe(2);
+    });
+
+    it("shares one pinned-selection lease across concurrent requests and guards against stale post-restore settings", async () => {
+      const pinnedSelection = {
+        instanceId: "custom",
+        model: "DeepSeek-V4.1-Flash",
+      };
+      const pinnedSettings: AutoTranslationSettings = {
+        ...T3_SETTINGS,
+        agentModelSelection: pinnedSelection,
+      };
+      const settingsAtom = serverEnvironment.settingsValueAtom(ENV_ID);
+      const preparedAtom = environmentSession.preparedConnectionValueAtom(ENV_ID);
+      const sessionStateAtom = environmentSession.sessionStateAtom(ENV_ID);
+
+      let simulatedAtomSelection = DEFAULT_SERVER_SETTINGS.speechPostProcessingModelSelection;
+      const updatePatches: Array<unknown> = [];
+      let inFlightPostCount = 0;
+      let maxConcurrentPostCount = 0;
+      const pendingPostResolvers: Array<() => void> = [];
+
+      const client = HttpClient.make((request) =>
+        Effect.callback<HttpClientResponse.HttpClientResponse>((resume) => {
+          inFlightPostCount += 1;
+          maxConcurrentPostCount = Math.max(maxConcurrentPostCount, inFlightPostCount);
+          const parsed =
+            request.body._tag === "Uint8Array"
+              ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { transcript: string })
+              : { transcript: "" };
+          pendingPostResolvers.push(() => {
+            inFlightPostCount -= 1;
+            resume(
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ text: `译文:${parsed.transcript}` }),
+                ),
+              ),
+            );
+          });
+        }),
+      );
+
+      const runtimeResult = AsyncResult.success(Context.make(HttpClient.HttpClient, client));
+      const originalGet = appAtomRegistry.get.bind(appAtomRegistry);
+      vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) => {
+        if (atom === preparedAtom) {
+          return Option.some(PREPARED_CONNECTION) as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === connectionAtomRuntime) {
+          return runtimeResult as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === settingsAtom) {
+          return {
+            ...DEFAULT_SERVER_SETTINGS,
+            speechPostProcessingModelSelection: simulatedAtomSelection,
+            textGenerators: {
+              [ProviderInstanceId.make("custom")]: {
+                kind: "openaiCompatible",
+                label: "deepseek",
+                baseUrl: "https://api.deepseek.com",
+                apiKey: "",
+                enabled: true,
+              },
+            },
+          } as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === sessionStateAtom) {
+          return AsyncResult.success({
+            authenticated: true,
+            scopes: [AuthSettingsWriteScope],
+          }) as ReturnType<typeof appAtomRegistry.get>;
+        }
+        return originalGet(atom);
+      });
+
+      const originalSubscribe = appAtomRegistry.subscribe.bind(appAtomRegistry);
+      vi.spyOn(appAtomRegistry, "subscribe").mockImplementation((atom, listener, subOptions) => {
+        if (atom === connectionAtomRuntime) {
+          if (subOptions?.immediate) {
+            listener(runtimeResult as never);
+          }
+          return () => {};
+        }
+        return originalSubscribe(atom, listener, subOptions);
+      });
+
+      vi.spyOn(serverEnvironment.updateSettings, "run").mockImplementation((_registry, target) => {
+        const next = target.input.patch.speechPostProcessingModelSelection ?? null;
+        updatePatches.push(next);
+        // Simulate WebSocket lag: pinning updates the atom, while restoring to null lags behind.
+        if (next !== null) {
+          simulatedAtomSelection = next;
+        }
+        return Effect.succeed(DEFAULT_SERVER_SETTINGS);
+      });
+
+      // 1) Fire two concurrent translations pinned to the same model.
+      const firstPromise = translateAssistantToChinese({
+        text: "First concurrent assistant reply explaining the change.",
+        environmentId: ENV_ID,
+        settings: pinnedSettings,
+      });
+      const secondPromise = translateAssistantToChinese({
+        text: "Second concurrent assistant reply verifying the fix.",
+        environmentId: ENV_ID,
+        settings: pinnedSettings,
+      });
+
+      await vi.waitFor(() => {
+        expect(pendingPostResolvers).toHaveLength(2);
+      });
+      expect(maxConcurrentPostCount).toBe(2);
+      expect(updatePatches).toHaveLength(1);
+
+      pendingPostResolvers.shift()?.();
+      pendingPostResolvers.shift()?.();
+      await Promise.all([firstPromise, secondPromise]);
+
+      // One pin + one restore for both concurrent requests combined.
+      expect(updatePatches).toEqual([toContractModelSelection(pinnedSelection), null]);
+
+      // 2) Immediately fire a third request while simulatedAtomSelection is STILL stale (pinnedSelection).
+      // The lease must still re-pin on the server instead of skipping updateSettings.
+      const thirdPromise = translateAssistantToChinese({
+        text: "Third reply arriving before settings sync finishes.",
+        environmentId: ENV_ID,
+        settings: pinnedSettings,
+      });
+
+      await vi.waitFor(() => {
+        expect(pendingPostResolvers).toHaveLength(1);
+      });
+      pendingPostResolvers.shift()?.();
+      await thirdPromise;
+
+      expect(updatePatches).toEqual([
+        toContractModelSelection(pinnedSelection),
+        null,
+        toContractModelSelection(pinnedSelection),
+        null,
+      ]);
+    });
+
+    it("routes pinned text-generator translation from a remote environment without that generator to the connected primary environment", () => {
+      const REMOTE_ENV_ID = EnvironmentId.make("env-remote");
+      const primarySettingsAtom = serverEnvironment.settingsValueAtom(ENV_ID);
+      const remoteSettingsAtom = serverEnvironment.settingsValueAtom(REMOTE_ENV_ID);
+      const primaryPreparedAtom = environmentSession.preparedConnectionValueAtom(ENV_ID);
+
+      const originalGet = appAtomRegistry.get.bind(appAtomRegistry);
+      vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) => {
+        if (atom === primaryEnvironmentIdAtom) {
+          return ENV_ID as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === primaryPreparedAtom) {
+          return Option.some(PREPARED_CONNECTION) as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === primarySettingsAtom) {
+          return {
+            ...DEFAULT_SERVER_SETTINGS,
+            textGenerators: {
+              [ProviderInstanceId.make("custom")]: {
+                kind: "openaiCompatible",
+                label: "deepseek",
+                baseUrl: "https://api.deepseek.com",
+                apiKey: "",
+                enabled: true,
+              },
+            },
+          } as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === remoteSettingsAtom) {
+          return DEFAULT_SERVER_SETTINGS as ReturnType<typeof appAtomRegistry.get>;
+        }
+        return originalGet(atom);
+      });
+
+      expect(
+        resolveTranslationTargetEnvironmentId(REMOTE_ENV_ID, {
+          instanceId: "custom",
+          model: "DeepSeek-V4.1-Flash",
+        }),
+      ).toBe(ENV_ID);
+
+      expect(
+        resolveTranslationTargetEnvironmentId(ENV_ID, {
+          instanceId: "custom",
+          model: "DeepSeek-V4.1-Flash",
+        }),
+      ).toBe(ENV_ID);
+    });
+
+    it("uses POST /api/translation/translate directly with zero updateSettings calls when server advertises translation capability", async () => {
+      const preparedWithTranslation: PreparedConnection = {
+        ...PREPARED_CONNECTION,
+        descriptor: {
+          environmentId: ENV_ID,
+          label: "Local environment",
+          serverVersion: "0.1.18",
+          orchestrationProtocolVersion: 2,
+          platform: { os: "darwin", arch: "arm64" },
+          capabilities: {
+            repositoryIdentity: true,
+            translation: true,
+          },
+        },
+      };
+
+      const seenRequests: Array<{ readonly path: string; readonly body: Record<string, unknown> }> =
+        [];
+      const client = HttpClient.make((request) => {
+        const body =
+          request.body._tag === "Uint8Array"
+            ? (JSON.parse(new TextDecoder().decode(request.body.body)) as Record<string, unknown>)
+            : {};
+        seenRequests.push({ path: new URL(request.url).pathname, body });
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ text: "已完成 [[T3P_C0]] 的后端接口接入。" }),
+          ),
+        );
+      });
+
+      const settingsAtom = serverEnvironment.settingsValueAtom(ENV_ID);
+      const preparedAtom = environmentSession.preparedConnectionValueAtom(ENV_ID);
+      const runtimeResult = AsyncResult.success(Context.make(HttpClient.HttpClient, client));
+      const originalGet = appAtomRegistry.get.bind(appAtomRegistry);
+      vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) => {
+        if (atom === preparedAtom) {
+          return Option.some(preparedWithTranslation) as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === connectionAtomRuntime) {
+          return runtimeResult as ReturnType<typeof appAtomRegistry.get>;
+        }
+        if (atom === settingsAtom) {
+          return {
+            ...DEFAULT_SERVER_SETTINGS,
+            textGenerators: {
+              [ProviderInstanceId.make("custom")]: {
+                kind: "openaiCompatible",
+                label: "deepseek",
+                baseUrl: "https://api.deepseek.com",
+                apiKey: "",
+                enabled: true,
+              },
+            },
+          } as ReturnType<typeof appAtomRegistry.get>;
+        }
+        return originalGet(atom);
+      });
+      const originalSubscribe = appAtomRegistry.subscribe.bind(appAtomRegistry);
+      vi.spyOn(appAtomRegistry, "subscribe").mockImplementation((atom, listener, subOptions) => {
+        if (atom === connectionAtomRuntime) {
+          if (subOptions?.immediate) {
+            listener(runtimeResult as never);
+          }
+          return () => {};
+        }
+        return originalSubscribe(atom, listener, subOptions);
+      });
+
+      const updateSpy = vi.spyOn(serverEnvironment.updateSettings, "run");
+
+      const result = await translateAssistantToChinese({
+        text: "Finished wiring `TranslationService` on the backend.",
+        environmentId: ENV_ID,
+        settings: {
+          ...T3_SETTINGS,
+          agentModelSelection: {
+            instanceId: "custom",
+            model: "DeepSeek-V4.1-Flash",
+          },
+        },
+      });
+
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(seenRequests).toHaveLength(1);
+      expect(seenRequests[0]!.path).toBe("/api/translation/translate");
+      expect(seenRequests[0]!.body).toMatchObject({
+        direction: "en-to-zh",
+        modelSelection: {
+          instanceId: "custom",
+          model: "DeepSeek-V4.1-Flash",
+        },
+      });
+      expect(String(seenRequests[0]!.body.text)).not.toContain("TranslationService");
+      expect(String(seenRequests[0]!.body.instructions)).not.toContain("<transcript>");
+      expect(result).toEqual({
+        translated: true,
+        text: "已完成 `TranslationService` 的后端接口接入。",
+      });
     });
   });
 });

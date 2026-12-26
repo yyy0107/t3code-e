@@ -2,6 +2,12 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  prepareMarkdownForTranslation,
+  restoreBlockPlaceholders,
+  restoreProtectedTokens,
+  splitFencedCodeBlocks,
+} from "./translationMarkdown";
+import {
   EPHEMERAL_TRANSLATION_THREAD_TITLE,
   buildAgentSessionTranslationPrompt,
   buildAssistantTranslationInstructions,
@@ -200,6 +206,95 @@ describe("translationPrompts", () => {
       expect(EPHEMERAL_TRANSLATION_THREAD_TITLE).toBe("__t3_auto_translate__");
       expect(prompt).toContain("Do NOT invoke any tools");
       expect(prompt).toContain("<source_text>\n请修复登录问题\n</source_text>");
+    });
+
+    it("instructs JSON-only transcription output in t3-post-process mode without conflicting plain-text directives", () => {
+      const assistantT3 = buildAssistantTranslationInstructions("t3-post-process");
+      const assistantT3Retry = buildAssistantTranslationInstructions("t3-post-process", {
+        reinforceJsonOutput: true,
+      });
+
+      expect(assistantT3).toContain('{"transcription": "<translated text>"}');
+      expect(assistantT3).not.toContain("Output ONLY the translated Simplified Chinese Markdown.");
+      expect(assistantT3Retry).toContain("CRITICAL OUTPUT FORMAT:");
+    });
+  });
+
+  describe("translationMarkdown", () => {
+    it("extracts backtick, tilde, nested, and indented fenced code blocks verbatim", () => {
+      const md = [
+        "Intro prose.",
+        "",
+        "````md",
+        "```ts",
+        "const nested = `hello`;",
+        "```",
+        "````",
+        "",
+        "- List item:",
+        "  ~~~bash",
+        "  echo 'kept verbatim'",
+        "  ~~~",
+        "",
+        "Outro prose.",
+      ].join("\n");
+
+      const blocks = splitFencedCodeBlocks(md);
+      const codeBlocks = blocks.filter((b) => b.kind === "fenced-code");
+      expect(codeBlocks).toHaveLength(2);
+      expect(codeBlocks[0]!.text).toContain("const nested = `hello`;");
+      expect(codeBlocks[1]!.text).toContain("echo 'kept verbatim'");
+      expect(blocks.map((b) => b.text).join("")).toBe(md);
+    });
+
+    it("protects inline code spans, file links, URLs, skips pure file-list lines, and restores losslessly", () => {
+      const md = [
+        "### Branch & Repository State",
+        "",
+        "- **Current branch**: `feat/auto-translate-frontend` (with ``nested `ticks` inside``)",
+        "- **Changed files**:",
+        "  - [translationClient.ts](file:///Volumes/sn580/projects/t3code-e/apps/web/src/translation/translationClient.ts), [translationStore.ts](file:///Volumes/sn580/projects/t3code-e/apps/web/src/translation/translationStore.ts)",
+        "- See [the release notes](https://example.com/releases/v1) and https://example.com/status.",
+        "",
+        "```ts",
+        "export const doNotTranslate = 'English words inside code stay untouched';",
+        "```",
+      ].join("\n");
+
+      const prepared = prepareMarkdownForTranslation(md, {
+        direction: "en-to-zh",
+        enableChunking: false,
+      });
+
+      const sentPayload = prepared.chunks
+        .filter((chunk) => chunk.kind === "translatable")
+        .map((chunk) => chunk.text)
+        .join("\n");
+
+      // Zero code bytes, zero file:/// URLs, zero https:// URLs, and pure file-list line skipped.
+      expect(sentPayload).not.toContain("doNotTranslate");
+      expect(sentPayload).not.toContain("feat/auto-translate-frontend");
+      expect(sentPayload).not.toContain("nested `ticks` inside");
+      expect(sentPayload).not.toContain("file:///Volumes/sn580");
+      expect(sentPayload).not.toContain("https://example.com");
+      expect(sentPayload).toContain("the release notes");
+      expect(sentPayload.length).toBeLessThan(md.length * 0.55);
+
+      // Identity round-trip restores every byte exactly.
+      const reassembled = prepared.chunks
+        .map((chunk) => {
+          if (chunk.kind === "verbatim") return chunk.text;
+          const restoredBlocks = restoreBlockPlaceholders(
+            chunk.text,
+            prepared.tokens.prefix,
+            chunk.blockTokens ?? [],
+          );
+          expect(restoredBlocks.ok).toBe(true);
+          return `${chunk.leadingWhitespace ?? ""}${restoredBlocks.ok ? restoredBlocks.text : chunk.text}${chunk.trailingWhitespace ?? ""}`;
+        })
+        .join("");
+
+      expect(restoreProtectedTokens(reassembled, prepared.tokens)).toBe(md);
     });
   });
 });
