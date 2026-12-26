@@ -9,6 +9,8 @@ import {
   useSelfHostedAuthDialogMode,
   useSelfHostedAuthSnapshot,
 } from "../../cloud/selfHostedAuth";
+import { I18nProvider } from "../../i18n/I18nProvider";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { MobileClientsUserProfilePage } from "../clerk/MobileClientsUserProfilePage";
 import { T3ConnectUserProfilePage } from "../clerk/T3ConnectUserProfilePage";
 import { SelfHostedBoundDevicesSummary } from "./SelfHostedBoundDevicesSummary";
@@ -35,7 +37,11 @@ export default function SelfHostedAuthShell({ children }: { readonly children: R
   return (
     <>
       {children}
-      <SelfHostedAuthDialog />
+      <I18nProvider>
+        <AppAtomRegistryProvider>
+          <SelfHostedAuthDialog />
+        </AppAtomRegistryProvider>
+      </I18nProvider>
     </>
   );
 }
@@ -44,6 +50,8 @@ function SelfHostedAuthDialog() {
   const mode = useSelfHostedAuthDialogMode();
   const snapshot = useSelfHostedAuthSnapshot();
   const open = mode !== "closed";
+
+  if (!open) return null;
 
   return (
     <Dialog
