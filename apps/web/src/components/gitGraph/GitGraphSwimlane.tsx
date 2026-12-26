@@ -1,5 +1,6 @@
 import {
   getGitGraphLaneColor,
+  gitGraphRowLaneCount,
   type GitGraphLayoutRow,
 } from "@t3tools/client-runtime/git-graph-layout";
 import { memo } from "react";
@@ -17,22 +18,6 @@ const HEAD_RING_RADIUS = 4.5;
 
 function laneCenterX(lane: number): number {
   return PADDING_X + lane * LANE_WIDTH + LANE_WIDTH / 2;
-}
-
-function rowLaneCount(row: GitGraphLayoutRow): number {
-  let highest = row.lane;
-  for (const segment of row.passThroughLanes) {
-    if (segment.lane > highest) highest = segment.lane;
-  }
-  for (const edge of row.incomingEdges) {
-    if (edge.fromLane > highest) highest = edge.fromLane;
-    if (edge.toLane > highest) highest = edge.toLane;
-  }
-  for (const edge of row.outgoingEdges) {
-    if (edge.fromLane > highest) highest = edge.fromLane;
-    if (edge.toLane > highest) highest = edge.toLane;
-  }
-  return highest + 1;
 }
 
 function incomingPath(fromLane: number, toLane: number, midY: number): string {
@@ -64,7 +49,7 @@ export const GitGraphSwimlane = memo(function GitGraphSwimlane({
 }) {
   const height = GIT_GRAPH_ROW_HEIGHT;
   const midY = height / 2;
-  const laneCount = rowLaneCount(row);
+  const laneCount = gitGraphRowLaneCount(row);
   const width = PADDING_X * 2 + laneCount * LANE_WIDTH;
   const cx = laneCenterX(row.lane);
   const nodeColor = getGitGraphLaneColor(row.colorIndex);

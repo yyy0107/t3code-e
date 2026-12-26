@@ -1,5 +1,6 @@
 import {
   getGitGraphLaneColor,
+  visibleGitGraphRefs,
   type GitGraphLayout,
   type GitGraphLayoutRow,
   type GitGraphThreadBadge,
@@ -38,12 +39,6 @@ interface GitGraphCommitListProps {
   readonly hasMore: boolean;
   readonly isLoadingMore: boolean;
   readonly onLoadMore: () => void;
-}
-
-function visibleRefsForCommit(refs: ReadonlyArray<GitGraphRef>): ReadonlyArray<GitGraphRef> {
-  // Collapse standalone HEAD when a current branch already carries the HEAD indicator.
-  const hasCurrentBranch = refs.some((ref) => ref.kind === "local" && ref.isCurrent);
-  return refs.filter((ref) => !(hasCurrentBranch && ref.kind === "head"));
 }
 
 const RefPill = memo(function RefPill({
@@ -177,7 +172,7 @@ const CommitRow = memo(function CommitRow({
   const commit = row.commit;
   if (!commit) return null;
   const laneColor = getGitGraphLaneColor(row.colorIndex);
-  const refs = visibleRefsForCommit(commit.refs);
+  const refs = visibleGitGraphRefs(commit.refs);
   const relativeTime = formatRelativeTimeLabel(commit.authorDate, messages, nowMs);
 
   return (

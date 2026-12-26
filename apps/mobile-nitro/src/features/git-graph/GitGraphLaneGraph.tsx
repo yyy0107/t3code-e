@@ -1,5 +1,6 @@
 import {
   getGitGraphLaneColor,
+  gitGraphRowLaneCount,
   type GitGraphLaneEdge,
   type GitGraphLayoutRow,
 } from "@t3tools/client-runtime/git-graph-layout";
@@ -8,34 +9,25 @@ import { View } from "nitro-ui-renderer";
 
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 
-const STROKE = 2;
+const LANE_WIDTH = 11;
+const STROKE = 1.5;
 const HALF_STROKE = STROKE / 2;
-const CORNER = 6;
+const CORNER = 5;
 const PAD_LEFT = 8;
 const PAD_RIGHT = 6;
-/** Vertical center of the commit dot, aligned with the top title band of each row. */
-export const GIT_GRAPH_NODE_CENTER_Y = 22;
+/** Vertical center of the commit dot, aligned with the single-line title band of each row. */
+const GIT_GRAPH_NODE_CENTER_Y = 17;
 const MAX_DISPLAY_LANES = 8;
 
-function laneSpacingFor(maxLanes: number): number {
-  return maxLanes > 5 ? 11 : 14;
-}
-
-export function gitGraphLaneWidth(maxLanes: number): number {
-  const lanes = Math.max(1, Math.min(maxLanes, MAX_DISPLAY_LANES));
-  return PAD_LEFT + lanes * laneSpacingFor(maxLanes) + PAD_RIGHT;
-}
-
-function laneCenterX(lane: number, maxLanes: number): number {
+function laneCenterX(lane: number): number {
   const clamped = Math.max(0, Math.min(lane, MAX_DISPLAY_LANES - 1));
-  const spacing = laneSpacingFor(maxLanes);
-  return PAD_LEFT + clamped * spacing + spacing / 2;
+  return PAD_LEFT + clamped * LANE_WIDTH + LANE_WIDTH / 2;
 }
 
-function IncomingEdge(props: { readonly edge: GitGraphLaneEdge; readonly maxLanes: number }) {
+function IncomingEdge(props: { readonly edge: GitGraphLaneEdge }) {
   const color = getGitGraphLaneColor(props.edge.colorIndex);
-  const fromX = laneCenterX(props.edge.fromLane, props.maxLanes);
-  const toX = laneCenterX(props.edge.toLane, props.maxLanes);
+  const fromX = laneCenterX(props.edge.fromLane);
+  const toX = laneCenterX(props.edge.toLane);
   if (fromX === toX) {
     return (
       <View
@@ -102,10 +94,10 @@ function IncomingEdge(props: { readonly edge: GitGraphLaneEdge; readonly maxLane
   );
 }
 
-function OutgoingEdge(props: { readonly edge: GitGraphLaneEdge; readonly maxLanes: number }) {
-  const color = getGitGraphLaneColor(props.edge.colorIndex);
-  const fromX = laneCenterX(props.edge.fromLane, props.maxLanes);
-  const toX = laneCenterX(props.edge.toLane, props.maxLanes);
+function OutgoingEdge(props: { readonly edge: GitGraphLaneEdge; readonly colorOverride?: string }) {
+  const color = props.colorOverride ?? getGitGraphLaneColor(props.edge.colorIndex);
+  const fromX = laneCenterX(props.edge.fromLane);
+  const toX = laneCenterX(props.edge.toLane);
   if (fromX === toX) {
     return (
       <View
@@ -174,31 +166,33 @@ function OutgoingEdge(props: { readonly edge: GitGraphLaneEdge; readonly maxLane
 
 /**
  * Renders one commit row's swimlanes, incoming/outgoing branch elbows, and node marker using
- * pure Nitro `View` primitives.
+ * pure Nitro `View` primitives, matching desktop's per-row dynamic width and bullseye nodes.
  */
 export const GitGraphLaneGraph = memo(function GitGraphLaneGraph(props: {
   readonly row: GitGraphLayoutRow;
-  readonly maxLanes: number;
   readonly surfaceColor: string;
 }) {
   const theme = useTheme();
-  const { row, maxLanes, surfaceColor } = props;
-  const width = gitGraphLaneWidth(maxLanes);
-  const nodeColor =
-    row.kind === "working-tree" ? theme.warning : getGitGraphLaneColor(row.colorIndex);
-  const cx = laneCenterX(row.lane, maxLanes);
+  const { row, surfaceColor } = props;
+  const rowLanes = gitGraphRowLaneCount(row, MAX_DISPLAY_LANES);
+  const width = PAD_LEFT + rowLanes * LANE_WIDTH + PAD_RIGHT;
+  const isWorkingTree = row.kind === "working-tree";
+  const nodeColor = isWorkingTree ? theme.warning : getGitGraphLaneColor(row.colorIndex);
+  const cx = laneCenterX(row.lane);
 
-  const nodeSize = row.kind === "working-tree" ? 10 : row.isHead ? 10 : row.isMerge ? 10 : 8;
-  const haloSize = nodeSize + 6;
+  const ringSize = 9;
+  const innerDotSize = isWorkingTree ? 3.5 : row.isHead ? 4 : 3.5;
+  const haloSize = 14;
+  const regularDotSize = 8;
 
   return (
-    <View layout={{ width, alignSelf: "stretch", flexShrink: 0 }}>
+    <View layout={{ width, alignSelf: "stretch", flexShrink: 0, overflow: "hidden" }}>
       {row.passThroughLanes.map((segment) => (
         <View
           key={`p:${segment.lane}`}
           layout={{
             position: "absolute",
-            left: laneCenterX(segment.lane, maxLanes) - HALF_STROKE,
+            left: laneCenterX(segment.lane) - HALF_STROKE,
             top: 0,
             bottom: 0,
             width: STROKE,
@@ -207,17 +201,13 @@ export const GitGraphLaneGraph = memo(function GitGraphLaneGraph(props: {
         />
       ))}
       {row.incomingEdges.map((edge) => (
-        <IncomingEdge
-          key={`i:${edge.fromLane}:${edge.toLane}:${edge.colorIndex}`}
-          edge={edge}
-          maxLanes={maxLanes}
-        />
+        <IncomingEdge key={`i:${edge.fromLane}:${edge.toLane}:${edge.colorIndex}`} edge={edge} />
       ))}
       {row.outgoingEdges.map((edge) => (
         <OutgoingEdge
           key={`o:${edge.fromLane}:${edge.toLane}:${edge.colorIndex}`}
           edge={edge}
-          maxLanes={maxLanes}
+          {...(isWorkingTree ? { colorOverride: theme.warning } : {})}
         />
       ))}
       {row.isHead ? (
@@ -230,57 +220,56 @@ export const GitGraphLaneGraph = memo(function GitGraphLaneGraph(props: {
             height: haloSize,
           }}
           style={{
-            background: colorWithAlpha(nodeColor, 0.24),
+            background: colorWithAlpha(nodeColor, 0.2),
             cornerRadius: haloSize / 2,
           }}
         />
       ) : null}
-      {row.kind === "working-tree" ? (
-        <View
-          layout={{
-            position: "absolute",
-            left: cx - nodeSize / 2,
-            top: GIT_GRAPH_NODE_CENTER_Y - nodeSize / 2,
-            width: nodeSize,
-            height: nodeSize,
-            borderWidth: 2,
-          }}
-          style={{
-            background: surfaceColor,
-            borderColor: nodeColor,
-            cornerRadius: nodeSize / 2,
-          }}
-        />
-      ) : row.isMerge ? (
-        <View
-          layout={{
-            position: "absolute",
-            left: cx - nodeSize / 2,
-            top: GIT_GRAPH_NODE_CENTER_Y - nodeSize / 2,
-            width: nodeSize,
-            height: nodeSize,
-            borderWidth: 2,
-          }}
-          style={{
-            background: surfaceColor,
-            borderColor: nodeColor,
-            cornerRadius: nodeSize / 2,
-          }}
-        />
+      {isWorkingTree || row.isHead || row.isMerge ? (
+        <>
+          <View
+            layout={{
+              position: "absolute",
+              left: cx - ringSize / 2,
+              top: GIT_GRAPH_NODE_CENTER_Y - ringSize / 2,
+              width: ringSize,
+              height: ringSize,
+              borderWidth: row.isHead ? 1.75 : 1.5,
+            }}
+            style={{
+              background: surfaceColor,
+              borderColor: nodeColor,
+              cornerRadius: ringSize / 2,
+            }}
+          />
+          <View
+            layout={{
+              position: "absolute",
+              left: cx - innerDotSize / 2,
+              top: GIT_GRAPH_NODE_CENTER_Y - innerDotSize / 2,
+              width: innerDotSize,
+              height: innerDotSize,
+            }}
+            style={{
+              background: nodeColor,
+              cornerRadius: innerDotSize / 2,
+            }}
+          />
+        </>
       ) : (
         <View
           layout={{
             position: "absolute",
-            left: cx - (nodeSize + 2) / 2,
-            top: GIT_GRAPH_NODE_CENTER_Y - (nodeSize + 2) / 2,
-            width: nodeSize + 2,
-            height: nodeSize + 2,
-            borderWidth: 1.5,
+            left: cx - regularDotSize / 2,
+            top: GIT_GRAPH_NODE_CENTER_Y - regularDotSize / 2,
+            width: regularDotSize,
+            height: regularDotSize,
+            borderWidth: 1,
           }}
           style={{
             background: nodeColor,
             borderColor: surfaceColor,
-            cornerRadius: (nodeSize + 2) / 2,
+            cornerRadius: regularDotSize / 2,
           }}
         />
       )}

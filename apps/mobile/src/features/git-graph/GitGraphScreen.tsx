@@ -3,6 +3,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import {
   computeGitGraphLayout,
   matchThreadsToCommits,
+  visibleGitGraphRefs,
   type GitGraphLayoutRow,
   type GitGraphThreadBadge,
 } from "@t3tools/client-runtime/git-graph-layout";
@@ -66,7 +67,7 @@ import { GitGraphLaneGraphic } from "./GitGraphLaneGraphic";
 type GitGraphMenuAction = MenuProps["actions"][number];
 
 const PAGE_SIZE = 50;
-const ROW_HEIGHT = 68;
+const ROW_HEIGHT = 44;
 const MAX_REFS_PER_ROW = 3;
 
 interface PaginatedExtraState {
@@ -126,7 +127,6 @@ function CommitRefPill(props: { readonly gitRef: GitGraphRef }) {
 
 function WorkingTreeRow(props: {
   readonly row: GitGraphLayoutRow;
-  readonly maxLanes: number;
   readonly summary: GitGraphWorkingTreeSummary;
   readonly onPress: () => void;
 }) {
@@ -136,11 +136,11 @@ function WorkingTreeRow(props: {
     <Pressable
       accessibilityRole="button"
       onPress={props.onPress}
-      className="flex-row items-stretch border-b border-border-subtle bg-amber-500/5 px-3 active:bg-subtle"
+      className="flex-row items-stretch border-b border-border-subtle bg-amber-500/5 pr-3 active:bg-subtle"
       style={{ minHeight: ROW_HEIGHT }}
     >
-      <GitGraphLaneGraphic row={props.row} maxLanes={props.maxLanes} height={ROW_HEIGHT} />
-      <View className="min-w-0 flex-1 justify-center gap-1 py-2 pl-2">
+      <GitGraphLaneGraphic row={props.row} height={ROW_HEIGHT} />
+      <View className="min-w-0 flex-1 justify-center gap-0.5 py-1.5">
         <View className="flex-row items-center justify-between gap-2">
           <Text numberOfLines={1} className="min-w-0 flex-1 text-sm font-t3-bold text-foreground">
             {gt`Uncommitted changes`}
@@ -191,27 +191,27 @@ function WorkingTreeRow(props: {
 
 function CommitGraphRow(props: {
   readonly row: GitGraphLayoutRow;
-  readonly maxLanes: number;
   readonly commit: GitGraphCommit;
   readonly threads: ReadonlyArray<GitGraphThreadBadge>;
   readonly onPressCommit: (commit: GitGraphCommit) => void;
   readonly onPressThread: (threadId: string) => void;
 }) {
   const { commit, row, threads } = props;
-  const visibleRefs = commit.refs.slice(0, MAX_REFS_PER_ROW);
-  const extraRefCount = commit.refs.length - visibleRefs.length;
+  const displayRefs = visibleGitGraphRefs(commit.refs);
+  const visibleRefs = displayRefs.slice(0, MAX_REFS_PER_ROW);
+  const extraRefCount = displayRefs.length - visibleRefs.length;
   const hasBadges = visibleRefs.length > 0 || threads.length > 0;
-  const rowHeight = hasBadges ? 82 : ROW_HEIGHT;
+  const rowHeight = hasBadges ? 64 : ROW_HEIGHT;
 
   return (
     <Pressable
       accessibilityRole="button"
       onPress={() => props.onPressCommit(commit)}
-      className="flex-row items-stretch border-b border-border-subtle px-3 active:bg-subtle"
+      className="flex-row items-stretch pr-3 active:bg-subtle"
       style={{ minHeight: rowHeight }}
     >
-      <GitGraphLaneGraphic row={row} maxLanes={props.maxLanes} height={rowHeight} />
-      <View className="min-w-0 flex-1 justify-center gap-1 py-2 pl-2">
+      <GitGraphLaneGraphic row={row} height={rowHeight} />
+      <View className="min-w-0 flex-1 justify-center gap-0.5 py-1.5">
         <Text
           numberOfLines={1}
           className={cn("text-sm text-foreground", row.isHead ? "font-t3-bold" : "font-t3-medium")}
@@ -259,7 +259,9 @@ function CommitGraphRow(props: {
           <Text className="text-xs text-foreground-muted">
             <RelativeTime timestamp={commit.authorDate} />
           </Text>
-          <Text className="font-mono text-2xs text-foreground-muted/80">{commit.shortSha}</Text>
+          <Text className="font-mono text-2xs text-foreground-muted/80">
+            {commit.shortSha.slice(0, 7)}
+          </Text>
         </View>
       </View>
     </Pressable>
@@ -1029,7 +1031,6 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
               return (
                 <WorkingTreeRow
                   row={item}
-                  maxLanes={graphLayout.maxLanes}
                   summary={logResult.workingTreeSummary}
                   onPress={() =>
                     navigation.dispatch(
@@ -1049,7 +1050,6 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
             return (
               <CommitGraphRow
                 row={item}
-                maxLanes={graphLayout.maxLanes}
                 commit={item.commit}
                 threads={threadsByCommit.get(item.commit.sha) ?? []}
                 onPressCommit={(commit) =>

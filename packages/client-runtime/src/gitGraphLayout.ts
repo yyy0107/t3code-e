@@ -306,3 +306,27 @@ export function matchThreadsToCommits(input: {
 export function getGitGraphLaneColor(colorIndex: number): string {
   return GIT_GRAPH_PALETTE[Math.abs(colorIndex) % GIT_GRAPH_PALETTE.length]!;
 }
+
+/** Highest lane column touched by a single row (1-based), optionally clamped. */
+export function gitGraphRowLaneCount(row: GitGraphLayoutRow, maxLanes?: number): number {
+  let highest = row.lane;
+  for (const segment of row.passThroughLanes) {
+    if (segment.lane > highest) highest = segment.lane;
+  }
+  for (const edge of row.incomingEdges) {
+    if (edge.fromLane > highest) highest = edge.fromLane;
+    if (edge.toLane > highest) highest = edge.toLane;
+  }
+  for (const edge of row.outgoingEdges) {
+    if (edge.fromLane > highest) highest = edge.fromLane;
+    if (edge.toLane > highest) highest = edge.toLane;
+  }
+  const count = Math.max(1, highest + 1);
+  return maxLanes === undefined ? count : Math.min(count, maxLanes);
+}
+
+/** Collapses standalone HEAD when a current local branch already carries the HEAD indicator. */
+export function visibleGitGraphRefs(refs: ReadonlyArray<GitGraphRef>): ReadonlyArray<GitGraphRef> {
+  const hasCurrentBranch = refs.some((ref) => ref.kind === "local" && ref.isCurrent);
+  return refs.filter((ref) => !(hasCurrentBranch && ref.kind === "head"));
+}

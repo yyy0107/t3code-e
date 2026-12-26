@@ -4,6 +4,7 @@ import {
   type GitGraphLayoutRow,
   type GitGraphThreadBadge,
   matchThreadsToCommits,
+  visibleGitGraphRefs,
 } from "@t3tools/client-runtime/git-graph-layout";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
@@ -85,7 +86,6 @@ type Rows = {
   filters: { readonly node: ReactNode };
   workingTree: {
     readonly row: GitGraphLayoutRow;
-    readonly maxLanes: number;
     readonly summary: GitGraphWorkingTreeSummary;
     readonly branch: string | null;
     readonly selected: boolean;
@@ -93,7 +93,6 @@ type Rows = {
   };
   commit: {
     readonly row: GitGraphLayoutRow;
-    readonly maxLanes: number;
     readonly threads: ReadonlyArray<GitGraphThreadBadge>;
     readonly selected: boolean;
     readonly surfaceColor: string;
@@ -142,33 +141,35 @@ const WorkingTreeRowView = memo(function WorkingTreeRowView(props: Rows["working
   if (summary.untrackedCount > 0)
     parts.push(m(msg`${{ count: summary.untrackedCount }} untracked`));
 
+  const rowSurface = props.selected ? theme.splitSelection : colorWithAlpha(theme.warning, 0.06);
+
   return (
     <Pressable
       onPress={() => handlers?.current.openWorkingTree()}
-      layout={{ flexDirection: "row", paddingRight: 16, minHeight: 58 }}
+      layout={{ flexDirection: "row", paddingRight: 12, minHeight: 42 }}
       style={{
-        background: props.selected ? theme.splitSelection : theme.screenClear,
+        background: rowSurface,
       }}
     >
       <GitGraphLaneGraph
         row={props.row}
-        maxLanes={props.maxLanes}
         surfaceColor={props.selected ? theme.splitSelection : props.surfaceColor}
       />
       <View
         layout={{
           flex: 1,
-          paddingTop: 10,
-          paddingBottom: 10,
-          gap: 3,
+          paddingTop: 6,
+          paddingBottom: 6,
+          gap: 2,
         }}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text
-            fontSize={15}
+            fontSize={13.5}
             fontWeight="semibold"
             color={theme.warning}
             numberOfLines={1}
+            ellipsizeMode="tail"
             layout={{ flex: 1 }}
           >
             {m(msg("Uncommitted changes"))}
@@ -186,7 +187,7 @@ const WorkingTreeRowView = memo(function WorkingTreeRowView(props: Rows["working
             ) : null}
           </View>
         </View>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={11} color={theme.secondary} numberOfLines={1} ellipsizeMode="tail">
           {[
             branch ?? m(msg("Detached HEAD")),
             m(
@@ -212,42 +213,38 @@ const CommitRowView = memo(function CommitRowView(props: Rows["commit"]) {
   const commit = props.row.commit;
   if (commit === null) return null;
 
-  const visibleRefs = commit.refs.slice(0, 3);
-  const hiddenRefCount = Math.max(0, commit.refs.length - visibleRefs.length);
+  const displayRefs = visibleGitGraphRefs(commit.refs);
+  const visibleRefs = displayRefs.slice(0, 3);
+  const hiddenRefCount = Math.max(0, displayRefs.length - visibleRefs.length);
   const visibleThreads = props.threads.slice(0, 2);
   const hiddenThreadCount = Math.max(0, props.threads.length - visibleThreads.length);
   const hasBadges = visibleRefs.length > 0 || visibleThreads.length > 0;
+  const compactSha = commit.shortSha.slice(0, 7);
 
   return (
     <Pressable
       onPress={() => handlers?.current.openCommit(props.row)}
-      layout={{ flexDirection: "row", paddingRight: 16, minHeight: 56 }}
+      layout={{ flexDirection: "row", paddingRight: 12, minHeight: 40 }}
       style={{
         background: props.selected ? theme.splitSelection : theme.screenClear,
       }}
     >
       <GitGraphLaneGraph
         row={props.row}
-        maxLanes={props.maxLanes}
         surfaceColor={props.selected ? theme.splitSelection : props.surfaceColor}
       />
-      <View layout={{ flex: 1, paddingTop: 10, paddingBottom: 10, gap: 4 }}>
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text
-            fontSize={15}
-            fontWeight="medium"
-            color={theme.foreground}
-            numberOfLines={2}
-            layout={{ flex: 1 }}
-          >
-            {commit.subject || m(msg("(no commit message)"))}
-          </Text>
-          <Text font={typography.monoFont} fontSize={11} color={theme.tertiary} numberOfLines={1}>
-            {commit.shortSha}
-          </Text>
-        </View>
+      <View layout={{ flex: 1, paddingTop: 6, paddingBottom: 6, gap: 2 }}>
+        <Text
+          fontSize={13.5}
+          fontWeight={props.row.isHead ? "semibold" : "medium"}
+          color={theme.foreground}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
+          {commit.subject || m(msg("(no commit message)"))}
+        </Text>
         {hasBadges ? (
-          <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
             {visibleRefs.map((ref) => {
               const colors = refBadgeColors(theme, ref);
               return (
@@ -257,21 +254,27 @@ const CommitRowView = memo(function CommitRowView(props: Rows["commit"]) {
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 3,
-                    maxWidth: 160,
-                    paddingLeft: 6,
-                    paddingRight: 6,
-                    paddingTop: 2,
-                    paddingBottom: 2,
+                    maxWidth: 150,
+                    paddingLeft: 5,
+                    paddingRight: 5,
+                    paddingTop: 1,
+                    paddingBottom: 1,
                   }}
-                  style={{ background: colors.bg, cornerRadius: 6 }}
+                  style={{ background: colors.bg, cornerRadius: 4 }}
                 >
                   <Icon
-                    name={ref.kind === "tag" ? "tag" : "arrow.triangle.branch"}
-                    size={10}
+                    name={
+                      ref.kind === "tag"
+                        ? "tag"
+                        : ref.kind === "remote"
+                          ? "globe"
+                          : "arrow.triangle.branch"
+                    }
+                    size={9.5}
                     color={colors.fg}
                   />
                   <Text
-                    fontSize={11}
+                    fontSize={10.5}
                     fontWeight="semibold"
                     color={colors.fg}
                     numberOfLines={1}
@@ -284,7 +287,7 @@ const CommitRowView = memo(function CommitRowView(props: Rows["commit"]) {
               );
             })}
             {hiddenRefCount > 0 ? (
-              <Text fontSize={11} color={theme.tertiary}>
+              <Text fontSize={10.5} color={theme.tertiary}>
                 {`+${hiddenRefCount}`}
               </Text>
             ) : null}
@@ -295,21 +298,21 @@ const CommitRowView = memo(function CommitRowView(props: Rows["commit"]) {
                 layout={{
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 4,
-                  maxWidth: 150,
-                  paddingLeft: 6,
-                  paddingRight: 6,
-                  paddingTop: 2,
-                  paddingBottom: 2,
+                  gap: 3,
+                  maxWidth: 140,
+                  paddingLeft: 5,
+                  paddingRight: 5,
+                  paddingTop: 1,
+                  paddingBottom: 1,
                 }}
                 style={{
                   background: colorWithAlpha(theme.working, 0.14),
-                  cornerRadius: 6,
+                  cornerRadius: 4,
                 }}
               >
-                <Icon name="text.bubble" size={10} color={theme.working} />
+                <Icon name="text.bubble" size={9.5} color={theme.working} />
                 <Text
-                  fontSize={11}
+                  fontSize={10.5}
                   fontWeight="medium"
                   color={theme.working}
                   numberOfLines={1}
@@ -321,15 +324,15 @@ const CommitRowView = memo(function CommitRowView(props: Rows["commit"]) {
               </Pressable>
             ))}
             {hiddenThreadCount > 0 ? (
-              <Text fontSize={11} color={theme.working}>
+              <Text fontSize={10.5} color={theme.working}>
                 {`+${hiddenThreadCount}`}
               </Text>
             ) : null}
           </View>
         ) : null}
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
           <Text
-            fontSize={12}
+            fontSize={11}
             color={theme.secondary}
             numberOfLines={1}
             ellipsizeMode="tail"
@@ -337,15 +340,17 @@ const CommitRowView = memo(function CommitRowView(props: Rows["commit"]) {
           >
             {commit.authorName}
           </Text>
-          <Text fontSize={12} color={theme.tertiary}>
+          <Text fontSize={11} color={theme.tertiary}>
             {"·"}
           </Text>
-          <RelativeTimeText timestamp={commit.authorDate} fontSize={12} color={theme.tertiary} />
+          <RelativeTimeText timestamp={commit.authorDate} fontSize={11} color={theme.tertiary} />
+          <Text fontSize={11} color={theme.tertiary}>
+            {"·"}
+          </Text>
+          <Text font={typography.monoFont} fontSize={10.5} color={theme.tertiary} numberOfLines={1}>
+            {compactSha}
+          </Text>
         </View>
-        <View
-          layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 1 }}
-          style={{ background: theme.separator }}
-        />
       </View>
     </Pressable>
   );
@@ -1097,17 +1102,13 @@ export function GitGraphScreen() {
         isContentEqualByType: {
           commit: (left, right) =>
             left.data.selected === right.data.selected &&
-            left.data.maxLanes === right.data.maxLanes &&
             left.data.surfaceColor === right.data.surfaceColor &&
-            left.data.row.id === right.data.row.id &&
-            left.data.row.lane === right.data.row.lane &&
-            left.data.row.isHead === right.data.row.isHead &&
-            left.data.row.commit?.refs.length === right.data.row.commit?.refs.length &&
+            left.data.row === right.data.row &&
             left.data.threads.length === right.data.threads.length,
           workingTree: (left, right) =>
             left.data.selected === right.data.selected &&
-            left.data.maxLanes === right.data.maxLanes &&
             left.data.surfaceColor === right.data.surfaceColor &&
+            left.data.row === right.data.row &&
             left.data.summary.totalCount === right.data.summary.totalCount &&
             left.data.summary.insertions === right.data.summary.insertions &&
             left.data.summary.deletions === right.data.summary.deletions,
@@ -1201,7 +1202,6 @@ export function GitGraphScreen() {
             key: "__working_tree__",
             data: {
               row,
-              maxLanes: layout.maxLanes,
               summary: workingTreeSummary,
               branch: firstPage?.currentBranch ?? null,
               selected: selectedWorkingTree,
@@ -1214,7 +1214,6 @@ export function GitGraphScreen() {
             key: row.commit.sha,
             data: {
               row,
-              maxLanes: layout.maxLanes,
               threads: threadsByCommit.get(row.commit.sha) ?? [],
               selected: selectedCommitSha === row.commit.sha,
               surfaceColor,
@@ -1284,7 +1283,7 @@ export function GitGraphScreen() {
         <List
           dataSource={rows}
           renderers={renderers}
-          estimatedItemSize={68}
+          estimatedItemSize={48}
           contentPadding={{
             left: insets.left,
             right: insets.right,

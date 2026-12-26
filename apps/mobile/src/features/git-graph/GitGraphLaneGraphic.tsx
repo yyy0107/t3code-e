@@ -1,5 +1,6 @@
 import {
   getGitGraphLaneColor,
+  gitGraphRowLaneCount,
   type GitGraphLayoutRow,
 } from "@t3tools/client-runtime/git-graph-layout";
 import { View } from "react-native";
@@ -7,55 +8,40 @@ import Svg, { Circle, Line, Path } from "react-native-svg";
 
 import { useControlTheme } from "../../components/ui/useControlTheme";
 
-const LANE_WIDTH = 12;
-const HORIZONTAL_PADDING = 6;
-const MAX_RENDERED_LANES = 7;
+const LANE_WIDTH = 11;
+const PAD_LEFT = 8;
+const PAD_RIGHT = 6;
+const MAX_RENDERED_LANES = 8;
 const CORNER_RADIUS = 5;
-const NODE_RADIUS = 3.25;
-const HEAD_OUTER_RADIUS = 6;
-const STROKE_WIDTH = 1.5;
-
-function rowLaneCount(row: GitGraphLayoutRow): number {
-  let highest = row.lane;
-  for (const segment of row.passThroughLanes) {
-    if (segment.lane > highest) highest = segment.lane;
-  }
-  for (const edge of row.incomingEdges) {
-    if (edge.fromLane > highest) highest = edge.fromLane;
-    if (edge.toLane > highest) highest = edge.toLane;
-  }
-  for (const edge of row.outgoingEdges) {
-    if (edge.fromLane > highest) highest = edge.fromLane;
-    if (edge.toLane > highest) highest = edge.toLane;
-  }
-  return Math.max(1, Math.min(highest + 1, MAX_RENDERED_LANES));
-}
-
-export function gitGraphLaneGraphicWidth(maxLanes: number): number {
-  const visibleLanes = Math.max(1, Math.min(maxLanes, MAX_RENDERED_LANES));
-  return HORIZONTAL_PADDING * 2 + visibleLanes * LANE_WIDTH;
-}
+const NODE_RADIUS = 3;
+const MERGE_OUTER_RADIUS = 4.25;
+const MERGE_INNER_RADIUS = 1.75;
+const HEAD_HALO_RADIUS = 6.75;
+const HEAD_RING_RADIUS = 4.5;
+const STROKE_WIDTH = 1.4;
+const NODE_CENTER_Y = 17;
 
 function laneCenterX(lane: number): number {
-  const clamped = Math.min(lane, MAX_RENDERED_LANES - 1);
-  return HORIZONTAL_PADDING + clamped * LANE_WIDTH + LANE_WIDTH / 2;
+  const clamped = Math.max(0, Math.min(lane, MAX_RENDERED_LANES - 1));
+  return PAD_LEFT + clamped * LANE_WIDTH + LANE_WIDTH / 2;
 }
 
 export function GitGraphLaneGraphic(props: {
   readonly row: GitGraphLayoutRow;
-  readonly maxLanes: number;
   readonly height: number;
 }) {
   const { colors } = useControlTheme();
-  const width = gitGraphLaneGraphicWidth(Math.min(props.maxLanes, rowLaneCount(props.row)));
-  const height = Math.max(44, props.height);
-  const midY = height / 2;
+  const visibleLanes = gitGraphRowLaneCount(props.row, MAX_RENDERED_LANES);
+  const width = PAD_LEFT + visibleLanes * LANE_WIDTH + PAD_RIGHT;
+  const height = Math.max(40, props.height);
+  const midY = NODE_CENTER_Y;
   const nodeX = laneCenterX(props.row.lane);
-  const nodeColor = getGitGraphLaneColor(props.row.colorIndex);
+  const isWorkingTree = props.row.kind === "working-tree";
+  const nodeColor = isWorkingTree ? "#f59e0b" : getGitGraphLaneColor(props.row.colorIndex);
   const surfaceColor = colors["--color-screen"];
 
   return (
-    <View style={{ width, height }} pointerEvents="none">
+    <View style={{ width, height, overflow: "hidden" }} pointerEvents="none">
       <Svg width={width} height={height}>
         {props.row.passThroughLanes.map((segment) => {
           const x = laneCenterX(segment.lane);
@@ -68,7 +54,6 @@ export function GitGraphLaneGraphic(props: {
               y2={height}
               stroke={getGitGraphLaneColor(segment.colorIndex)}
               strokeWidth={STROKE_WIDTH}
-              strokeOpacity={0.75}
             />
           );
         })}
@@ -107,7 +92,7 @@ export function GitGraphLaneGraphic(props: {
         {props.row.outgoingEdges.map((edge) => {
           const x1 = laneCenterX(edge.fromLane);
           const x2 = laneCenterX(edge.toLane);
-          const stroke = getGitGraphLaneColor(edge.colorIndex);
+          const stroke = isWorkingTree ? "#f59e0b" : getGitGraphLaneColor(edge.colorIndex);
           const edgeKey = `out:${edge.fromLane}:${edge.toLane}:${edge.colorIndex}`;
           if (x1 === x2) {
             return (
@@ -119,6 +104,7 @@ export function GitGraphLaneGraphic(props: {
                 y2={height}
                 stroke={stroke}
                 strokeWidth={STROKE_WIDTH}
+                strokeDasharray={isWorkingTree ? "3 2.5" : undefined}
               />
             );
           }
@@ -131,41 +117,49 @@ export function GitGraphLaneGraphic(props: {
               fill="none"
               stroke={stroke}
               strokeWidth={STROKE_WIDTH}
+              strokeDasharray={isWorkingTree ? "3 2.5" : undefined}
             />
           );
         })}
 
-        {props.row.kind === "working-tree" ? (
-          <Circle
-            cx={nodeX}
-            cy={midY}
-            r={NODE_RADIUS + 1}
-            fill={surfaceColor}
-            stroke="#f59e0b"
-            strokeWidth={2}
-            strokeDasharray="2.5 2"
-          />
-        ) : props.row.isHead ? (
+        {isWorkingTree ? (
           <>
             <Circle
               cx={nodeX}
               cy={midY}
-              r={HEAD_OUTER_RADIUS}
+              r={HEAD_RING_RADIUS}
+              fill={surfaceColor}
+              stroke="#f59e0b"
+              strokeWidth={1.5}
+              strokeDasharray="2.5 2"
+            />
+            <Circle cx={nodeX} cy={midY} r={1.8} fill="#f59e0b" />
+          </>
+        ) : props.row.isHead ? (
+          <>
+            <Circle cx={nodeX} cy={midY} r={HEAD_HALO_RADIUS} fill={nodeColor} opacity={0.2} />
+            <Circle
+              cx={nodeX}
+              cy={midY}
+              r={HEAD_RING_RADIUS}
               fill={surfaceColor}
               stroke={nodeColor}
-              strokeWidth={2}
+              strokeWidth={1.75}
             />
-            <Circle cx={nodeX} cy={midY} r={3} fill={nodeColor} />
+            <Circle cx={nodeX} cy={midY} r={2} fill={nodeColor} />
           </>
         ) : props.row.isMerge ? (
-          <Circle
-            cx={nodeX}
-            cy={midY}
-            r={NODE_RADIUS + 0.5}
-            fill={surfaceColor}
-            stroke={nodeColor}
-            strokeWidth={2.25}
-          />
+          <>
+            <Circle
+              cx={nodeX}
+              cy={midY}
+              r={MERGE_OUTER_RADIUS}
+              fill={surfaceColor}
+              stroke={nodeColor}
+              strokeWidth={1.5}
+            />
+            <Circle cx={nodeX} cy={midY} r={MERGE_INNER_RADIUS} fill={nodeColor} />
+          </>
         ) : (
           <Circle
             cx={nodeX}
@@ -173,7 +167,7 @@ export function GitGraphLaneGraphic(props: {
             r={NODE_RADIUS}
             fill={nodeColor}
             stroke={surfaceColor}
-            strokeWidth={1.5}
+            strokeWidth={1}
           />
         )}
       </Svg>
