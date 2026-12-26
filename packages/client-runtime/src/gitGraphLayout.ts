@@ -1,6 +1,6 @@
 import type { GitGraphCommit, GitGraphRef, GitGraphWorktree } from "@t3tools/contracts/gitGraph";
 
-export const GIT_GRAPH_PALETTE = [
+const GIT_GRAPH_PALETTE = [
   "#3b82f6",
   "#10b981",
   "#f59e0b",

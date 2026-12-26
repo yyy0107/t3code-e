@@ -195,7 +195,7 @@ export function normalizePath(value: string): string {
   return value.replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
-export function pathLeaf(value: string): string {
+function pathLeaf(value: string): string {
   const normalized = normalizePath(value);
   const index = normalized.lastIndexOf("/");
   return index >= 0 ? normalized.slice(index + 1) : normalized;

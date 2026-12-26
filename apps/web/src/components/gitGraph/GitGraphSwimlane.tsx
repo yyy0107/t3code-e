@@ -17,7 +17,7 @@ function laneCenterX(lane: number): number {
   return PADDING_X + lane * LANE_WIDTH + LANE_WIDTH / 2;
 }
 
-export function gitGraphSwimlaneWidth(maxLanes: number): number {
+function gitGraphSwimlaneWidth(maxLanes: number): number {
   const clamped = Math.max(1, Math.min(maxLanes, 12));
   return PADDING_X * 2 + clamped * LANE_WIDTH;
 }
