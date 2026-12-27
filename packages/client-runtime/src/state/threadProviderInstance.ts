@@ -1,6 +1,7 @@
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
@@ -18,15 +19,68 @@ export interface ThreadRowProviderInstance {
   readonly showBadge: boolean;
 }
 
+const KNOWN_DRIVER_KINDS: ReadonlyArray<ProviderDriverKind> = Object.keys(
+  PROVIDER_DISPLAY_NAMES,
+).map((driver) => ProviderDriverKind.make(driver));
+
+/**
+ * Recovers a built-in driver kind from default or driver-prefixed instance ids when server
+ * configs have not hydrated yet (cold launch / offline host) or an instance was removed.
+ */
+export function inferDriverKindFromInstanceId(
+  instanceId: ProviderInstanceId,
+): ProviderDriverKind | null {
+  if (Object.hasOwn(PROVIDER_DISPLAY_NAMES, instanceId)) {
+    return ProviderDriverKind.make(instanceId);
+  }
+  for (const driver of KNOWN_DRIVER_KINDS) {
+    if (instanceId.startsWith(`${driver}_`) || instanceId.startsWith(`${driver}-`)) {
+      return driver;
+    }
+  }
+  return null;
+}
+
+export function resolveFallbackThreadListProvider(
+  instanceId: ProviderInstanceId,
+): ThreadListProvider | null {
+  const driver = inferDriverKindFromInstanceId(instanceId);
+  if (driver === null) return null;
+  return {
+    instanceId,
+    driver,
+    enabled: false,
+    displayName: resolveProviderInstanceDisplayName({
+      instanceId,
+      driver,
+      displayName: undefined,
+    }),
+    accentColor: undefined,
+    iconUrl: undefined,
+  };
+}
+
 /** Scope by environment; default instance ids name different accounts on different servers. */
 export function resolveThreadProviderInstance(
   providers: ReadonlyArray<ThreadListProvider> | undefined,
   thread: EnvironmentThreadShell,
 ): ThreadRowProviderInstance | null {
-  if (providers === undefined) return null;
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const snapshot = providers.find((provider) => provider.instanceId === instanceId);
-  if (!snapshot) return null;
+  const snapshot = providers?.find((provider) => provider.instanceId === instanceId);
+  if (!snapshot) {
+    const fallbackDriver = inferDriverKindFromInstanceId(instanceId);
+    if (fallbackDriver === null) return null;
+    return {
+      driverKind: fallbackDriver,
+      displayName: resolveProviderInstanceDisplayName({
+        instanceId,
+        driver: fallbackDriver,
+        displayName: undefined,
+      }),
+      accentColor: undefined,
+      showBadge: false,
+    };
+  }
   const entry = {
     driverKind: snapshot.driver,
     displayName: resolveProviderInstanceDisplayName(snapshot),
@@ -36,7 +90,7 @@ export function resolveThreadProviderInstance(
     ...entry,
     showBadge: shouldShowInstanceBadge(
       { ...entry, enabled: snapshot.enabled, acpRegistryAgentId: snapshot.acpRegistryAgentId },
-      providers.map((provider) => ({
+      (providers ?? []).map((provider) => ({
         driverKind: provider.driver,
         enabled: provider.enabled,
         acpRegistryAgentId: provider.acpRegistryAgentId,

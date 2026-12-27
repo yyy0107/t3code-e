@@ -5,8 +5,9 @@ import {
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
-import { memo } from "react";
+import { memo, useSyncExternalStore } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
+import type { Image as NativeImage } from "nitro-ui-renderer/hybrids";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
@@ -27,6 +28,21 @@ const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
 const acpStyleCache = new Map<string, ImageStyleProps>();
 
+const DRIVER_ALIASES: Record<string, string> = {
+  antigravity: "antigravity",
+  claude: "claudeAgent",
+  openai: "codex",
+  xai: "grok",
+};
+
+function resolveBundledProviderIcon(driver: string) {
+  const direct = providerIcons[driver];
+  if (direct !== undefined) return direct;
+  const trimmed = driver.trim();
+  const alias = DRIVER_ALIASES[trimmed.toLowerCase()];
+  return alias === undefined ? providerIcons[trimmed] : providerIcons[alias];
+}
+
 function isSvgIconUrl(url: string): boolean {
   try {
     return new URL(url).pathname.toLowerCase().endsWith(".svg");
@@ -44,6 +60,108 @@ function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
     acpStyleCache.set(key, style);
   }
   return style;
+}
+
+const MAX_ACP_ICON_STORES = 64;
+const ACP_ICON_RETRY_MS = 15_000;
+
+interface AcpIconStore {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => NativeImage | null;
+}
+
+const acpIconStores = new Map<string, AcpIconStore>();
+
+/**
+ * Resolves a remote ACP registry icon to a ready native image while letting callers show the
+ * bundled ACP mark immediately and on transient download failures instead of a blank box.
+ */
+function acpIconStoreFor(url: string, pixelSize: number): AcpIconStore {
+  const key = `${pixelSize}:${url}`;
+  const existing = acpIconStores.get(key);
+  if (existing !== undefined) return existing;
+  if (acpIconStores.size >= MAX_ACP_ICON_STORES) {
+    acpIconStores.delete(acpIconStores.keys().next().value!);
+  }
+  const loader = isSvgIconUrl(url) ? svgImageLoaderFor(url, pixelSize) : imageLoaderFor(url);
+  let resolved: NativeImage | null = null;
+  let inFlight = false;
+  let failedAt = 0;
+  const listeners = new Set<() => void>();
+
+  const ensureLoaded = () => {
+    if (resolved !== null || inFlight) return;
+    if (failedAt > 0 && Date.now() - failedAt < ACP_ICON_RETRY_MS) return;
+    inFlight = true;
+    void loader.loadImage().then(
+      (image) => {
+        inFlight = false;
+        failedAt = 0;
+        resolved = image;
+        for (const listener of listeners) listener();
+      },
+      () => {
+        inFlight = false;
+        failedAt = Date.now();
+      },
+    );
+  };
+
+  const store: AcpIconStore = {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      ensureLoaded();
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => resolved,
+  };
+  ensureLoaded();
+  acpIconStores.set(key, store);
+  return store;
+}
+
+function AcpRegistryIcon(props: {
+  readonly url: string;
+  readonly size: number;
+  readonly opacity?: number;
+}) {
+  const theme = useTheme();
+  const pixelSize = Math.max(48, Math.round(props.size * 3));
+  const store = acpIconStoreFor(props.url, pixelSize);
+  const resolved = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const sizeLayout = boxLayout(props.size);
+  if (resolved === null) {
+    const fallback = providerIcons.acpRegistry;
+    if (fallback === undefined) {
+      return <Icon name="cpu" size={props.size} color={theme.secondary} opacity={props.opacity} />;
+    }
+    const opacityStyle =
+      props.opacity === undefined || props.opacity === 1
+        ? undefined
+        : props.opacity === 0.6
+          ? OPACITY_STYLE_06
+          : props.opacity === 0.3
+            ? OPACITY_STYLE_03
+            : { opacity: props.opacity };
+    return (
+      <Image
+        image={fallback[theme.appearance]}
+        resizeMode="contain"
+        layout={sizeLayout}
+        {...(opacityStyle === undefined ? {} : { style: opacityStyle })}
+      />
+    );
+  }
+  return (
+    <Image
+      image={resolved}
+      resizeMode="contain"
+      layout={sizeLayout}
+      style={acpImageStyle(theme.foreground, props.opacity)}
+    />
+  );
 }
 
 /**
@@ -69,20 +187,9 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   const acpIconUrl =
     props.driver === "acpRegistry" ? resolveOfficialAcpRegistryIconUrl(props.iconUrl) : null;
   if (acpIconUrl !== null) {
-    // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
-    const loader = isSvgIconUrl(acpIconUrl)
-      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
-      : imageLoaderFor(acpIconUrl);
-    return (
-      <Image
-        image={loader}
-        resizeMode="contain"
-        layout={sizeLayout}
-        style={acpImageStyle(theme.foreground, props.opacity)}
-      />
-    );
+    return <AcpRegistryIcon url={acpIconUrl} size={props.size} opacity={props.opacity} />;
   }
-  const icon = providerIcons[props.driver];
+  const icon = resolveBundledProviderIcon(props.driver);
   if (icon === undefined) {
     return <Icon name="cpu" size={props.size} color={theme.secondary} opacity={props.opacity} />;
   }

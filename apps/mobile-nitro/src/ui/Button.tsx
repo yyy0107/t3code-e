@@ -51,7 +51,8 @@ export function Button(props: {
         alignSelf: props.fullWidth ? "stretch" : "flex-start",
       }}
       style={{
-        ...(background === undefined ? {} : { background, cornerRadius: 22 }),
+        cornerRadius: 22,
+        ...(background === undefined ? {} : { background }),
         ...(disabled ? { opacity: 0.5 } : {}),
       }}
     >

@@ -49,6 +49,7 @@ import {
   type ThreadMoveAvailability,
 } from "./threadOrder.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
+import { resolveFallbackThreadListProvider } from "./threadProviderInstance.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
 import {
   canSnooze,
@@ -98,10 +99,11 @@ export function resolveThreadListProviderStack(
   thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
   providers: ReadonlyArray<ThreadListProvider> | undefined,
 ): ReadonlyArray<ThreadListProvider> {
-  if (providers === undefined) return [];
   const stack = resolveThreadProviderStack(thread).flatMap((instanceId) => {
-    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-    return provider === undefined ? [] : [provider];
+    const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
+    if (provider !== undefined) return [provider];
+    const fallback = resolveFallbackThreadListProvider(instanceId);
+    return fallback === null ? [] : [fallback];
   });
   const currentInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];

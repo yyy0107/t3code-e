@@ -6,7 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { openRouterIcon, providerClients } from "@t3tools/client-runtime/provider-clients";
+import { openRouterIcon, providerClients, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 
 type Icon = {
   readonly viewBox: string;
@@ -49,6 +49,7 @@ const OPENAI: Icon = {
 const icons = new Map<string, Icon>([
   ["codex", OPENAI],
   ["claudeAgent", CLAUDE],
+  ["grok", xaiIcon],
   ["openrouter", openRouterIcon],
 ]);
 for (const client of providerClients.definitions) {
@@ -72,7 +73,19 @@ function svg(icon: Icon, scheme: "light" | "dark"): string {
     const rule = path.fillRule ? ` fill-rule="${path.fillRule}"` : "";
     return `<path d="${path.d}" fill="${fill}"${rule}/>`;
   });
-  const [, , width, height] = icon.viewBox.split(" ");
+  const [, , rawWidth, rawHeight] = icon.viewBox.split(" ");
+  const numericWidth = Number(rawWidth);
+  const numericHeight = Number(rawHeight);
+  const maxEdge = Math.max(numericWidth, numericHeight);
+  // Keep intrinsic VectorDrawable size bounded so large SVG viewBoxes (e.g. 1200x1200)
+  // don't inflate Android drawable memory accounting while preserving exact aspect ratio.
+  const scale = Number.isFinite(maxEdge) && maxEdge > 48 ? 48 / maxEdge : 1;
+  const formatDimension = (value: number, fallback: string | undefined) =>
+    Number.isFinite(value) && value > 0
+      ? Number((value * scale).toFixed(2)).toString()
+      : (fallback ?? "48");
+  const width = formatDimension(numericWidth, rawWidth);
+  const height = formatDimension(numericHeight, rawHeight);
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${icon.viewBox}" width="${width}" height="${height}">` +
     (defs.length > 0 ? `<defs>${defs.join("")}</defs>` : "") +

@@ -262,58 +262,63 @@ function RoundButton(props: {
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
+  const buttonLayout = {
+    width: props.filled && props.large ? 52 : BUTTON,
+    height: BUTTON,
+    justifyContent: "center" as const,
+    alignItems: "center" as const,
+  };
+  const body = props.filled ? (
+    <View
+      layout={{
+        width: sendSize,
+        height: sendSize,
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+      style={{
+        background:
+          !enabled && !busy
+            ? theme.composerSendDisabled
+            : danger
+              ? theme.dangerBackground
+              : theme.primary,
+        cornerRadius: sendSize / 2,
+      }}
+    >
+      {busy ? (
+        <ActivityIndicator layout={{ width: sendIconSize, height: sendIconSize }} />
+      ) : (
+        <Icon
+          name={props.icon}
+          size={sendIconSize}
+          color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
+        />
+      )}
+    </View>
+  ) : busy ? (
+    <ActivityIndicator layout={{ width: iconSize, height: iconSize }} />
+  ) : (
+    <Icon name={props.icon} size={iconSize} color={enabled ? theme.foreground : theme.tertiary} />
+  );
+  // MenuOverlay already owns tap and long-press handling; nesting it inside Pressable double-paints highlights.
+  if (props.menu) {
+    return (
+      <View layout={buttonLayout}>
+        {body}
+        {props.menu}
+      </View>
+    );
+  }
   return (
     <Pressable
       onPress={() => {
         if (enabled) props.onPress();
       }}
-      // The menu over the button brings its own title.
-      accessibilityTitle={props.menu ? undefined : props.title}
-      layout={{
-        width: props.filled && props.large ? 52 : BUTTON,
-        height: BUTTON,
-        justifyContent: "center",
-        alignItems: "center",
-      }}
+      accessibilityTitle={props.title}
+      layout={buttonLayout}
     >
-      {props.filled ? (
-        <View
-          layout={{
-            width: sendSize,
-            height: sendSize,
-            justifyContent: "center",
-            alignItems: "center",
-          }}
-          style={{
-            background:
-              !enabled && !busy
-                ? theme.composerSendDisabled
-                : danger
-                  ? theme.dangerBackground
-                  : theme.primary,
-            cornerRadius: sendSize / 2,
-          }}
-        >
-          {busy ? (
-            <ActivityIndicator layout={{ width: sendIconSize, height: sendIconSize }} />
-          ) : (
-            <Icon
-              name={props.icon}
-              size={sendIconSize}
-              color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
-            />
-          )}
-        </View>
-      ) : busy ? (
-        <ActivityIndicator layout={{ width: iconSize, height: iconSize }} />
-      ) : (
-        <Icon
-          name={props.icon}
-          size={iconSize}
-          color={enabled ? theme.foreground : theme.tertiary}
-        />
-      )}
-      {props.menu}
+      {body}
     </Pressable>
   );
 }

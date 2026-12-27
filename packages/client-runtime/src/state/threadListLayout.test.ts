@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -7,6 +7,7 @@ import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupE
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
+import { resolveThreadProviderInstance } from "./threadProviderInstance.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
 import {
   advanceProjectFolderVisibleLimit,
@@ -21,6 +22,7 @@ import {
   projectFolderMoreCount,
   pruneCollapsedProjectFolderLimits,
   resolveThreadGroupHeadingAction,
+  resolveThreadListProviderStack,
   resolveThreadSwipeButtons,
   sliceProjectFolderThreads,
   threadGroupHeadingsEqual,
@@ -609,5 +611,58 @@ describe("project folder pagination", () => {
     const more2 = rows2.find((row) => row.type === "list-project-folder-more");
     expect(more2).toMatchObject({ hiddenCount: 2, nextVisibleLimit: 15 });
     expect(threadListRowsAreEqual(more1!, more2!)).toBe(false);
+  });
+});
+
+describe("provider instance fallback resolution", () => {
+  const threadWithInstance = (instanceId: string, history: ReadonlyArray<string> = []) => ({
+    ...active!,
+    runtime: null,
+    modelSelection: {
+      ...active!.modelSelection,
+      instanceId: ProviderInstanceId.make(instanceId),
+    },
+    providerInstanceHistory: history.map((id) => ProviderInstanceId.make(id)),
+  });
+
+  it("infers built-in drivers when server providers have not hydrated yet or omit an instance", () => {
+    expect(resolveThreadProviderInstance(undefined, threadWithInstance("antigravity"))).toEqual({
+      driverKind: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      accentColor: undefined,
+      showBadge: false,
+    });
+    expect(resolveThreadProviderInstance([], threadWithInstance("codex_work"))).toEqual({
+      driverKind: ProviderDriverKind.make("codex"),
+      displayName: "Codex Work",
+      accentColor: undefined,
+      showBadge: false,
+    });
+    expect(resolveThreadProviderInstance(undefined, threadWithInstance("custom-bot"))).toBeNull();
+    expect(
+      resolveThreadListProviderStack(
+        threadWithInstance("codex_2", ["antigravity", "claudeAgent"]),
+        undefined,
+      ).map((entry) => entry.driver),
+    ).toEqual(["antigravity", "claudeAgent", "codex"]);
+  });
+
+  it("prefers live provider snapshots over inferred fallbacks", () => {
+    const providers = [
+      {
+        instanceId: ProviderInstanceId.make("codex_work"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        displayName: "Work Claude",
+        accentColor: "#22c55e",
+        iconUrl: undefined,
+      },
+    ];
+    expect(resolveThreadProviderInstance(providers, threadWithInstance("codex_work"))).toEqual({
+      driverKind: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Work Claude",
+      accentColor: "#22c55e",
+      showBadge: true,
+    });
   });
 });

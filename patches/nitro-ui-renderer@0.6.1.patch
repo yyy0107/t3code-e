@@ -2445,7 +2445,7 @@ index 0000000000000000000000000000000000000000..feda0db43d6aa673364ade7ca9604b04
 +  }
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
-index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a30dacdcb 100644
+index b730f04ff673166ad9ac45ff5ffb85522b23788b..7731034000254565ab6154da2219b38a835c1379 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/GestureDispatcher.kt
 @@ -38,6 +38,8 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
@@ -2475,21 +2475,40 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
      val longClickable = handlers.any { it is HybridLongPressGestureRecognizer }
      if (longClickable)
        view.setOnLongClickListener {
-@@ -60,17 +73,26 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -60,17 +73,45 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
  
    override fun onTouch(v: View, event: MotionEvent): Boolean {
      if (!v.isEnabled) return false
 -    for (handler in handlers) handler.onTouch(host, event)
++    val action = event.actionMasked
++    if (takesTaps && action == MotionEvent.ACTION_DOWN) {
++      val previous = tapTarget
++      if (previous != null && previous !== this && isDescendant(view, previous.view)) {
++        previous.ripple?.cancel()
++      }
++      tapTarget = this
++    }
 +    ripple?.onTouch(event)
-+    if (takesTaps && event.actionMasked == MotionEvent.ACTION_DOWN) tapTarget = this
-+    val losesTap = event.actionMasked == MotionEvent.ACTION_UP && tapTarget !== this
++    val losesTap = action == MotionEvent.ACTION_UP && tapTarget !== this
 +    for (handler in handlers) {
 +      if (losesTap && handler is HybridTapGestureRecognizer) handler.cancel(host.owner)
 +      else handler.onTouch(host, event)
 +    }
++    if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) && tapTarget === this) {
++      tapTarget = null
++    }
      return true
    }
  
++  private fun isDescendant(candidate: View, ancestor: View): Boolean {
++    var parent = candidate.parent
++    while (parent is View) {
++      if (parent === ancestor) return true
++      parent = parent.parent
++    }
++    return false
++  }
++
    override fun onViewAttachedToWindow(v: View) {}
  
    override fun onViewDetachedFromWindow(v: View) {
@@ -2503,7 +2522,7 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
      for (handler in handlers) handler.cancel(host.owner)
      if (view is GestureHost) view.observeTouch = null else view.setOnTouchListener(null)
      view.setOnClickListener(null)
-@@ -79,4 +101,12 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
+@@ -79,4 +120,12 @@ class GestureDispatcher(private val host: ViewState, recognizers: Array<HybridGe
      view.isLongClickable = false
      view.removeOnAttachStateChangeListener(this)
    }
@@ -2516,23 +2535,80 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +    var tapTarget: GestureDispatcher? = null
 +  }
  }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImage.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImage.kt
+index 58b122949c9f3001d3a867b87e9b3698278bc5ac..728beaecdfc9eacffbda7c192a5276bd2c147e57 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridImage.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImage.kt
+@@ -31,6 +31,13 @@ class HybridImage private constructor(private val content: ImageContent) :
+   override val memorySize: Long
+     get() = content.memorySize
+ 
++  internal val isResource: Boolean
++    get() = content is ImageContent.Resource
++
++  // Small icons (vector drawables or bitmaps up to 128x128) stay cheap enough to keep across transient hides.
++  internal val isLightweightIcon: Boolean
++    get() = content is ImageContent.Resource || content.width.toLong() * content.height <= 128L * 128L
++
+   override fun toRawPixelData(allowGpu: Boolean?): RawPixelData {
+     val bytes = bitmap.byteCount
+     val buffer = ArrayBuffer.allocate(bytes)
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
-index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
+index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..c8b473377f3d783efffa48369534f283ea688a58 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
-@@ -22,9 +22,8 @@ private constructor(
+@@ -21,10 +21,16 @@ private constructor(
+   private val handler = createMainHandler()
    private val requests = WeakHashMap<HybridImageViewSpec, Any>()
    private var generation = Any()
++  private var closed = false
    private var source: Promise<DecodeImage>? = null
 -  private var cachedTarget: ImageDecodeTarget? = null
 -  private var cached: HybridImageSpec? = null
 -  private var loading: Promise<HybridImageSpec>? = null
-+  private val decodedCache = HashMap<ImageDecodeTarget?, HybridImageSpec>()
++  private var resourceImage: HybridImageSpec? = null
++  private val decodedCache =
++    object : LinkedHashMap<ImageDecodeTarget?, HybridImageSpec>(16, 0.75f, true) {
++      override fun removeEldestEntry(
++        eldest: MutableMap.MutableEntry<ImageDecodeTarget?, HybridImageSpec>?,
++      ): Boolean = size > MAX_DECODED_CACHE_ENTRIES
++    }
 +  private val loadingCache = HashMap<ImageDecodeTarget?, Promise<HybridImageSpec>>()
  
    init {
      RuntimeResources.register(this)
-@@ -76,11 +75,9 @@ private constructor(
+@@ -40,16 +46,29 @@ private constructor(
+     val callback = checkNotNull(load) { "The image loader is disposed." }
+     val input = callback.callSync()
+     val result = Promise<DecodeImage>()
++    val token = generation
+     if (allowCaching) source = result
+     input.then { value ->
+       try {
+         val decode = decoder(value)
+         result.resolve(decode)
+       } catch (error: Throwable) {
++        if (allowCaching) {
++          onMain {
++            if (generation === token && source === result) source = null
++          }
++        }
+         result.reject(error)
+       }
+     }
+-    input.catch(result::reject)
++    input.catch { error ->
++      if (allowCaching) {
++        onMain {
++          if (generation === token && source === result) source = null
++        }
++      }
++      result.reject(error)
++    }
+     return result
+   }
+ 
+@@ -76,11 +95,10 @@ private constructor(
    override fun loadImage(): Promise<HybridImageSpec> = loadImage(null)
  
    private fun loadImage(target: ImageDecodeTarget?): Promise<HybridImageSpec> {
@@ -2542,12 +2618,13 @@ index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f3
 -      val pending = loading
 -      if (pending != null) return pending
 +    if (allowCaching) {
++      resourceImage?.let { return Promise.resolved(it) }
 +      decodedCache[target]?.let { return Promise.resolved(it) }
 +      loadingCache[target]?.let { return it }
      }
      val input = loadSource()
      val result = Promise.async {
-@@ -88,23 +85,22 @@ private constructor(
+@@ -88,24 +106,25 @@ private constructor(
        decode(target)
      }
      if (allowCaching) {
@@ -2557,16 +2634,18 @@ index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f3
 -      cached = null
 -      loading = result
 +      val token = generation
-+      if (loadingCache.size >= 8) loadingCache.clear()
 +      loadingCache[target] = result
        result.then { image ->
          onMain {
            if (generation === token) {
 -            cached = image
 -            loading = null
-+            if (decodedCache.size >= 8) decodedCache.clear()
-+            decodedCache[target] = image
-+            loadingCache.remove(target)
++            if ((image as? HybridImage)?.isResource == true) {
++              resourceImage = image
++            } else {
++              decodedCache[target] = image
++            }
++            if (loadingCache[target] === result) loadingCache.remove(target)
            }
          }
        }
@@ -2574,37 +2653,108 @@ index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f3
          onMain {
            if (generation === token) {
 -            loading = null
-+            loadingCache.remove(target)
-             source = null
+-            source = null
++            if (loadingCache[target] === result) loadingCache.remove(target)
++            if (source === input) source = null
            }
          }
-@@ -128,8 +124,8 @@ private constructor(
+       }
+@@ -118,6 +137,7 @@ private constructor(
+   }
+ 
+   internal fun requestImage(forView: HybridImageViewSpec, clearOnMiss: Boolean) {
++    if (closed) return
+     val size = if (forView.decodeSize != ImageDecodeSize.ORIGINAL && forView.resizeMode != ResizeMode.CENTER) {
+       val view = forView.nativeState.view
+       if (view.width <= 0 || view.height <= 0) {
+@@ -128,8 +148,8 @@ private constructor(
        val hardware = forView.androidEnableHardwareBitmap == true
        ImageDecodeTarget(view.width, view.height, forView.resizeMode == ResizeMode.CONTAIN, hardware)
      } else null
 -    if (RuntimeResources.isActive && allowCaching && cachedTarget == size) {
 -      val image = cached
-+    if (RuntimeResources.isActive && allowCaching) {
-+      val image = decodedCache[size]
++    if (allowCaching) {
++      val image = resourceImage ?: decodedCache[size]
        if (image != null) {
          cancelRequest(forView)
          forView.setLoadedImage(image)
-@@ -173,8 +169,8 @@ private constructor(
+@@ -140,24 +160,32 @@ private constructor(
+     val token = Any()
+     requests[forView] = token
+     val target = WeakReference(forView)
+-    val result = loadImage(size)
+-    result.then { image ->
+-      onMain {
+-        RuntimeResources.whenActive {
+-          val view = target.get()
+-          if (view != null && requests[view] === token) view.setLoadedImage(image)
++    val startLoad = {
++      val view = target.get()
++      if (!closed && view != null && requests[view] === token) {
++        val result = loadImage(size)
++        result.then { image ->
++          onMain {
++            val current = target.get()
++            if (!closed && current != null && requests[current] === token) {
++              current.setLoadedImage(image)
++            }
++          }
+         }
+-      }
+-    }
+-    result.catch { error ->
+-      onMain {
+-        RuntimeResources.whenActive {
+-          val view = target.get()
+-          if (view != null && requests[view] === token)
+-            GlobalErrorHandler.reportError(ErrorSource.UI_CALLBACK, error)
++        result.catch { error ->
++          onMain {
++            RuntimeResources.whenActive {
++              val current = target.get()
++              if (!closed && current != null && requests[current] === token) {
++                GlobalErrorHandler.reportError(ErrorSource.UI_CALLBACK, error)
++              }
++            }
++          }
+         }
+       }
+     }
++    // Activity recreation attaches views before the JS runtime becomes active; wait before calling JS.
++    if (RuntimeResources.isActive) startLoad() else RuntimeResources.whenActive(startLoad)
+   }
+ 
+   internal fun cancelRequest(forView: HybridImageViewSpec) {
+@@ -170,11 +198,13 @@ private constructor(
+   }
+ 
+   override fun close() {
++    closed = true
      RuntimeResources.unregister(this)
      generation = Any()
      requests.clear()
 -    cached = null
 -    loading = null
++    resourceImage = null
 +    decodedCache.clear()
 +    loadingCache.clear()
      source = null
      load = null
    }
+@@ -185,6 +215,8 @@ private constructor(
+   }
+ 
+   companion object : HybridImageLoaderSpec.Companion {
++    private const val MAX_DECODED_CACHE_ENTRIES = 16
++
+     override fun constructor(
+       load: Callback<() -> Promise<ImageSource>>,
+       options: ImageLoaderOptions?,
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-index 510d7fce58ac3bd841ef4d2746cc6c5223886d44..172d911dbe5dcb6e3250e325cad320dceb30df5b 100644
+index 510d7fce58ac3bd841ef4d2746cc6c5223886d44..126fd441e089f4932caf0297765add675b389bb3 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-@@ -12,12 +12,15 @@ private constructor(private val imageView: VisibleImageView, override val native
+@@ -12,26 +12,39 @@ private constructor(private val imageView: VisibleImageView, override val native
    HybridImageViewSpec(), ViewOperations by nativeState {
    private var loader: HybridImageLoaderSpec? = null
    private var loadedImage: HybridImageSpec? = null
@@ -2620,7 +2770,34 @@ index 510d7fce58ac3bd841ef4d2746cc6c5223886d44..172d911dbe5dcb6e3250e325cad320dc
      imageView.scaleType = ImageView.ScaleType.CENTER_CROP
      imageView.onSizeChange = ::requestSizedImage
      imageView.onVisibility = { next ->
-@@ -84,6 +87,8 @@ private constructor(private val imageView: VisibleImageView, override val native
+       visible = next
+       val current = loader
+       if (current != null) {
+-        if (next) current.requestImage(this) else current.dropImage(this)
++        if (next) {
++          current.requestImage(this)
++        } else if (current is HybridImageLoader && (loadedImage as? HybridImage)?.isLightweightIcon == true) {
++          // Keep small icons attached across screen/tab hides and RecyclerView cache detaches.
++          current.cancelRequest(this)
++        } else {
++          current.dropImage(this)
++        }
+       }
+     }
+   }
+ 
+   private fun requestSizedImage() {
+-    val current = loader
+-    if (visible && decodeSize != ImageDecodeSize.ORIGINAL && resizeMode != ResizeMode.CENTER) current?.requestImage(this)
++    val current = loader ?: return
++    if (!visible) return
++    if (loadedImage == null || (decodeSize != ImageDecodeSize.ORIGINAL && resizeMode != ResizeMode.CENTER)) {
++      current.requestImage(this)
++    }
+   }
+ 
+   override var image: Variant_HybridImageSpec_HybridImageLoaderSpec? = null
+@@ -84,6 +97,8 @@ private constructor(private val imageView: VisibleImageView, override val native
    }
  
    override fun setTintColor(color: Double?) {
@@ -3019,7 +3196,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fac67a065c 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..e5bcbad8b53e0e1d999e26b61b6fdcfd547d3d6a 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,64 @@
@@ -3397,7 +3574,21 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -200,6 +499,8 @@ class HybridListView private constructor(
+@@ -189,7 +488,12 @@ class HybridListView private constructor(
+       control.setProgressViewOffset(false, top - diameter, top + target - diameter)
+       refreshOffset = top
+     }
+-    val indicatorColor = tint?.let(ViewState::colorToArgb) ?: Color.BLACK
++    val dark =
++      (shell.context.resources.configuration.uiMode and
++        android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
++        android.content.res.Configuration.UI_MODE_NIGHT_YES
++    control.setProgressBackgroundColorSchemeColor(if (dark) 0xFF2C2C2E.toInt() else 0xFFFFFFFF.toInt())
++    val indicatorColor = tint?.let(ViewState::colorToArgb) ?: (if (dark) 0xFFAEAEB2.toInt() else 0xFF636366.toInt())
+     control.setColorSchemeColors(indicatorColor)
+     if (control.isRefreshing != refreshing) control.isRefreshing = refreshing
+   }
+@@ -200,6 +504,8 @@ class HybridListView private constructor(
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -3406,7 +3597,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      scheduleApply()
      return control
    }
-@@ -213,6 +514,8 @@ class HybridListView private constructor(
+@@ -213,6 +519,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -3415,7 +3606,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      scheduleApply()
    }
  
-@@ -260,6 +563,7 @@ class HybridListView private constructor(
+@@ -260,6 +568,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -3423,7 +3614,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -282,6 +586,7 @@ class HybridListView private constructor(
+@@ -282,6 +591,7 @@ class HybridListView private constructor(
      snapshotGeneration += 1
      pendingSnapshot = null
      snapshotCompletion = null
@@ -3431,7 +3622,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      cellRenderer = null
      anchorId = null
      anchorPosition = RecyclerView.NO_POSITION
-@@ -308,25 +613,32 @@ class HybridListView private constructor(
+@@ -308,25 +618,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -3473,7 +3664,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +647,58 @@ class HybridListView private constructor(
+@@ -335,24 +652,58 @@ class HybridListView private constructor(
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
        appliedCrossAxisSize = crossAxisSize
@@ -3542,7 +3733,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +706,7 @@ class HybridListView private constructor(
+@@ -360,6 +711,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3550,7 +3741,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        }
      } finally {
        isApplying = false
-@@ -369,6 +716,7 @@ class HybridListView private constructor(
+@@ -369,6 +721,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3558,7 +3749,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -380,14 +728,46 @@ class HybridListView private constructor(
+@@ -380,14 +733,46 @@ class HybridListView private constructor(
      }
    }
  
@@ -3606,7 +3797,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +781,8 @@ class HybridListView private constructor(
+@@ -401,7 +786,8 @@ class HybridListView private constructor(
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
          val oldItem = previous[oldItemPosition].descriptor
          val newItem = next[newItemPosition].descriptor
@@ -3616,7 +3807,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +809,13 @@ class HybridListView private constructor(
+@@ -428,9 +814,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3630,7 +3821,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +881,52 @@ class HybridListView private constructor(
+@@ -496,6 +886,52 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
@@ -3683,7 +3874,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +974,12 @@ class HybridListView private constructor(
+@@ -543,9 +979,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3697,7 +3888,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +988,23 @@ class HybridListView private constructor(
+@@ -554,12 +993,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -3778,6 +3969,18 @@ index 0b230f0fe6b88ff2fae3830f334e3affc6bf7723..07c9100e590bc06f677b1c1b80ed9672
      if (!nativeView.isAttachedToWindow) return
      val value = rootState.safeAreaInsets
      val previous = lastSafeAreaInsets
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/ImageContent.kt b/android/src/main/java/com/margelo/nitro/renderer/ImageContent.kt
+index 08e6a52bd7a5810ef83686b778bbd3dafa9afc4b..6bb5c245b564e26673c18e8ad784cf4bb02136c1 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/ImageContent.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/ImageContent.kt
+@@ -59,6 +59,6 @@ internal sealed interface ImageContent {
+ 
+     override fun pixels() = bitmap
+ 
+-    override fun drawable(): Drawable = state.newDrawable(resources)
++    override fun drawable(): Drawable = state.newDrawable(resources).mutate()
+   }
+ }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
@@ -3898,50 +4101,453 @@ index 1fdd6db1f29c8de284a8b6a234690ba7922e2989..63141b2e9c039e45c2d4406aa65458eb
  
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/PressRipple.kt b/android/src/main/java/com/margelo/nitro/renderer/PressRipple.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad61b5c9cfe21a3d169d6e45f5a5df5cd3631dbf
+index 0000000000000000000000000000000000000000..f25353e0ecff875713477941f3cffa46460f30da
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/renderer/PressRipple.kt
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,568 @@
 +package com.margelo.nitro.renderer
 +
-+import android.content.res.ColorStateList
++import android.animation.ValueAnimator
 +import android.content.res.Configuration
++import android.graphics.Canvas
 +import android.graphics.Color
++import android.graphics.ColorFilter
++import android.graphics.Outline
++import android.graphics.Paint
++import android.graphics.Path
++import android.graphics.PixelFormat
++import android.graphics.Rect
++import android.graphics.RectF
++import android.graphics.drawable.Drawable
 +import android.graphics.drawable.GradientDrawable
-+import android.graphics.drawable.RippleDrawable
-+import android.util.TypedValue
++import android.graphics.drawable.LayerDrawable
 +import android.view.MotionEvent
 +import android.view.View
 +import android.view.ViewConfiguration
 +import android.view.ViewGroup
++import android.view.animation.DecelerateInterpolator
++import android.widget.ImageView
++import android.widget.ScrollView
++import android.widget.TextView
++import kotlin.math.abs
 +import kotlin.math.hypot
++import kotlin.math.max
++import kotlin.math.min
++import kotlin.math.roundToInt
 +
 +/**
-+ * Material's pressed state for a view the gesture dispatcher makes tappable. The dispatcher consumes
-+ * touches, so the platform never presses the view itself. Inside a scrolling container the press
-+ * waits for the tap timeout, like a platform clickable view, so a fling never flashes rows.
++ * Draws a uniform press/open highlight clipped to an exact sub-rect and per-corner radii
++ * (supporting circles, pills, asymmetric maskedCorners, and inset visual children).
++ */
++class PressHighlightDrawable : Drawable() {
++  private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
++  private val path = Path()
++  private val drawRect = RectF()
++  private val cornerRadii = FloatArray(8)
++  private val clampedRadii = FloatArray(8)
++  private var insetLeft = 0f
++  private var insetTop = 0f
++  private var insetRight = 0f
++  private var insetBottom = 0f
++  private var baseColor = Color.TRANSPARENT
++  private var alphaFactor = 0f
++  private var pathDirty = true
++
++  fun setShape(
++    left: Float,
++    top: Float,
++    right: Float,
++    bottom: Float,
++    radii: FloatArray,
++    hostWidth: Int,
++    hostHeight: Int,
++  ) {
++    if (hostWidth <= 0 || hostHeight <= 0) {
++      insetLeft = 0f
++      insetTop = 0f
++      insetRight = 0f
++      insetBottom = 0f
++      cornerRadii.fill(0f)
++      pathDirty = true
++      return
++    }
++    insetLeft = left.coerceIn(0f, hostWidth.toFloat())
++    insetTop = top.coerceIn(0f, hostHeight.toFloat())
++    insetRight = (hostWidth - right).coerceIn(0f, hostWidth.toFloat())
++    insetBottom = (hostHeight - bottom).coerceIn(0f, hostHeight.toFloat())
++    for (i in 0 until 8) cornerRadii[i] = radii[i]
++    pathDirty = true
++    invalidateSelf()
++  }
++
++  fun setHighlightColor(color: Int) {
++    baseColor = color
++    syncPaintColor()
++  }
++
++  fun setHighlightAlpha(fraction: Float) {
++    alphaFactor = fraction.coerceIn(0f, 1f)
++    syncPaintColor()
++  }
++
++  val currentAlphaFraction: Float
++    get() = alphaFactor
++
++  private fun syncPaintColor() {
++    val baseAlpha = (baseColor ushr 24) and 0xFF
++    val effectiveAlpha = (baseAlpha * alphaFactor).roundToInt().coerceIn(0, 255)
++    paint.color = (baseColor and 0x00FFFFFF) or (effectiveAlpha shl 24)
++    invalidateSelf()
++  }
++
++  override fun onBoundsChange(bounds: Rect) {
++    super.onBoundsChange(bounds)
++    pathDirty = true
++  }
++
++  override fun draw(canvas: Canvas) {
++    if ((paint.color ushr 24) == 0) return
++    val b = bounds
++    if (b.isEmpty) return
++    if (pathDirty) {
++      val l = b.left + insetLeft
++      val t = b.top + insetTop
++      val r = (b.right - insetRight).coerceAtLeast(l)
++      val bt = (b.bottom - insetBottom).coerceAtLeast(t)
++      drawRect.set(l, t, r, bt)
++      val maxR = min(drawRect.width(), drawRect.height()) / 2f
++      for (i in 0 until 8) clampedRadii[i] = cornerRadii[i].coerceIn(0f, maxR)
++      path.reset()
++      path.addRoundRect(drawRect, clampedRadii, Path.Direction.CW)
++      pathDirty = false
++    }
++    if (!drawRect.isEmpty) {
++      canvas.drawPath(path, paint)
++    }
++  }
++
++  override fun setAlpha(alpha: Int) {
++    alphaFactor = (alpha / 255f).coerceIn(0f, 1f)
++    syncPaintColor()
++  }
++
++  override fun setColorFilter(colorFilter: ColorFilter?) {
++    paint.colorFilter = colorFilter
++    invalidateSelf()
++  }
++
++  @Deprecated("Deprecated in Java")
++  override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
++}
++
++/**
++ * Resolves the displayed shape (sub-rect and 8-float corner radii) for a tappable view or menu
++ * overlay so press and long-press highlights match circles, pills, rounded cards, rounded images,
++ * and icon buttons instead of falling back to an unclipped square.
++ */
++object PressShape {
++  private val scratchOutline = Outline()
++  private val scratchRadii = FloatArray(8)
++
++  fun resolve(
++    target: View,
++    outRect: RectF,
++    outRadii: FloatArray,
++    excludeChild: View? = null,
++  ) {
++    val w = target.width
++    val h = target.height
++    if (w <= 0 || h <= 0) {
++      outRect.setEmpty()
++      outRadii.fill(0f)
++      return
++    }
++    outRect.set(0f, 0f, w.toFloat(), h.toFloat())
++    outRadii.fill(0f)
++
++    // 1. Target owns rounded corners directly (solid, gradient, maskedCorners, or GlassDrawable).
++    if (extractViewRadii(target, outRadii)) {
++      clampRadii(outRadii, w.toFloat(), h.toFloat())
++      return
++    }
++
++    val density = target.resources.displayMetrics.density
++    val surface = hasVisualSurface(target)
++
++    // 2. Transparent hit wrapper around a shaped child (circle button, pill, rounded photo) or bare icon.
++    if (!surface && target is ViewGroup) {
++      val visible = collectVisibleChildren(target, excludeChild)
++      if (visible.size == 1) {
++        val child = visible[0]
++        if (findSingleShapedDescendant(child, child.left.toFloat(), child.top.toFloat(), outRect, outRadii, 2)) {
++          clampRadii(outRadii, outRect.width(), outRect.height())
++          return
++        }
++        if (max(w, h) <= 56f * density && isIconOrIndicatorLeaf(child)) {
++          if (abs(w - h) <= 4f * density) {
++            outRect.set(0f, 0f, w.toFloat(), h.toFloat())
++            fillRadii(outRadii, min(w, h) / 2f)
++          } else {
++            val side = min(w, h).toFloat()
++            val cx = w / 2f
++            val cy = h / 2f
++            outRect.set(cx - side / 2f, cy - side / 2f, cx + side / 2f, cy + side / 2f)
++            fillRadii(outRadii, side / 2f)
++          }
++          return
++        }
++      }
++    }
++
++    // 3. Flush against one or more rounded corners of an enclosing card or split pill.
++    if (inheritAncestorCorners(target, outRect, outRadii, density)) {
++      clampRadii(outRadii, outRect.width(), outRect.height())
++      return
++    }
++
++    // 4. Compact inline borderless button/chip (not a full-width list row).
++    if (!surface && h <= 64f * density) {
++      val rowWidth = enclosingRowWidth(target)
++      if (rowWidth > 0 && w < rowWidth - 16f * density) {
++        val maxR = min(w, h) / 2f
++        val radius = if (h <= 48f * density && w <= h * 1.5f) maxR else min(maxR, 14f * density)
++        fillRadii(outRadii, radius)
++      }
++    }
++  }
++
++  private fun hasVisualSurface(view: View): Boolean {
++    val state = view.tag as? ViewState
++    if (state != null) return state.hasVisualSurface
++    return view.background != null
++  }
++
++  private fun extractViewRadii(view: View, out: FloatArray): Boolean {
++    val state = view.tag as? ViewState
++    if (state != null) {
++      val pixels = state.cornerPixels
++      if (pixels.any { it > 0f }) {
++        for (i in 0 until 8) out[i] = pixels[i]
++        return true
++      }
++    }
++    return extractDrawableRadii(view.background, view.width, view.height, out)
++  }
++
++  private fun extractDrawableRadii(drawable: Drawable?, width: Int, height: Int, out: FloatArray): Boolean {
++    if (drawable == null) return false
++    when (drawable) {
++      is GradientDrawable -> {
++        val radii = runCatching { drawable.cornerRadii }.getOrNull()
++        if (radii != null && radii.size == 8 && radii.any { it > 0f }) {
++          for (i in 0 until 8) out[i] = radii[i]
++          return true
++        }
++        val r = drawable.cornerRadius
++        if (r > 0f) {
++          fillRadii(out, r)
++          return true
++        }
++        if (drawable.shape == GradientDrawable.OVAL && width > 0 && height > 0) {
++          fillRadii(out, min(width, height) / 2f)
++          return true
++        }
++        return false
++      }
++      is LayerDrawable -> {
++        for (i in 0 until drawable.numberOfLayers) {
++          if (extractDrawableRadii(drawable.getDrawable(i), width, height, out)) return true
++        }
++        return false
++      }
++      else -> {
++        scratchOutline.setEmpty()
++        drawable.getOutline(scratchOutline)
++        val r = scratchOutline.radius
++        if (r > 0f) {
++          fillRadii(out, r)
++          return true
++        }
++        return false
++      }
++    }
++  }
++
++  private fun collectVisibleChildren(group: ViewGroup, excludeChild: View?): ArrayList<View> {
++    val result = ArrayList<View>(group.childCount)
++    for (i in 0 until group.childCount) {
++      val child = group.getChildAt(i)
++      if (child === excludeChild) continue
++      if (child.visibility != View.VISIBLE || child.alpha <= 0.01f) continue
++      if (child.width <= 0 || child.height <= 0) continue
++      if (isTransparentA11yLabel(child)) continue
++      if (isTransparentOverlay(child)) continue
++      result.add(child)
++    }
++    return result
++  }
++
++  // Pressable.tsx renders an invisible TextView over icon buttons to carry accessibilityTitle.
++  private fun isTransparentA11yLabel(view: View): Boolean =
++    view is TextView && Color.alpha(view.currentTextColor) == 0 && !hasVisualSurface(view)
++
++  private fun isTransparentOverlay(view: View): Boolean =
++    view is ViewGroup && view.childCount == 0 && !hasVisualSurface(view) && view.foreground != null
++
++  private fun findSingleShapedDescendant(
++    node: View,
++    offsetX: Float,
++    offsetY: Float,
++    outRect: RectF,
++    outRadii: FloatArray,
++    remainingDepth: Int,
++  ): Boolean {
++    if (extractViewRadii(node, outRadii)) {
++      outRect.set(offsetX, offsetY, offsetX + node.width, offsetY + node.height)
++      return true
++    }
++    if (remainingDepth <= 0 || hasVisualSurface(node) || node !is ViewGroup) return false
++    val children = collectVisibleChildren(node, null)
++    if (children.size != 1) return false
++    val only = children[0]
++    return findSingleShapedDescendant(
++      only,
++      offsetX + only.left,
++      offsetY + only.top,
++      outRect,
++      outRadii,
++      remainingDepth - 1,
++    )
++  }
++
++  private fun isIconOrIndicatorLeaf(view: View): Boolean {
++    var current = view
++    var depth = 0
++    while (current is ViewGroup && depth < 2 && !hasVisualSurface(current)) {
++      val children = collectVisibleChildren(current, null)
++      if (children.isEmpty()) return true
++      if (children.size != 1) return false
++      current = children[0]
++      depth++
++    }
++    if (current is TextView) return false
++    if (current is ImageView) return true
++    if (current is ViewGroup) return false
++    return !hasVisualSurface(current)
++  }
++
++  private fun inheritAncestorCorners(
++    target: View,
++    rect: RectF,
++    outRadii: FloatArray,
++    density: Float,
++  ): Boolean {
++    var dx = target.left.toFloat()
++    var dy = target.top.toFloat()
++    var ancestor = target.parent as? View
++    var depth = 0
++    var inherited = false
++    while (ancestor != null && depth < 3) {
++      if (
++        ancestor is ScrollView ||
++          ancestor is NitroScrollView ||
++          ancestor.javaClass.name.endsWith("RecyclerView")
++      ) {
++        break
++      }
++      if (ancestor.width > 0 && ancestor.height > 0 && extractViewRadii(ancestor, scratchRadii)) {
++        val borderPx = (ancestor.tag as? ViewState)?.borderPixels?.toFloat() ?: 0f
++        val tol = max(2f * density, borderPx + 1f)
++        val l = dx + rect.left
++        val t = dy + rect.top
++        val r = dx + rect.right
++        val b = dy + rect.bottom
++        val touchL = l <= tol
++        val touchT = t <= tol
++        val touchR = r >= ancestor.width - tol
++        val touchB = b >= ancestor.height - tol
++        if (touchT && touchL) {
++          outRadii[0] = max(outRadii[0], scratchRadii[0])
++          outRadii[1] = max(outRadii[1], scratchRadii[1])
++          if (scratchRadii[0] > 0f || scratchRadii[1] > 0f) inherited = true
++        }
++        if (touchT && touchR) {
++          outRadii[2] = max(outRadii[2], scratchRadii[2])
++          outRadii[3] = max(outRadii[3], scratchRadii[3])
++          if (scratchRadii[2] > 0f || scratchRadii[3] > 0f) inherited = true
++        }
++        if (touchB && touchR) {
++          outRadii[4] = max(outRadii[4], scratchRadii[4])
++          outRadii[5] = max(outRadii[5], scratchRadii[5])
++          if (scratchRadii[4] > 0f || scratchRadii[5] > 0f) inherited = true
++        }
++        if (touchB && touchL) {
++          outRadii[6] = max(outRadii[6], scratchRadii[6])
++          outRadii[7] = max(outRadii[7], scratchRadii[7])
++          if (scratchRadii[6] > 0f || scratchRadii[7] > 0f) inherited = true
++        }
++      }
++      dx += ancestor.left
++      dy += ancestor.top
++      ancestor = ancestor.parent as? View
++      depth++
++    }
++    return inherited
++  }
++
++  private fun enclosingRowWidth(target: View): Int {
++    val parent = target.parent as? View ?: return 0
++    if (
++      parent.width == target.width &&
++        parent.height == target.height &&
++        !hasVisualSurface(parent)
++    ) {
++      val grand = parent.parent as? View
++      if (grand != null && grand.width > 0) return grand.width
++    }
++    return parent.width
++  }
++
++  private fun fillRadii(out: FloatArray, radius: Float) {
++    for (i in 0 until 8) out[i] = radius
++  }
++
++  private fun clampRadii(radii: FloatArray, width: Float, height: Float) {
++    val maxR = min(width, height) / 2f
++    for (i in 0 until 8) radii[i] = radii[i].coerceIn(0f, maxR)
++  }
++}
++
++/**
++ * Apple iOS-style uniform press highlight for tappable views (no expanding Material ink ripples).
++ * Inside a scrolling container the highlight waits for the tap timeout so flings never flash rows,
++ * and fades out smoothly on release like UITableViewCell / UIButton.
 + */
 +internal class PressRipple(private val host: ViewState, private val canPress: () -> Boolean) {
 +  private val view = host.view
-+  private var mask: GradientDrawable? = null
-+  private var ripple: RippleDrawable? = null
++  private var overlay: PressHighlightDrawable? = null
++  private var fadeAnimator: ValueAnimator? = null
++  private val shapeRect = RectF()
++  private val shapeRadii = FloatArray(8)
 +  private var downX = 0f
 +  private var downY = 0f
 +  private var pressPending = false
++  private var pressedActive = false
 +  private val pendingPress = Runnable {
 +    pressPending = false
 +    press()
 +  }
-+  private val release = Runnable { view.isPressed = false }
++  private val release = Runnable { releaseHighlight() }
 +
-+  private fun ensureRipple(): RippleDrawable {
-+    ripple?.let { return it }
-+    val nextMask = GradientDrawable().apply { setColor(Color.WHITE) }
-+    val nextRipple = RippleDrawable(ColorStateList.valueOf(resolveRippleColor(view)), null, nextMask)
-+    mask = nextMask
-+    ripple = nextRipple
-+    view.foreground = nextRipple
-+    return nextRipple
++  private fun ensureOverlay(): PressHighlightDrawable {
++    overlay?.let { return it }
++    val next = PressHighlightDrawable().apply {
++      setHighlightColor(resolveHighlightColor(view))
++      setHighlightAlpha(0f)
++    }
++    overlay = next
++    view.foreground = next
++    return next
 +  }
 +
 +  fun onTouch(event: MotionEvent) {
@@ -3961,17 +4567,15 @@ index 0000000000000000000000000000000000000000..ad61b5c9cfe21a3d169d6e45f5a5df5c
 +      MotionEvent.ACTION_MOVE -> {
 +        val slop = ViewConfiguration.get(view.context).scaledTouchSlop
 +        if (hypot(event.x - downX, event.y - downY) > slop) cancel()
-+        else if (view.isPressed) ripple?.setHotspot(event.x, event.y)
 +      }
 +      MotionEvent.ACTION_UP -> {
 +        if (pressPending) {
-+          // A quick tap still shows the press before it fades.
 +          view.removeCallbacks(pendingPress)
 +          pressPending = false
 +          press()
-+          view.postDelayed(release, ViewConfiguration.getPressedStateDuration().toLong())
++          view.postDelayed(release, QUICK_TAP_HOLD_MS)
 +        } else {
-+          view.isPressed = false
++          releaseHighlight()
 +        }
 +      }
 +      MotionEvent.ACTION_CANCEL -> cancel()
@@ -3982,20 +4586,61 @@ index 0000000000000000000000000000000000000000..ad61b5c9cfe21a3d169d6e45f5a5df5c
 +    pressPending = false
 +    view.removeCallbacks(pendingPress)
 +    view.removeCallbacks(release)
-+    view.isPressed = false
++    releaseHighlight()
 +  }
 +
 +  fun detach() {
-+    cancel()
-+    val current = ripple
++    pressPending = false
++    pressedActive = false
++    view.removeCallbacks(pendingPress)
++    view.removeCallbacks(release)
++    fadeAnimator?.cancel()
++    fadeAnimator = null
++    val current = overlay
++    current?.setHighlightAlpha(0f)
 +    if (current != null && view.foreground === current) view.foreground = null
 +  }
 +
 +  private fun press() {
-+    val activeRipple = ensureRipple()
-+    mask?.cornerRadii = host.cornerPixels
-+    activeRipple.setHotspot(downX, downY)
-+    view.isPressed = true
++    val active = ensureOverlay()
++    fadeAnimator?.cancel()
++    fadeAnimator = null
++    PressShape.resolve(view, shapeRect, shapeRadii)
++    active.setShape(
++      shapeRect.left,
++      shapeRect.top,
++      shapeRect.right,
++      shapeRect.bottom,
++      shapeRadii,
++      view.width,
++      view.height,
++    )
++    active.setHighlightColor(resolveHighlightColor(view))
++    active.setHighlightAlpha(1f)
++    pressedActive = true
++    view.invalidate()
++  }
++
++  private fun releaseHighlight() {
++    val active = overlay
++    if (!pressedActive && (active == null || active.currentAlphaFraction <= 0f)) return
++    pressedActive = false
++    if (active == null) return
++    val start = active.currentAlphaFraction
++    if (start <= 0.001f) {
++      active.setHighlightAlpha(0f)
++      return
++    }
++    fadeAnimator?.cancel()
++    fadeAnimator = ValueAnimator.ofFloat(start, 0f).apply {
++      duration = FADE_OUT_MS
++      interpolator = FADE_INTERPOLATOR
++      addUpdateListener { anim ->
++        active.setHighlightAlpha(anim.animatedValue as Float)
++        view.invalidate()
++      }
++      start()
++    }
 +  }
 +
 +  private fun isInScrollingContainer(): Boolean {
@@ -4008,6 +4653,9 @@ index 0000000000000000000000000000000000000000..ad61b5c9cfe21a3d169d6e45f5a5df5c
 +  }
 +
 +  companion object {
++    private const val QUICK_TAP_HOLD_MS = 64L
++    private const val FADE_OUT_MS = 180L
++    private val FADE_INTERPOLATOR = DecelerateInterpolator()
 +    private var cachedNightMode = -1
 +    private var cachedColor = 0
 +
@@ -4015,16 +4663,10 @@ index 0000000000000000000000000000000000000000..ad61b5c9cfe21a3d169d6e45f5a5df5c
 +      cachedNightMode = -1
 +    }
 +
-+    private fun resolveRippleColor(view: View): Int {
++    private fun resolveHighlightColor(view: View): Int {
 +      val night = view.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
 +      if (cachedNightMode == night) return cachedColor
-+      val value = TypedValue()
-+      val color =
-+        if (view.context.theme.resolveAttribute(android.R.attr.colorControlHighlight, value, true)) {
-+          if (value.resourceId != 0) view.context.getColor(value.resourceId) else value.data
-+        } else {
-+          if (night == Configuration.UI_MODE_NIGHT_YES) 0x33FFFFFF else 0x1F000000
-+        }
++      val color = if (night == Configuration.UI_MODE_NIGHT_YES) 0x1AFFFFFF else 0x10000000
 +      cachedNightMode = night
 +      cachedColor = color
 +      return color
@@ -4244,10 +4886,18 @@ index 9c19fa457adbb6ff2e27626e3dcfc452bde84bb6..eb36ea5a4e8f1a9e860a1c57d4c539ee
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f5995450e31e 100644
+index dc7cb0589e6839b4f343074cdb282bd672c90cf4..9244dd410c2d95d678b462a761af7f6405411e8a 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-@@ -26,7 +26,7 @@ class ViewState(
+@@ -5,6 +5,7 @@ import android.graphics.RectF
+ import android.graphics.drawable.Drawable
+ import android.graphics.drawable.GradientDrawable
+ import android.graphics.drawable.LayerDrawable
++import android.os.Build
+ import android.view.Choreographer
+ import android.view.TextureView
+ import android.view.View
+@@ -26,7 +27,7 @@ class ViewState(
    internal lateinit var owner: HybridViewSpec
      private set
    var parentReference: HybridViewSpec? = null
@@ -4256,11 +4906,20 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      private set
    val layoutNode = LayoutNode(density, measure, this)
  
-@@ -35,8 +35,10 @@ class ViewState(
+@@ -35,8 +36,19 @@ class ViewState(
    internal var borderPixels = 0
      private set
    internal val clipsContent: Boolean get() = clipsToBounds
 -  private val background = GradientDrawable()
++  internal val hasVisualSurface: Boolean
++    get() {
++      if (gradientBackground != null) return true
++      val bg = backgroundColorValue
++      if (bg != null && (colorToArgb(bg) ushr 24) != 0) return true
++      val bc = borderColorValue
++      if (borderPixels > 0 && bc != null && (colorToArgb(bc) ushr 24) != 0) return true
++      return false
++    }
 +  private var backgroundDrawable: GradientDrawable? = null
    private var gradientBackground: GradientBackground? = null
 +  private var appliedStrokeWidth = 0
@@ -4268,7 +4927,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    private val textInsets = if (view is TextView) FloatArray(4) else null
    var layoutFrame = Frame(0.0, 0.0, 0.0, 0.0)
  
-@@ -52,7 +54,14 @@ class ViewState(
+@@ -52,7 +64,14 @@ class ViewState(
      AndroidHost.register(this)
      this.owner = owner
      view.tag = this
@@ -4284,7 +4943,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    }
  
    /**
-@@ -124,11 +133,22 @@ class ViewState(
+@@ -124,11 +143,22 @@ class ViewState(
        val location = IntArray(2)
        view.getLocationInWindow(location)
        val root = view.rootView
@@ -4309,7 +4968,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        val right = maxOf(0, x + view.width - root.width + insets.right)
        val scale = density.toDouble()
        shownSafeAreaInsets = EdgeInsets(top / scale, right / scale, bottom / scale, left / scale)
-@@ -140,14 +160,22 @@ class ViewState(
+@@ -140,14 +170,22 @@ class ViewState(
      get() = backgroundColorValue
  
    override fun setBackgroundColor(color: Double?) {
@@ -4334,7 +4993,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      }
    }
  
-@@ -171,18 +199,24 @@ class ViewState(
+@@ -171,18 +209,24 @@ class ViewState(
    override var opacity: Double
      get() = view.alpha.toDouble()
      set(value) {
@@ -4363,7 +5022,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        updateBorder()
      }
  
-@@ -191,6 +225,7 @@ class ViewState(
+@@ -191,6 +235,7 @@ class ViewState(
      get() = borderColorValue
  
    override fun setBorderColor(color: Double?) {
@@ -4371,7 +5030,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      HybridAnimator.record(this)
      if (color != null) colorToArgb(color)
      borderColorValue = color
-@@ -203,41 +238,66 @@ class ViewState(
+@@ -203,41 +248,69 @@ class ViewState(
      applyAnimatedBorder(color, width)
    }
  
@@ -4396,7 +5055,10 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        HybridAnimator.record(this)
        field = value
 -      updateCorners()
-+      if (cornerRadius > 0.0) updateCorners()
++      if (cornerRadius > 0.0) {
++        updateCorners()
++        if (clipsToBounds) updateClipping()
++      }
      }
  
    // Android exposes circular corners. Continuous is a best-effort shape preference.
@@ -4453,7 +5115,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      view.invalidateOutline()
    }
  
-@@ -390,7 +450,11 @@ class ViewState(
+@@ -390,7 +463,11 @@ class ViewState(
      val state = of(child)
      val previous = state.view.parent as? ViewGroup
      previous?.removeView(state.view)
@@ -4466,7 +5128,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      state.parentReference = owner
    }
  
-@@ -415,15 +479,19 @@ class ViewState(
+@@ -415,15 +492,19 @@ class ViewState(
      state.parentReference = null
    }
  
@@ -4490,8 +5152,15 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
  
    internal fun updateClipping() {
      val paintsOutside = when (view) {
-@@ -434,17 +502,79 @@ class ViewState(
-     val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
+@@ -431,20 +512,87 @@ class ViewState(
+       is VisibleImageView -> view.hasDropShadows
+       else -> false
+     }
+-    val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
++    val hasUniformCorners = cornerPixels.all { it == cornerPixels[0] }
++    // Android < 13 cannot clipToOutline asymmetric Path outlines; let NitroViewGroup clip in dispatchDraw.
++    val canOutlineClip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || hasUniformCorners
++    val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside && canOutlineClip
      if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
      // Both containers clip at their own edge in dispatchDraw.
 -    if (view is ViewGroup && view !is NitroViewGroup && view !is NitroScrollView) {
@@ -4541,6 +5210,10 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
 +    val strokeColor = if (strokePx > 0 && hasBorderColor) borderArgb else 0
 +    val hasStroke = strokePx > 0 && strokeColor != 0
 +    val hasRadius = hasCornerRadius && cornerRadius > 0.0
++    if (hasRadius) {
++      val px = (cornerRadius * density).toFloat()
++      cornerPixels = FloatArray(8) { px }
++    }
 +
 +    if (!hasGradient && (hasBg || hasStroke || hasRadius)) {
 +      val drawable = ensureBackground()
@@ -4551,9 +5224,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
 +        drawable.setStroke(strokePx, strokeColor)
 +      }
 +      if (hasRadius) {
-+        val px = (cornerRadius * density).toFloat()
-+        cornerPixels = FloatArray(8) { px }
-+        drawable.cornerRadius = px
++        drawable.cornerRadius = cornerPixels[0]
 +        view.invalidateOutline()
 +      }
 +    }
@@ -4573,7 +5244,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    override fun setGestureRecognizers(gestureRecognizers: Array<HybridGestureRecognizerSpec>?) {
      gestures?.detach()
      // A dispatcher consumes every touch, so with no recognizers the touch must reach the parent.
-@@ -465,15 +595,26 @@ class ViewState(
+@@ -465,15 +613,26 @@ class ViewState(
    }
  
    private fun updateSolidColor(color: Int?) {
@@ -4606,7 +5277,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    }
  
    internal fun applyAnimatedRadius(radius: Double) {
-@@ -482,6 +623,8 @@ class ViewState(
+@@ -482,6 +641,8 @@ class ViewState(
  
    companion object {
      private val squareCorners = FloatArray(8)
@@ -4615,7 +5286,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      // Scratch space for getFrameInWindow. Views are only measured on the main thread, one at a time.
      private val windowMatrix = Matrix()
      private val windowRect = RectF()
-@@ -492,6 +635,31 @@ class ViewState(
+@@ -492,6 +653,31 @@ class ViewState(
          else -> error("View does not expose an Android native view.")
        }
  
@@ -4648,29 +5319,53 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        val finite = color.isFinite()
        require(finite && color >= 0 && color <= 0xffffffffL && color % 1 == 0.0) {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
-index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14cb57a106 100644
+index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a5ac713f1f76b29c20238b3a3e8d9b3960add31b 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
-@@ -8,6 +8,7 @@ import android.view.View
+@@ -6,8 +6,12 @@ import android.graphics.Rect
+ import android.graphics.RectF
+ import android.view.View
  import android.view.ViewTreeObserver
++import android.widget.HorizontalScrollView
  import android.widget.ImageView
++import android.widget.ScrollView
  import androidx.annotation.RequiresApi
++import androidx.core.widget.NestedScrollView
 +import androidx.recyclerview.widget.RecyclerView
  
  internal class VisibleImageView(context: Context) :
    ImageView(context),
-@@ -16,6 +17,8 @@ internal class VisibleImageView(context: Context) :
+@@ -16,6 +20,13 @@ internal class VisibleImageView(context: Context) :
    private var shadows: DropShadowRenderer? = null
    internal val hasDropShadows: Boolean get() = shadows != null
    private var contentClip: ContentClip? = null
-+  private var insideRecyclerView = false
++  private var insideScrollView = false
 +  private var observingTree = false
++  private var recheckPosted = false
++  private val recheckVisibility = Runnable {
++    recheckPosted = false
++    updateVisibility()
++  }
  
    internal fun setDropShadows(options: Array<DropShadowOptions>) {
      if (options.isEmpty()) {
-@@ -47,16 +50,33 @@ internal class VisibleImageView(context: Context) :
+@@ -46,17 +57,47 @@ internal class VisibleImageView(context: Context) :
+   }
  
    override fun draw(canvas: Canvas) {
++    // Screen/tab slide animations change translationX without triggering scroll or layout listeners.
++    if (
++      !visible &&
++        !recheckPosted &&
++        onVisibility != null &&
++        isAttachedToWindow &&
++        isShown &&
++        windowVisibility == VISIBLE &&
++        (!insideScrollView || getGlobalVisibleRect(visibleRect))
++    ) {
++      recheckPosted = true
++      post(recheckVisibility)
++    }
      val renderer = shadows
 +    val state = tag as? ViewState
      if (renderer == null || !HybridApplication.supportsShadows) {
@@ -4706,14 +5401,17 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14
      }
      super.draw(recording)
      renderer.end(canvas)
-@@ -67,16 +87,35 @@ internal class VisibleImageView(context: Context) :
+@@ -67,16 +108,42 @@ internal class VisibleImageView(context: Context) :
    private val visibleRect = Rect()
    private var visible = false
  
-+  private fun hasRecyclerViewAncestor(): Boolean {
++  private fun hasScrollViewAncestor(): Boolean {
 +    var current = parent
 +    while (current is View) {
-+      if (current is RecyclerView) return true
++      if (current is RecyclerView) return false
++      if (current is ScrollView || current is HorizontalScrollView || current is NestedScrollView) {
++        return true
++      }
 +      current = current.parent
 +    }
 +    return false
@@ -4723,10 +5421,10 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14
      super.onAttachedToWindow()
 -    viewTreeObserver.addOnScrollChangedListener(this)
 -    viewTreeObserver.addOnGlobalLayoutListener(this)
-+    // RecyclerView already recycles and detaches off-screen cells, so attaching global scroll
-+    // and layout listeners on every icon inside a list wastes CPU on every scroll frame.
-+    insideRecyclerView = hasRecyclerViewAncestor()
-+    if (!insideRecyclerView) {
++    // Only ScrollViews clip unrecycled descendants off-screen; RecyclerViews recycle cells directly
++    // and static screens can translate off-screen during transitions without firing scroll/layout callbacks.
++    insideScrollView = hasScrollViewAncestor()
++    if (insideScrollView) {
 +      observingTree = true
 +      viewTreeObserver.addOnScrollChangedListener(this)
 +      viewTreeObserver.addOnGlobalLayoutListener(this)
@@ -4737,16 +5435,32 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14
    override fun onDetachedFromWindow() {
 -    viewTreeObserver.removeOnScrollChangedListener(this)
 -    viewTreeObserver.removeOnGlobalLayoutListener(this)
++    if (recheckPosted) {
++      recheckPosted = false
++      removeCallbacks(recheckVisibility)
++    }
 +    if (observingTree) {
 +      observingTree = false
 +      viewTreeObserver.removeOnScrollChangedListener(this)
 +      viewTreeObserver.removeOnGlobalLayoutListener(this)
 +    }
-+    insideRecyclerView = false
++    insideScrollView = false
      setVisible(false)
      super.onDetachedFromWindow()
    }
-@@ -102,10 +141,14 @@ internal class VisibleImageView(context: Context) :
+@@ -91,6 +158,11 @@ internal class VisibleImageView(context: Context) :
+     if (onVisibility != null) updateVisibility()
+   }
+ 
++  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
++    super.onLayout(changed, left, top, right, bottom)
++    if (onVisibility != null) updateVisibility()
++  }
++
+   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+     super.onSizeChanged(w, h, oldw, oldh)
+     onSizeChange?.invoke()
+@@ -102,10 +174,14 @@ internal class VisibleImageView(context: Context) :
  
    private fun updateVisibility() {
      val next =
@@ -4754,13 +5468,13 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14
 -        isShown &&
 -        windowVisibility == VISIBLE &&
 -        getGlobalVisibleRect(visibleRect)
-+      if (insideRecyclerView) {
-+        isAttachedToWindow && isShown && windowVisibility == VISIBLE
-+      } else {
++      if (insideScrollView) {
 +        isAttachedToWindow &&
 +          isShown &&
 +          windowVisibility == VISIBLE &&
 +          getGlobalVisibleRect(visibleRect)
++      } else {
++        isAttachedToWindow && isShown && windowVisibility == VISIBLE
 +      }
      setVisible(next)
    }
