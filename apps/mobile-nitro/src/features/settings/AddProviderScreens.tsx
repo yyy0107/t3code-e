@@ -136,7 +136,7 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     void askToCloseAddProvider(id, pages, question, view?.title ?? "", m);
   });
   useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
-  const { featured, more, agents } = newProviderOptions(environments);
+  const { featured, more, agents, presets } = newProviderOptions(environments);
   const row = (option: NewProviderOption) => (
     <MatrixListRow
       key={option.key}
@@ -166,6 +166,11 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
       {more.length === 0 ? null : (
         <GroupedSection key="more" separated title={m(msg("More providers"))}>
           {more.map(row)}
+        </GroupedSection>
+      )}
+      {presets.length === 0 ? null : (
+        <GroupedSection key="presets" separated title={m(msg("ACP quick add"))}>
+          {presets.map(row)}
         </GroupedSection>
       )}
       {agents.length === 0 ? null : (
@@ -226,7 +231,7 @@ export function AddProviderAgentScreen() {
 function AgentChoices({ view, saving, change }: StepProps) {
   const m = useMessages();
   const navigation = useSettingsNavigation();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(view.exactAgentId ?? "");
   const typing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(typing.current), []);
   const search = (text: string) => {
@@ -235,7 +240,12 @@ function AgentChoices({ view, saving, change }: StepProps) {
   };
   const online = view.searched.filter(({ config }) => config !== null);
   const searches = useAtomValue(acpAgentSearchAtom(acpAgentSearchKey(online, query)));
-  const { choices, more, pending, problem } = acpAgentChoices(searches, online, m);
+  const { choices, more, pending, problem } = acpAgentChoices(
+    searches,
+    online,
+    m,
+    view.exactAgentId,
+  );
   return (
     <SheetPage title={m(msg("Choose an agent"))}>
       {/* The bar's own search field is emptied by the system when a page is pushed over it. */}

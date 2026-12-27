@@ -10,6 +10,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Stream from "effect/Stream";
+import type { AcpRegistryProbeAuthMethod } from "@t3tools/contracts/acpRegistry";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -154,9 +156,19 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         ),
       ));
 
-  let knownMethods:
-    | { readonly version: string | null; readonly methods: ReadonlyArray<ProviderAuthMethod> }
-    | undefined;
+  let knownMethods: ReadonlyArray<ProviderAuthMethod> | undefined;
+  const availableMethods = (methods: ReadonlyArray<AcpRegistryProbeAuthMethod>) =>
+    methods
+      .filter(
+        (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
+      )
+      .slice(0, 32)
+      .map((method) => ({
+        id: method.id,
+        name: method.name,
+        description: method.description,
+        type: method.type === "env_var" ? ("credentials" as const) : method.type,
+      }));
   const discoverMethods = Effect.scoped(
     Effect.gen(function* () {
       const inspected = yield* catalog
@@ -168,9 +180,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         );
       if (inspected.status !== "ready")
         return yield* failure("methods", "Prepare this ACP agent before signing in.");
-      // Path overrides can change in place; cache discovery only for registry versions.
-      if (inspected.version !== null && knownMethods?.version === inspected.version)
-        return knownMethods.methods;
+      if (knownMethods !== undefined) return knownMethods;
       const resolved = yield* resolve;
       const runtime = yield* makeRuntime(resolved.spawn);
       const initialized = yield* runtime
@@ -184,18 +194,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         "methods",
         () => import("./probe.ts"),
       );
-      const advertised = normalizeAcpRegistryAuthMethods(initialized.authMethods)
-        .filter(
-          (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
-        )
-        .slice(0, 32)
-        .map((method) => ({
-          id: method.id,
-          name: method.name,
-          description: method.description,
-          type: method.type === "env_var" ? ("credentials" as const) : method.type,
-        }));
-      knownMethods = { version: inspected.version, methods: advertised };
+      const advertised = availableMethods(normalizeAcpRegistryAuthMethods(initialized.authMethods));
+      knownMethods = advertised;
       return advertised;
     }),
   ).pipe(
@@ -427,14 +427,31 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   const signOut = (
     Option.isSome(coordinator) ? coordinator.value.withForegroundStartup(agentKey, logout) : logout
   ).pipe(Effect.andThen(options.onChanged(false)));
-  return yield* ProviderAuthFlow.make({
+  const controller = yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     // ACP omits credential scope; assume an agent's instances share credentials in this environment.
     credentialBinding: { owner: "provider", key: `acp:${agentKey}` },
-    methods,
+    methods: Effect.sync(() => knownMethods ?? []),
+    methodsOnStart: methods,
     ...(options.settings.authMethodId ? { defaultMethodId: options.settings.authMethodId } : {}),
     authenticate,
     logout: signOut,
     describeFailure,
   });
+  return {
+    ...controller,
+    subscribe: (owner: string) =>
+      controller
+        .subscribe(owner)
+        .pipe(
+          Stream.map((state) =>
+            knownMethods === undefined ? { ...state, methodsPendingDiscovery: true } : state,
+          ),
+        ),
+    setMethods: (methods: ReadonlyArray<AcpRegistryProbeAuthMethod> | undefined) =>
+      Effect.suspend(() => {
+        knownMethods = methods === undefined ? undefined : availableMethods(methods);
+        return controller.refreshMethods ?? Effect.void;
+      }),
+  };
 });

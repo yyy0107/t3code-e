@@ -115,6 +115,7 @@ export function acpAgentChoices(
   searches: ReadonlyArray<AcpAgentSearch>,
   environments: ReadonlyArray<ProvidersEnvironment>,
   resolve: M,
+  exactId?: string,
 ) {
   const labels = (ids: ReadonlyArray<EnvironmentId>) =>
     environments
@@ -128,7 +129,21 @@ export function acpAgentChoices(
       if (!isFirstClassAcpAgent(agent) && !found.has(agent.id)) found.set(agent.id, agent);
     }
   }
-  const all = [...found.values()];
+  const missing = exactId
+    ? environments.filter(
+        (env) =>
+          !searches.some(
+            (search) =>
+              search.environmentId === env.environmentId &&
+              !search.pending &&
+              !search.cause &&
+              search.agents?.some((agent) => agent.id === exactId),
+          ),
+      )
+    : [];
+  const all = [...found.values()].filter(
+    (agent) => !exactId || (agent.id === exactId && missing.length === 0),
+  );
   const choices = all.slice(0, MAX_CHOICES).map((agent): AcpAgentChoice => {
     const having = environments.filter(({ config }) =>
       isConfiguredAcpRegistryAgent(config?.settings.providerInstances ?? {}, agent.id),
@@ -153,11 +168,15 @@ export function acpAgentChoices(
     more: all.length > choices.length,
     pending: answered.length < searches.length && searches.some(({ pending }) => pending),
     problem:
-      failed === undefined || failed.cause === null
-        ? null
-        : Cause.hasInterruptsOnly(failed.cause)
-          ? resolve(msg("The connection dropped before this finished."))
-          : (errorDisplayMessage(Cause.squash(failed.cause), resolve) ??
-            resolve(msg("The environment request failed."))),
+      missing.length && !searches.some((search) => search.pending)
+        ? resolve(
+            msg`Not available on ${{ environments: labels(missing.map((env) => env.environmentId)) }}`,
+          )
+        : failed === undefined || failed.cause === null
+          ? null
+          : Cause.hasInterruptsOnly(failed.cause)
+            ? resolve(msg("The connection dropped before this finished."))
+            : (errorDisplayMessage(Cause.squash(failed.cause), resolve) ??
+              resolve(msg("The environment request failed."))),
   };
 }

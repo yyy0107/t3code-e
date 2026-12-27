@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
 import {
   addProviderTo,
+  localAcpPresetDraft,
   chooseAcpAgent,
   chooseNewProvider,
   newProviderOptions,
@@ -63,6 +64,32 @@ const environment = (
 });
 const view = (form: NewProviderForm, ...environments: ProvidersEnvironment[]) =>
   newProviderView(form, environments)!;
+
+it("keeps local ACP command examples separate, validates final edits and never prepares them", async () => {
+  const mac = environment("mac");
+  const { presets } = newProviderOptions([mac]);
+  const [hermes, gemini] = presets;
+  let form = chooseNewProvider(newProviderForm([mac]), hermes!, uuid);
+  expect(hasNewProviderInput(form, [mac])).toBe(false);
+  const first = view(form, mac);
+  expect(first.sent?.instance).toEqual({
+    driver: "acpRegistry",
+    displayName: "Hermes Agent",
+    enabled: true,
+    config: { source: "local", commandPath: "hermes", commandArgs: ["acp"] },
+  });
+  expect(first.downloads).toBe(false);
+  expect(() => localAcpPresetDraft("unknown")).toThrow();
+  form = updateNewProviderText(form, first.description!.instance, "config.commandPath", "");
+  expect(view(form, mac).sent).toBeNull();
+  form = chooseNewProvider(form, gemini!, uuid);
+  expect(view(form, mac).sent?.instance.config).toMatchObject({
+    commandPath: "gemini",
+    commandArgs: ["--acp", "--approval-mode", "default"],
+  });
+  form = chooseNewProvider(form, hermes!, uuid);
+  expect(view(form, mac).problems).toContain("config.commandPath");
+});
 
 describe("new provider", () => {
   it("adds a signed-in config folder as another account, with an ID free on every environment", () => {

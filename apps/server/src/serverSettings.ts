@@ -1,3 +1,4 @@
+import { AcpRegistryAgentId, validAcpArguments } from "@t3tools/contracts/acpRegistry";
 import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
@@ -359,6 +360,33 @@ function ensureSecretProviderWritesAllowed(
     }
   }
   return Effect.void;
+}
+
+const acpLaunchFields = Schema.Struct({
+  source: Schema.optionalKey(Schema.Literals(["local", "registry"])),
+  commandPath: Schema.optionalKey(Schema.String),
+  commandArgs: Schema.optionalKey(Schema.Array(Schema.String)),
+  agentId: Schema.optionalKey(Schema.String),
+});
+const isAcpLaunch = Schema.is(acpLaunchFields);
+const isAgentId = Schema.is(AcpRegistryAgentId);
+
+function validAcpLaunch(config: unknown, previous: unknown) {
+  if (!isAcpLaunch(config)) return false;
+  const { commandPath = "", commandArgs = [], source = "registry", agentId = "" } = config;
+  if (
+    isAcpLaunch(previous) &&
+    previous.source === config.source &&
+    previous.agentId === config.agentId &&
+    previous.commandPath === config.commandPath &&
+    Equal.equals(previous.commandArgs, config.commandArgs)
+  )
+    return true;
+  if (commandPath.length > 4096 || /[\0\r\n]/u.test(commandPath) || !validAcpArguments(commandArgs))
+    return false;
+  return source === "local"
+    ? commandPath.trim().length > 0
+    : isAgentId(agentId) && commandArgs.length === 0;
 }
 
 function ensureProviderInstanceMutationAllowed(
@@ -1818,6 +1846,21 @@ const make = Effect.gen(function* () {
             providerLabel: vettedProviders.label,
             managedBy: managedPolicy?.organization,
           });
+        }
+        for (const [rawInstanceId, instance] of Object.entries(
+          vettedProviders.settings.providerInstances,
+        )) {
+          const instanceId = ProviderInstanceId.make(rawInstanceId);
+          if (
+            instance.driver === "acpRegistry" &&
+            !validAcpLaunch(instance.config, current.providerInstances[instanceId]?.config)
+          ) {
+            return yield* new ServerSettingsError({
+              operation: "normalize",
+              settingsPath,
+              providerInstanceId: instanceId,
+            });
+          }
         }
         // After vetting, which can keep stored variables a policy hides from clients.
         const persisted = yield* persistSettingsSecrets(

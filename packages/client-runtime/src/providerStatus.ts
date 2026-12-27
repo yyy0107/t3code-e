@@ -1,5 +1,9 @@
+import type {
+  AcpCapabilityReport,
+  AcpLoadConfigurationResult,
+} from "@t3tools/contracts/acpRegistry";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import { mSource, msg, type M } from "gt-i18n";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { providerClients } from "./providerClients.ts";
 import { isProviderCheckPending } from "./state/providerInstanceDisplay.ts";
@@ -178,4 +182,256 @@ export function getProviderVersionLabel(version: string | null | undefined) {
     return `${year}-${month}-${day}${candidate ? ` ${candidate}` : ""}`;
   }
   return /^\d/.test(version) ? `v${version}` : version;
+}
+
+export type AcpDiagnosticTone = "success" | "warning" | "danger" | "muted";
+
+export interface AcpDiagnosticRow {
+  readonly key: "executable" | "handshake" | "auth" | "catalog" | "mcp";
+  readonly label: string;
+  readonly value: string;
+  readonly tone: AcpDiagnosticTone;
+  readonly detail: string | null;
+}
+
+export function acpDiagnosticIsStale(report: AcpCapabilityReport): boolean {
+  return (
+    report.executable?.stale === true ||
+    report.handshake?.stale === true ||
+    report.catalog?.stale === true ||
+    report.lastFailure?.stale === true
+  );
+}
+
+export function acpDiagnosticRows(
+  report: AcpCapabilityReport,
+  resolve: M = mSource,
+): ReadonlyArray<AcpDiagnosticRow> {
+  const executableRow: AcpDiagnosticRow = (() => {
+    const label = resolve(msg({ context: "ACP diagnostic row label" })`Program`);
+    if (!report.enabled) {
+      return {
+        key: "executable",
+        label,
+        value: resolve(msg({ context: "setting state" })`Off`),
+        tone: "muted",
+        detail: null,
+      };
+    }
+    if (report.executable === null) {
+      return {
+        key: "executable",
+        label,
+        value: resolve(msg("Not checked yet")),
+        tone: "muted",
+        detail: null,
+      };
+    }
+    switch (report.executable.state) {
+      case "found":
+        return {
+          key: "executable",
+          label,
+          value: resolve(msg({ context: "executable found on host" })`Found`),
+          tone: "success",
+          detail: null,
+        };
+      case "runner_only":
+        return {
+          key: "executable",
+          label,
+          value: resolve(msg("Runner found")),
+          tone: "warning",
+          detail: null,
+        };
+      case "missing":
+      case "not_found":
+        return {
+          key: "executable",
+          label,
+          value: resolve(msg("Not found")),
+          tone: "danger",
+          detail: resolve(msg("The program was not found on this environment.")),
+        };
+      case "unprepared":
+        return {
+          key: "executable",
+          label,
+          value: resolve(msg("Not prepared")),
+          tone: "warning",
+          detail: null,
+        };
+      case "unconfigured":
+        return {
+          key: "executable",
+          label,
+          value: resolve(msg("Not configured")),
+          tone: "warning",
+          detail: null,
+        };
+      case "unsupported":
+        return {
+          key: "executable",
+          label,
+          value: resolve(msg("Unsupported")),
+          tone: "danger",
+          detail: null,
+        };
+      case "unknown":
+        return {
+          key: "executable",
+          label,
+          value: resolve(msg("Not enough information")),
+          tone: "muted",
+          detail: null,
+        };
+    }
+  })();
+
+  const handshakeRow: AcpDiagnosticRow = {
+    key: "handshake",
+    label: resolve(msg({ context: "ACP diagnostic row label" })`Handshake`),
+    ...(report.handshake === null
+      ? {
+          value: resolve(msg("No handshake observed yet")),
+          tone: "muted" as const,
+          detail: null,
+        }
+      : {
+          value: resolve(msg("ACP handshake completed")),
+          tone: "success" as const,
+          detail:
+            report.handshake.protocol === "v2"
+              ? // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol identifier
+                "ACP v2"
+              : report.handshake.protocol === "v1"
+                ? // oxlint-disable-next-line t3code/no-untranslated-copy -- protocol identifier
+                  "ACP v1"
+                : null,
+        }),
+  };
+
+  const authRow: AcpDiagnosticRow = {
+    key: "auth",
+    label: resolve(msg({ context: "ACP diagnostic row label" })`Sign-in`),
+    ...(report.auth === "authenticated"
+      ? { value: resolve(msg("Signed in")), tone: "success" as const }
+      : report.auth === "unauthenticated"
+        ? { value: resolve(msg("Sign-in required")), tone: "warning" as const }
+        : { value: resolve(msg("Sign-in not checked")), tone: "muted" as const }),
+    detail: null,
+  };
+
+  const catalogRow: AcpDiagnosticRow = {
+    key: "catalog",
+    label: resolve(msg({ context: "ACP diagnostic row label" })`Models`),
+    ...(report.catalog === null
+      ? {
+          value: resolve(msg("No models reported yet")),
+          tone: "muted" as const,
+          detail: resolve(msg("Use the default model or add a custom model.")),
+        }
+      : {
+          value:
+            report.catalog.count >= 65535
+              ? resolve(msg("65535+ models"))
+              : resolve(
+                  msg`${plural(
+                    { count: report.catalog.count },
+                    {
+                      one: part`${{ count: report.catalog.count }} model`,
+                      other: part`${{ count: report.catalog.count }} models`,
+                    },
+                  )}`,
+                ),
+          tone:
+            report.catalog.state === "provisional" ? ("warning" as const) : ("success" as const),
+          detail: null,
+        }),
+  };
+
+  const mcpRow: AcpDiagnosticRow = {
+    key: "mcp",
+    label: resolve(msg({ context: "ACP diagnostic row label" })`T3 tools`),
+    ...(report.t3ToolObservedAt !== null
+      ? {
+          value: resolve(msg("T3 tool call observed")),
+          tone: "success" as const,
+          detail: null,
+        }
+      : report.mcpConfigSentAt !== null
+        ? {
+            value: resolve(msg("T3 MCP configuration sent")),
+            tone: "muted" as const,
+            detail: resolve(msg("No tool call observed yet")),
+          }
+        : {
+            value: resolve(msg("No tool call observed yet")),
+            tone: "muted" as const,
+            detail: null,
+          }),
+  };
+
+  return [executableRow, handshakeRow, authRow, catalogRow, mcpRow];
+}
+
+export function acpDiagnosticFailureMessage(
+  report: AcpCapabilityReport,
+  resolve: M = mSource,
+): string | null {
+  const failure = report.lastFailure;
+  if (failure === null) return null;
+  if (failure.reason === "missing") {
+    return resolve(msg("The program was not found on this environment."));
+  }
+  if (failure.reason === "auth_required") {
+    return resolve(msg("Sign-in required"));
+  }
+  if (failure.reason === "timeout") {
+    return resolve(msg("The check timed out. Try again."));
+  }
+  if (failure.stage === "initialize") {
+    return resolve(msg("The agent did not complete the handshake."));
+  }
+  return resolve(msg("Not enough information"));
+}
+
+export function acpDiagnosticProbeErrorMessage(error: unknown, resolve: M = mSource): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "AcpCapabilityProbeError" &&
+    "reason" in error
+  ) {
+    if (error.reason === "timeout") return resolve(msg("The check timed out. Try again."));
+    if (error.reason === "changed") return resolve(msg("The provider changed. Check it again."));
+    return resolve(msg("Not enough information"));
+  }
+  return resolve(msg("The check timed out. Try again."));
+}
+
+export function acpLoadConfigurationOutcomeMessage(
+  result: AcpLoadConfigurationResult,
+  resolve: M = mSource,
+): { readonly tone: "success" | "warning" | "danger"; readonly text: string } {
+  switch (result.outcome) {
+    case "loaded":
+      return { tone: "success", text: resolve(msg("ACP handshake completed")) };
+    case "auth_required":
+      return { tone: "warning", text: resolve(msg("Sign-in required")) };
+    case "busy":
+      return { tone: "warning", text: resolve(msg("The agent is busy. Try again later.")) };
+    case "changed":
+      return { tone: "warning", text: resolve(msg("The provider changed. Check it again.")) };
+    case "unprepared":
+      return {
+        tone: "warning",
+        text: resolve(msg("Check the program path and arguments on the selected environment.")),
+      };
+    case "timeout":
+      return { tone: "danger", text: resolve(msg("The check timed out. Try again.")) };
+    case "failed":
+      return { tone: "danger", text: resolve(msg("The agent did not complete the handshake.")) };
+  }
 }

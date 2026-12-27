@@ -1,5 +1,7 @@
 // Context tags are runtime singletons; drivers need multiple instances.
 import type {
+  AcpCapabilityReport,
+  AcpLoadConfigurationResult,
   AcpRegistryListSessionsResult,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
@@ -87,6 +89,8 @@ export interface ProviderInstance {
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
   readonly acpSessionManagement?: {
+    readonly readEvidence?: Effect.Effect<AcpCapabilityEvidence>;
+    readonly loadConfiguration?: (revision: string) => Effect.Effect<AcpLoadConfigurationResult>;
     readonly listSessions: (input: {
       readonly cwd: string;
       readonly cursor?: string;
@@ -110,6 +114,17 @@ export interface ProviderInstance {
     }) => Effect.Effect<void, AcpRegistryOperationError>;
   };
 }
+
+type Observations = Omit<AcpCapabilityReport, "instanceId" | "checkedAt" | "enabled">;
+export type AcpCapabilityEvidence = {
+  readonly [K in keyof Observations]: K extends
+    | "executable"
+    | "handshake"
+    | "catalog"
+    | "lastFailure"
+    ? Omit<NonNullable<Observations[K]>, "stale"> | null
+    : Observations[K];
+};
 
 export interface ProviderContinuationIdentity {
   readonly driverKind: ProviderDriverKind;

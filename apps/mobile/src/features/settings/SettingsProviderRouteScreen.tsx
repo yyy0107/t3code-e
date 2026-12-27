@@ -72,6 +72,7 @@ import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
+import { AcpCapabilitiesSection } from "./AcpCapabilitiesSection";
 import { ProviderAccount } from "./ProviderAccount";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
 import { ProviderUsageAccess } from "./ProviderUsageAccess";
@@ -440,6 +441,13 @@ function ProviderDetail(props: {
           disabled={disabled}
           onApply={(next) => void saveNow(next)}
         />
+        {row.driver === "acpRegistry" ? (
+          <AcpCapabilitiesSection
+            environmentId={environment.environmentId}
+            instanceId={instanceId}
+            locked={locked}
+          />
+        ) : null}
         {provider?.nativeSessions?.canList === true ? (
           <SettingsSection>
             <SettingsRow

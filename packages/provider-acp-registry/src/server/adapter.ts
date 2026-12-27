@@ -44,10 +44,12 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   acpRegistryLiveCatalogKey,
+  normalizeAcpRegistryAuthMethods,
   normalizeAcpRegistryCommands,
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
 } from "./probe.ts";
+import * as Evidence from "./capabilityEvidence.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -156,6 +158,7 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterOptions,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
+  observer?: Evidence.Observer["Service"],
 ) {
   return (
     input: AcpAdapterRuntimeInput,
@@ -177,9 +180,55 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
+      const revision = observer === undefined ? undefined : yield* observer.revision;
+      const injectedMcpServers = new Set<unknown>([
+        ...(runtimeInput.mcpServers ?? []),
+        ...(runtimeInput.httpMcpServers ?? []),
+        ...(runtimeInput.acpMcpServers ?? []),
+      ]);
+      const onInitialized =
+        observer === undefined || revision === undefined
+          ? undefined
+          : (result: EffectAcpSchema.InitializeResponse) =>
+              observer.initialized(
+                revision,
+                "session",
+                result,
+                normalizeAcpRegistryAuthMethods(result.authMethods),
+              );
+      const requestLogger =
+        observer === undefined || revision === undefined
+          ? runtimeInput.requestLogger
+          : (event: AcpSessionRuntime.AcpSessionRequestLogEvent) =>
+              (runtimeInput.requestLogger?.(event) ?? Effect.void).pipe(
+                Effect.andThen(
+                  event.status === "succeeded" &&
+                    (event.method === "session/new" ||
+                      event.method === "session/load" ||
+                      event.method === "session/resume" ||
+                      event.method === "session/fork")
+                    ? observer.newSession(revision).pipe(
+                        Effect.flatMap((session) => {
+                          const payloadMcp =
+                            typeof event.payload === "object" &&
+                            event.payload !== null &&
+                            "mcpServers" in event.payload
+                              ? (event.payload as { readonly mcpServers?: unknown }).mcpServers
+                              : undefined;
+                          const sentT3Mcp =
+                            Array.isArray(payloadMcp) &&
+                            payloadMcp.some((entry) => injectedMcpServers.has(entry));
+                          return sentT3Mcp ? session.sent : Effect.void;
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              );
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
+          ...(onInitialized === undefined ? {} : { onInitialized }),
+          ...(requestLogger === undefined ? {} : { requestLogger }),
           clientCapabilities: { ...runtimeInput.clientCapabilities, plan: {} },
           spawn:
             processEnvironment === undefined
@@ -211,6 +260,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
   const runtimeCoordinator = Option.getOrUndefined(
     yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
   );
+  const observer = Option.getOrUndefined(yield* Effect.serviceOption(Evidence.Observer));
   const registryAgentId = options.settings.source === "local" ? "" : options.settings.agentId;
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
@@ -358,7 +408,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
-    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
+    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog, observer),
     ...(runtimeCoordinator === undefined
       ? {}
       : {

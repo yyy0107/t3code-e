@@ -73,6 +73,20 @@ import {
   resolveProviderInstanceDisplayName,
 } from "./state/providerInstanceDisplay.ts";
 
+import {
+  acpPresetOptions,
+  localAcpPresetDraft,
+  acpPresetStatus,
+  type AcpPreset,
+} from "./acpPresets.ts";
+export {
+  acpPresetOptions,
+  filterAcpPresets,
+  localAcpPresetDraft,
+  acpPresetStatus,
+  type AcpPreset,
+} from "./acpPresets.ts";
+
 const ACP_REGISTRY_DRIVER = "acpRegistry";
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
@@ -85,6 +99,7 @@ export interface NewProviderOption extends Pick<
   readonly label: string | Msg;
   /** An agent is searched for before the details. */
   readonly searches?: true;
+  readonly preset?: AcpPreset;
   readonly note?: Msg | string;
 }
 
@@ -141,19 +156,22 @@ const newProviderDraft = (
   option: NewProviderOption,
   uuid: () => string,
   resolve: M,
-): NewProviderDraft => ({
-  ...(option.key === CHATGPT_KEY ? { chatGptId: newChatGptAccountId(uuid()) } : {}),
-  driver: option.driverKind,
-  label:
-    option.key === CHATGPT_KEY
-      ? resolve(msg({ context: "default name for a ChatGPT account" })`Personal`)
-      : option.driverKind === ACP_REGISTRY_DRIVER
-        ? ""
-        : resolve(option.label),
-  accentColor: "",
-  instanceIdOverride: null,
-  config: undefined,
-});
+): NewProviderDraft =>
+  option.preset?.kind === "local"
+    ? localAcpPresetDraft(option.key)
+    : {
+        ...(option.key === CHATGPT_KEY ? { chatGptId: newChatGptAccountId(uuid()) } : {}),
+        driver: option.driverKind,
+        label:
+          option.key === CHATGPT_KEY
+            ? resolve(msg({ context: "default name for a ChatGPT account" })`Personal`)
+            : option.driverKind === ACP_REGISTRY_DRIVER
+              ? ""
+              : resolve(option.label),
+        accentColor: "",
+        instanceIdOverride: null,
+        config: undefined,
+      };
 
 /**
  * The IDs a new instance can't take. Codex and Claude run before anyone configures them, so theirs
@@ -277,6 +295,7 @@ export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironm
     featured: options(true),
     more: options(false),
     agents: ACP_OPTIONS.filter(allowed),
+    presets: acpPresetOptions.filter(allowed),
   };
 }
 
@@ -287,6 +306,15 @@ function newProviderDenial(
 ): Msg | string | null {
   const denial = managedProviderEnableDenial(policy, driverKind) ?? managedInstanceDenial(policy);
   if (denial !== null) return denial;
+  if (policy && acpPresetOptions.some((option) => option.key === key)) {
+    const locks = managedInstanceLocks(policy, driverKind);
+    if (
+      ["commandPath", "commandArgs", "source", "agentId"].some((field) =>
+        locks?.configKeys.has(field),
+      )
+    )
+      return msg`Managed by ${{ organization: policy.organization }}.`;
+  }
   return policy !== undefined &&
     key === CHATGPT_KEY &&
     managedInstanceLocks(policy, driverKind)?.configKeys.has("setupMode")
@@ -685,6 +713,11 @@ export function chooseNewProvider(
   resolve: M = mSource,
 ): NewProviderForm {
   const { key } = option;
+  if (option.preset) {
+    const trusted = acpPresetOptions.find((item) => item.key === key);
+    if (!trusted) return form;
+    option = trusted;
+  }
   // A save on its way belongs to the provider it was started for.
   if (form.option?.key === key || form.choice.saving.size > 0) return form;
   return {
@@ -710,6 +743,8 @@ export function chooseAcpAgent(
   agent: AcpRegistrySearchAgent,
 ): NewProviderForm {
   const entry = form.option === null ? undefined : form.drafts[form.option.key];
+  if (form.option?.preset?.kind === "registry" && form.option.preset.agentId !== agent.id)
+    return form;
   if (entry?.draft.agent?.id === agent.id || form.choice.saving.size > 0) return form;
   return updateEntry(
     { ...form, choice: environmentFormChoice([...form.choice.picked]), attempted: false },
@@ -850,12 +885,16 @@ export const hasNewProviderInput = (
   environments: ReadonlyArray<ProvidersEnvironment>,
 ): boolean =>
   (environments.length > 1 && form.choice.picked.size > 0) ||
-  Object.values(form.drafts).some(
-    ({ draft, texts, named, secrets, variables }) =>
+  Object.entries(form.drafts).some(
+    ([key, { draft, texts, named, secrets, variables }]) =>
       named ||
       draft.accentColor !== "" ||
       draft.instanceIdOverride !== null ||
-      draft.config !== undefined ||
+      (draft.config !== undefined &&
+        (acpPresetStatus(key, draft.config)?.edited !== false ||
+          Object.keys(draft.config).some(
+            (field) => !["source", "commandPath", "commandArgs"].includes(field),
+          ))) ||
       hasProviderDraft(texts) ||
       !variables.every(isBlankVariable) ||
       Object.values(secrets).some((secret) => !isBlankSecretDraft(secret)),
@@ -1035,7 +1074,7 @@ export function newProviderView(
   const { texts, secrets, variables } = shown;
   const taken = takenProviderInstanceIds(...ready.map(({ config }) => config.settings));
   // Only the provider's first account goes by the provider's own name.
-  const needsName = !chatGpt && taken.has(defaultInstanceIdForDriver(driver));
+  const needsName = !option.preset && !chatGpt && taken.has(defaultInstanceIdForDriver(driver));
   const draft: NewProviderDraft = {
     ...shown.draft,
     label: shown.named || !needsName ? shown.draft.label : "",
@@ -1053,7 +1092,14 @@ export function newProviderView(
     picked,
     resolve,
   );
-  const description = describe(complete);
+  const described = describe(complete);
+  const description =
+    option.preset?.kind === "local" && described
+      ? {
+          ...described,
+          configFields: described.configFields.filter((field) => field.key !== "source"),
+        }
+      : described;
   const instanceId =
     sentBefore?.instanceId ?? draft.chatGptId ?? newProviderInstanceId(draft, taken);
   const idProblem =
@@ -1063,6 +1109,7 @@ export function newProviderView(
       ? newProviderNameProblem(draft, ProviderInstanceId.make(instanceId), resolve)
       : null;
   const edited = description === undefined ? null : applyProviderDraft(texts, description);
+  const presetStatus = acpPresetStatus(option.key, edited?.config);
   const badColor =
     draft.accentColor.trim() !== "" &&
     normalizeProviderAccentColor(draft.accentColor) === undefined;
@@ -1076,11 +1123,12 @@ export function newProviderView(
           ...providerDraftProblems(texts, description),
           ...secretProblems,
           ...(option.key === ACP_MANUAL_KEY && edited !== null ? acpManualProblems(edited) : []),
+          ...(presetStatus && !presetStatus.valid ? (["config.commandPath"] as const) : []),
           ...(variableProblems.size > 0 ? (["variables"] as const) : []),
         ];
   const sent: SentProvider | null =
     sentBefore ??
-    (edited === null || problems.length > 0
+    (edited === null || problems.length > 0 || (option.searches && !draft.agent)
       ? null
       : {
           instanceId: ProviderInstanceId.make(instanceId),
@@ -1097,7 +1145,9 @@ export function newProviderView(
     searched: environments.filter(({ environmentId }) => form.choice.picked.has(environmentId)),
     title: entry.draft.agent?.name ?? resolve(option.label),
     /** The provider's own settings, which a searched agent and a ChatGPT account come with. */
-    hasOwnSettings: !chatGpt && option.key !== ACP_AGENT_KEY,
+    hasOwnSettings: !chatGpt && !option.searches,
+    presetStatus,
+    exactAgentId: option.preset?.kind === "registry" ? option.preset.agentId : undefined,
     /** A command takes its variables with it. Any other provider gets them on its own page. */
     takesVariables: description?.hasCommandArguments === true,
     /** Adding it downloads the agent first, which can take minutes. */
@@ -1123,7 +1173,9 @@ export function newProviderView(
     idProblem,
     problems,
     sent,
-    programNote: targets.fixed ? null : missingProviderProgramsNote(ready, draft),
+    programNote: targets.fixed
+      ? null
+      : (presetStatus?.note ?? missingProviderProgramsNote(ready, draft)),
     /** The environments that have it now. */
     added: environments.filter(({ environmentId }) => targets.reached.has(environmentId)),
   };

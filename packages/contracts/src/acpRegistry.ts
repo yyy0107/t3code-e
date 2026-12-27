@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
+  IsoDateTime,
   NonBlankString,
   ProjectId,
   ThreadId,
@@ -11,10 +12,146 @@ import {
 import { ProviderOptionDescriptor } from "./model.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
-const AcpRegistryAgentId = TrimmedNonEmptyString.check(
+export const AcpRegistryAgentId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(128),
   Schema.isPattern(/^[a-z0-9][a-z0-9._-]*$/),
 );
+
+export function validAcpArguments(args: readonly string[]) {
+  return (
+    args.length <= 64 &&
+    args.every((arg) => arg.length <= 4096 && !/[\0\r\n]/u.test(arg)) &&
+    args.reduce((size, arg) => size + arg.length, 0) <= 32768
+  );
+}
+
+/** Manual instances can use wrappers. Quick setup only accepts a direct executable and literal argv. */
+export function isDirectAcpCommand(command: string, args: readonly string[]) {
+  const name = command.split(/[\\/]/u).at(-1) ?? "";
+  return (
+    command.length <= 4096 &&
+    command.trim() === command &&
+    !/[\p{Cc}|"<>]/u.test(command) &&
+    !/(?:^|[\\/])\.{1,2}(?:[\\/]|$)/u.test(command) &&
+    (/^[a-z0-9][a-z0-9._-]*$/iu.test(command) || /^(?:\/|[a-z]:[\\/])/iu.test(command)) &&
+    name.length > 0 &&
+    !/\.(?:cmd|bat|ps1|vbs|js|mjs|cjs|py|sh)$/iu.test(name) &&
+    !/^(?:(?:ba|da|k|z|fi|c|tc)?sh|env|cmd|powershell|pwsh|wscript|cscript|node(?:js)?|deno|bunx?|python[\d.]*|py|ruby|perl|php|npm|npx|yarn|pnpm|uvx?|pipx|xargs|exec|sudo)(?:\.exe)?$/iu.test(
+      name,
+    ) &&
+    validAcpArguments(args) &&
+    args.every((arg) => !/\p{Cc}/u.test(arg))
+  );
+}
+
+const ExtraFields = Schema.Record(Schema.String, Schema.Unknown);
+export const AcpCapabilityProbeInput = Schema.StructWithRest(
+  Schema.Struct({ instanceId: ProviderInstanceId }),
+  [ExtraFields],
+).check(Schema.makeFilter((input) => Object.keys(input).every((key) => key === "instanceId")));
+export type AcpCapabilityProbeInput = typeof AcpCapabilityProbeInput.Type;
+
+const Evidence = {
+  at: IsoDateTime,
+  stale: Schema.Boolean,
+};
+const Advertised = Schema.Literals(["advertised", "not_advertised", "unknown"]);
+const Origin = Schema.Literals(["session", "setup"]);
+const Revision = Schema.String.check(Schema.isUUID(4));
+
+export const AcpCapabilityReport = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  checkedAt: IsoDateTime,
+  enabled: Schema.Boolean,
+  source: Schema.Literals(["local", "registry"]),
+  revision: Revision,
+  executable: Schema.NullOr(
+    Schema.Struct({
+      ...Evidence,
+      state: Schema.Literals([
+        "found",
+        "runner_only",
+        "missing",
+        "unprepared",
+        "unconfigured",
+        "unsupported",
+        "not_found",
+        "unknown",
+      ]),
+    }),
+  ),
+  handshake: Schema.NullOr(
+    Schema.Struct({
+      ...Evidence,
+      origin: Origin,
+      protocol: Schema.Literals(["v1", "v2", "other"]),
+      list: Advertised,
+      load: Advertised,
+      resume: Advertised,
+      delete: Advertised,
+      image: Advertised,
+      audio: Advertised,
+      httpMcp: Advertised,
+      acpMcp: Advertised,
+    }),
+  ),
+  auth: Schema.Literals(["authenticated", "unauthenticated", "unknown"]),
+  authCheckedAt: Schema.NullOr(IsoDateTime),
+  catalog: Schema.NullOr(
+    Schema.Struct({
+      ...Evidence,
+      origin: Origin,
+      state: Schema.Literals(["provisional", "reported"]),
+      count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
+    }),
+  ),
+  mcpConfigSentAt: Schema.NullOr(IsoDateTime),
+  t3ToolObservedAt: Schema.NullOr(IsoDateTime),
+  lastFailure: Schema.NullOr(
+    Schema.Struct({
+      ...Evidence,
+      stage: Schema.Literals(["executable", "initialize", "session", "auth", "catalog"]),
+      reason: Schema.Literals([
+        "missing",
+        "blocked",
+        "auth_required",
+        "timeout",
+        "incompatible",
+        "exited",
+        "unavailable",
+      ]),
+    }),
+  ),
+});
+export type AcpCapabilityReport = typeof AcpCapabilityReport.Type;
+
+export class AcpCapabilityProbeError extends Schema.TaggedError<AcpCapabilityProbeError>()(
+  "AcpCapabilityProbeError",
+  { reason: Schema.Literals(["unavailable", "changed", "timeout"]) },
+) {}
+
+export const AcpLoadConfigurationInput = Schema.StructWithRest(
+  Schema.Struct({ instanceId: ProviderInstanceId, revision: Revision }),
+  [ExtraFields],
+).check(
+  Schema.makeFilter((input) =>
+    Object.keys(input).every((key) => key === "instanceId" || key === "revision"),
+  ),
+);
+export const AcpLoadConfigurationResult = Schema.Struct({
+  outcome: Schema.Literals([
+    "loaded",
+    "auth_required",
+    "busy",
+    "changed",
+    "unprepared",
+    "failed",
+    "timeout",
+  ]),
+  cleanup: Schema.Literals(["unneeded", "deleted", "unconfirmed"]),
+});
+export type AcpLoadConfigurationInput = typeof AcpLoadConfigurationInput.Type;
+export type AcpLoadConfigurationResult = typeof AcpLoadConfigurationResult.Type;
 
 const ACP_REGISTRY_CDN_HOSTNAME = "cdn.agentclientprotocol.com";
 const ACP_REGISTRY_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;

@@ -86,6 +86,7 @@ import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
 import { ProviderStatusDot } from "./ProviderStatusDot.tsx";
+import { AcpCapabilitiesSection } from "./AcpCapabilitiesSection.tsx";
 import { ProviderAccount, ProviderSignInKeySection } from "./ProvidersScreen.tsx";
 import { ProviderUsageAccess } from "./ProviderUsageAccess.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
@@ -398,6 +399,14 @@ function ProviderDetail(props: {
       disabled={disabled}
       onApply={(next) => void saveNow(next)}
     />,
+    row.driver === "acpRegistry" ? (
+      <AcpCapabilitiesSection
+        key="acp-capabilities"
+        environmentId={environmentId}
+        instanceId={instanceId}
+        locked={locked}
+      />
+    ) : null,
     provider?.nativeSessions?.canList === true ? (
       <GroupedSection key="sessions">
         <GroupedRow
