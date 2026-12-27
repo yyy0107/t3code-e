@@ -32,6 +32,7 @@ export type RelayEnvironmentAvailability = "checking" | "online" | "offline" | "
 export interface RelayDiscoveredEnvironment {
   readonly environment: RelayClientEnvironmentRecord;
   readonly availability: RelayEnvironmentAvailability;
+  readonly latencyMs?: number | null;
   readonly status: Option.Option<RelayEnvironmentStatusResponse>;
   readonly error: Option.Option<ConnectionAttemptError>;
 }
@@ -183,6 +184,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     clerkToken: string,
     environment: RelayClientEnvironmentRecord,
   ) {
+    const startedAtMs = yield* Clock.currentTimeMillis;
     const result = yield* relay
       .getEnvironmentStatus({
         clerkToken,
@@ -194,6 +196,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         Effect.flatMap((status) => validateStatus(environment, status)),
         Effect.result,
       );
+    const measuredLatencyMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
 
     if (result._tag === "Success") {
       if (result.success.status === "offline") {
@@ -216,11 +219,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         yield* clearOfflineReport(environment.environmentId);
       }
       const live = result.success.descriptor;
+      const latencyMs =
+        result.success.status === "online" ? (result.success.latencyMs ?? measuredLatencyMs) : null;
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
         ...current,
         // T3 Connect keeps the name from the last link; the host's signed answer has its current one.
         environment: live === undefined ? environment : { ...environment, label: live.label },
         availability: result.success.status,
+        latencyMs,
         status: Option.some(result.success),
         error: Option.none(),
       }));
@@ -231,6 +237,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     yield* updateEnvironment(generation, environment.environmentId, (current) => ({
       ...current,
       availability: "error",
+      latencyMs: null,
       error: Option.some(result.failure),
     }));
   });
@@ -330,6 +337,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         next.set(environment.environmentId, {
           environment,
           availability: "checking",
+          latencyMs: null,
           status: Option.none(),
           error: Option.none(),
         });

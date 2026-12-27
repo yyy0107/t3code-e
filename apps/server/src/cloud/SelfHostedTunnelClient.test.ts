@@ -12,6 +12,13 @@ import {
   SELF_HOSTED_TUNNEL_SECRET_HEADER,
   dpopRequestUrl,
 } from "../requestUrl.ts";
+import {
+  parseLinuxTemperatureMillidegrees,
+  parseWindowsTemperatureOutput,
+  selectDarwinHidTemperature,
+  selectLinuxSensorTemperature,
+} from "../resourceTelemetry/HostTemperature.ts";
+import { buildHostRelayMetrics } from "./HostRelayMetrics.ts";
 import { SelfHostedTunnelClient } from "./SelfHostedTunnelClient.ts";
 
 // Import the real self-hosted relay server to test the tunnel end-to-end.
@@ -139,14 +146,32 @@ describe("SelfHostedTunnelClient", () => {
       const connectedPromise = new Promise<void>((resolve) => {
         resolveConnected = resolve;
       });
+      const sampleMetrics = {
+        sampledAt: "2026-12-27T04:00:00.000Z",
+        cpuPercent: 24.5,
+        cpuTemperatureC: 58.2,
+        memoryUsedBytes: 8 * 1024 ** 3,
+        memoryTotalBytes: 16 * 1024 ** 3,
+        diskUsedBytes: 200 * 1024 ** 3,
+        diskTotalBytes: 500 * 1024 ** 3,
+      };
+      let resolveMetricsSent!: () => void;
+      const metricsSentPromise = new Promise<void>((resolve) => {
+        resolveMetricsSent = resolve;
+      });
       tunnelClient = new SelfHostedTunnelClient({
         relayUrl: relayOrigin,
         connectorToken: linkBody.endpointRuntime.connectorToken,
         localOrigin: `http://127.0.0.1:${localPort}`,
+        readHostMetrics: async () => {
+          resolveMetricsSent();
+          return sampleMetrics;
+        },
         onConnected: () => resolveConnected(),
       });
       tunnelClient.start();
       await connectedPromise;
+      await metricsSentPromise;
 
       const res = await fetch(`${linkBody.endpoint.httpBaseUrl}/hello?x=1`, {
         method: "POST",
@@ -161,6 +186,18 @@ describe("SelfHostedTunnelClient", () => {
       });
       expect(capturedSecret).toBe(SELF_HOSTED_TUNNEL_SECRET);
       expect(capturedPrefix).toBe(`/v1/t/${envId}`);
+
+      const listRes = await fetch(`${relayOrigin}/v1/environments`, {
+        headers: { Authorization: `Bearer ${loginBody.accessToken}` },
+      });
+      const listBody = (await listRes.json()) as {
+        environments: ReadonlyArray<{
+          environmentId: string;
+          metrics?: typeof sampleMetrics | null;
+        }>;
+      };
+      const listedEnv = listBody.environments.find((e) => e.environmentId === envId);
+      expect(listedEnv?.metrics).toEqual(sampleMetrics);
     } finally {
       tunnelClient?.stop();
       await new Promise<void>((resolve) => localServer.close(() => resolve()));
@@ -192,5 +229,49 @@ describe("SelfHostedTunnelClient", () => {
       },
     );
     expect(Option.getOrNull(dpopRequestUrl(forged))?.href).toBe("http://47.100.0.130/oauth/token");
+  });
+
+  it("selects CPU temperatures across platforms and builds relay metrics snapshot", () => {
+    expect(
+      selectDarwinHidTemperature([
+        { name: "NAND CH0 temp", celsius: 45 },
+        { name: "PMU tdie0", celsius: 66 },
+        { name: "PMU tdie1", celsius: 70 },
+        { name: "PMU2 tdie1", celsius: 44 },
+      ]),
+    ).toBe(68);
+    expect(parseLinuxTemperatureMillidegrees("54250\n")).toBe(54.3);
+    expect(
+      selectLinuxSensorTemperature([
+        { name: "nvme", celsius: 42 },
+        { name: "coretemp", label: "Package id 0", celsius: 61.5 },
+        { name: "coretemp", label: "Core 0", celsius: 58 },
+      ]),
+    ).toBe(61.5);
+    expect(parseWindowsTemperatureOutput("0\n49.4\n56.8\n")).toBe(56.8);
+
+    const GiB = 1024 ** 3;
+    expect(
+      buildHostRelayMetrics(
+        {
+          sampledAt: Date.parse("2026-12-27T04:00:00.000Z"),
+          cpuUtilization: 0.3126,
+          cpuCount: 10,
+          availableMemoryBytes: 6 * GiB,
+          totalMemoryBytes: 16 * GiB,
+          diskFreeBytes: 300 * GiB,
+          diskTotalBytes: 500 * GiB,
+        },
+        62.4,
+      ),
+    ).toEqual({
+      sampledAt: "2026-12-27T04:00:00.000Z",
+      cpuPercent: 31.3,
+      cpuTemperatureC: 62.4,
+      memoryUsedBytes: 10 * GiB,
+      memoryTotalBytes: 16 * GiB,
+      diskUsedBytes: 200 * GiB,
+      diskTotalBytes: 500 * GiB,
+    });
   });
 });

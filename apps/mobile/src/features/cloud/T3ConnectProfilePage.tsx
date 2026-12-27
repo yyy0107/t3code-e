@@ -1,4 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  formatRelayEnvironmentHealthLines,
+  resolveRelayEnvironmentHealth,
+  type RelayEnvironmentHealthState,
+} from "@t3tools/client-runtime/relay";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
@@ -18,9 +24,14 @@ import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
+import { useNowMinuteMs } from "../../lib/clock";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  ConnectionStatusDot,
+  type ConnectionStatusDotState,
+} from "../connection/ConnectionStatusDot";
 import { HostRequestsSection } from "./HostRequestsSection";
 import {
   deregisterManagedRelayEnvironmentCommand,
@@ -68,16 +79,34 @@ function confirmDeregister(
   });
 }
 
+function healthDotState(state: RelayEnvironmentHealthState): ConnectionStatusDotState {
+  switch (state) {
+    case "online":
+      return "connected";
+    case "checking":
+      return "connecting";
+    case "offline":
+      return "offline";
+    case "unknown":
+      return "available";
+  }
+}
+
 export function T3ConnectProfilePage() {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const nowMs = useNowMinuteMs();
   const environmentsState = useManagedRelayEnvironments();
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const hostRequests = useManagedRelayHostRequests();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
+    reportFailure: false,
+  });
+  const refreshRelayStatus = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
@@ -172,10 +201,13 @@ Trace ID: ${{ traceId }}`
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={
         <RefreshControl
-          refreshing={environmentsState.isPending && environmentsState.data !== null}
+          refreshing={
+            (environmentsState.isPending || discovery.refreshing) && environmentsState.data !== null
+          }
           onRefresh={() => {
             environmentsState.refresh();
             hostRequests.refresh();
+            void refreshRelayStatus();
           }}
         />
       }
@@ -206,47 +238,68 @@ Trace ID: ${{ traceId }}`
           </Text>
         </View>
       ) : environments.length > 0 ? (
-        environments.map((environment) => (
-          <ClerkRow
-            key={environment.environmentId}
-            title={environment.label}
-            subtitle={`${linkedAtLabel(environment.linkedAt, locale, m)} · ${endpointLabel(environment, m)}`}
-            accessory={
-              deregisteringEnvironmentId === environment.environmentId ? (
-                <AppActivityIndicator
-                  colorClassName={"accent-clerk-foreground-muted"}
-                  size="small"
+        environments.map((environment) => {
+          const health = resolveRelayEnvironmentHealth(
+            environment,
+            discovery.environments.get(environment.environmentId),
+          );
+          const healthLines = formatRelayEnvironmentHealthLines(health, {
+            locale,
+            nowMs,
+            resolve: m,
+          });
+          return (
+            <ClerkRow
+              key={environment.environmentId}
+              title={environment.label}
+              statusDot={
+                <ConnectionStatusDot
+                  state={healthDotState(health.state)}
+                  pulse={health.state === "checking"}
+                  size={8}
                 />
-              ) : (
-                <View pointerEvents={deregisteringEnvironmentId === null ? "auto" : "none"}>
-                  <Menu
-                    actions={environmentMenuActions}
-                    isAnchoredToRight
-                    onPressAction={() =>
-                      confirmDeregister(m, environment, () => void handleDeregister(environment))
-                    }
-                  >
-                    <Pressable
-                      accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}
-                      accessibilityRole="button"
-                      disabled={deregisteringEnvironmentId !== null}
-                      className="size-[30px] items-center justify-center active:opacity-60 disabled:opacity-50"
+              }
+              subtitle={[
+                ...healthLines,
+                `${linkedAtLabel(environment.linkedAt, locale, m)} · ${endpointLabel(environment, m)}`,
+              ].join("\n")}
+              accessory={
+                deregisteringEnvironmentId === environment.environmentId ? (
+                  <AppActivityIndicator
+                    colorClassName={"accent-clerk-foreground-muted"}
+                    size="small"
+                  />
+                ) : (
+                  <View pointerEvents={deregisteringEnvironmentId === null ? "auto" : "none"}>
+                    <Menu
+                      actions={environmentMenuActions}
+                      isAnchoredToRight
+                      onPressAction={() =>
+                        confirmDeregister(m, environment, () => void handleDeregister(environment))
+                      }
                     >
-                      <View className="rotate-90">
-                        <SymbolView
-                          name="ellipsis"
-                          size={18}
-                          tintColorClassName={"accent-clerk-foreground-muted"}
-                          type="monochrome"
-                        />
-                      </View>
-                    </Pressable>
-                  </Menu>
-                </View>
-              )
-            }
-          />
-        ))
+                      <Pressable
+                        accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}
+                        accessibilityRole="button"
+                        disabled={deregisteringEnvironmentId !== null}
+                        className="size-[30px] items-center justify-center active:opacity-60 disabled:opacity-50"
+                      >
+                        <View className="rotate-90">
+                          <SymbolView
+                            name="ellipsis"
+                            size={18}
+                            tintColorClassName={"accent-clerk-foreground-muted"}
+                            type="monochrome"
+                          />
+                        </View>
+                      </Pressable>
+                    </Menu>
+                  </View>
+                )
+              }
+            />
+          );
+        })
       ) : (
         <ClerkRow
           title={gt`No servers registered`}
@@ -271,6 +324,7 @@ function ClerkSectionHeader(props: { readonly children: string }) {
 
 function ClerkRow(props: {
   readonly title: string;
+  readonly statusDot?: ReactNode;
   readonly subtitle: string;
   readonly accessory?: ReactNode;
 }) {
@@ -280,10 +334,13 @@ function ClerkRow(props: {
       className="flex-row items-center gap-3 border-b border-clerk-border px-6 py-4"
     >
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="min-h-[22px] text-base text-clerk-foreground" numberOfLines={1}>
-          {props.title}
-        </Text>
-        <Text className="min-h-5 text-sm text-clerk-foreground-muted" numberOfLines={2}>
+        <View className="flex-row items-center gap-1.5">
+          {props.statusDot}
+          <Text className="min-h-[22px] flex-1 text-base text-clerk-foreground" numberOfLines={1}>
+            {props.title}
+          </Text>
+        </View>
+        <Text className="min-h-5 text-sm text-clerk-foreground-muted" numberOfLines={6}>
           {props.subtitle}
         </Text>
       </View>

@@ -408,36 +408,90 @@ function filterResponseHeaders(headers) {
   return out;
 }
 
+function normalizeFiniteRange(value, min, max, decimals = 1) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    return null;
+  }
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function normalizeNonNegativeInt(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return Math.round(value);
+}
+
+export function sanitizeHostMetrics(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const cpuPercent = normalizeFiniteRange(raw.cpuPercent, 0, 100, 1);
+  const cpuTemperatureC = normalizeFiniteRange(raw.cpuTemperatureC, 0, 150, 1);
+  const memoryTotalBytes = normalizeNonNegativeInt(raw.memoryTotalBytes);
+  const rawMemoryUsed = normalizeNonNegativeInt(raw.memoryUsedBytes);
+  const memoryUsedBytes =
+    memoryTotalBytes !== null && memoryTotalBytes > 0 && rawMemoryUsed !== null
+      ? Math.min(memoryTotalBytes, rawMemoryUsed)
+      : null;
+  const diskTotalBytes = normalizeNonNegativeInt(raw.diskTotalBytes);
+  const rawDiskUsed = normalizeNonNegativeInt(raw.diskUsedBytes);
+  const diskUsedBytes =
+    diskTotalBytes !== null && diskTotalBytes > 0 && rawDiskUsed !== null
+      ? Math.min(diskTotalBytes, rawDiskUsed)
+      : null;
+  const hasAny =
+    cpuPercent !== null ||
+    cpuTemperatureC !== null ||
+    (memoryUsedBytes !== null && memoryTotalBytes !== null) ||
+    (diskUsedBytes !== null && diskTotalBytes !== null);
+  if (!hasAny) return null;
+  const sampledAt =
+    typeof raw.sampledAt === "string" && !Number.isNaN(Date.parse(raw.sampledAt))
+      ? raw.sampledAt
+      : new Date().toISOString();
+  return {
+    sampledAt,
+    cpuPercent,
+    cpuTemperatureC,
+    memoryUsedBytes,
+    memoryTotalBytes: memoryUsedBytes !== null ? memoryTotalBytes : null,
+    diskUsedBytes,
+    diskTotalBytes: diskUsedBytes !== null ? diskTotalBytes : null,
+  };
+}
+
 class HostTunnel {
   constructor(environmentId, ws, onClose) {
     this.environmentId = environmentId;
     this.ws = ws;
     this.onClose = onClose;
     this.connectedAt = new Date().toISOString();
+    this.latencyMs = null;
+    this.lastPongAt = null;
+    this.pingSentAt = null;
+    this.metrics = null;
     this.httpStreams = new Map();
     this.wsStreams = new Map();
     this.nextStreamId = 1;
     this.closed = false;
     this.awaitingPong = false;
 
+    this.initialPingTimer = setTimeout(() => {
+      this.initialPingTimer = null;
+      this.#sendPing();
+    }, 0);
+    if (typeof this.initialPingTimer.unref === "function") this.initialPingTimer.unref();
+
     this.pingTimer = setInterval(() => {
-      if (this.closed) return;
-      if (this.awaitingPong) {
-        this.close(1001, "heartbeat_timeout");
-        return;
-      }
-      this.awaitingPong = true;
-      this.ws.ping();
-      this.pongTimer = setTimeout(() => {
-        if (this.awaitingPong && !this.closed) {
-          this.close(1001, "heartbeat_timeout");
-        }
-      }, HEARTBEAT_TIMEOUT_MS);
+      this.#sendPing();
     }, HEARTBEAT_INTERVAL_MS);
     if (typeof this.pingTimer.unref === "function") this.pingTimer.unref();
 
     ws.on("pong", () => {
       this.awaitingPong = false;
+      if (this.pingSentAt !== null) {
+        this.latencyMs = Math.max(0, Date.now() - this.pingSentAt);
+        this.pingSentAt = null;
+      }
+      this.lastPongAt = new Date().toISOString();
       if (this.pongTimer) {
         clearTimeout(this.pongTimer);
         this.pongTimer = null;
@@ -475,9 +529,30 @@ class HostTunnel {
     this.#cleanup();
   }
 
+  #sendPing() {
+    if (this.closed) return;
+    if (this.awaitingPong) {
+      this.close(1001, "heartbeat_timeout");
+      return;
+    }
+    this.awaitingPong = true;
+    this.pingSentAt = Date.now();
+    this.ws.ping();
+    this.pongTimer = setTimeout(() => {
+      if (this.awaitingPong && !this.closed) {
+        this.close(1001, "heartbeat_timeout");
+      }
+    }, HEARTBEAT_TIMEOUT_MS);
+    if (typeof this.pongTimer.unref === "function") this.pongTimer.unref();
+  }
+
   #cleanup() {
     if (this.closed) return;
     this.closed = true;
+    if (this.initialPingTimer) {
+      clearTimeout(this.initialPingTimer);
+      this.initialPingTimer = null;
+    }
     clearInterval(this.pingTimer);
     if (this.pongTimer) {
       clearTimeout(this.pongTimer);
@@ -497,6 +572,13 @@ class HostTunnel {
   #handlePacket(header, payload) {
     const id = header.id;
     switch (header.t) {
+      case "host_metrics": {
+        const sanitized = sanitizeHostMetrics(header.metrics);
+        if (sanitized !== null) {
+          this.metrics = sanitized;
+        }
+        break;
+      }
       case "http_res_start": {
         const stream = this.httpStreams.get(id);
         if (stream) stream.onStart(header.status, header.headers || {}, payload);
@@ -863,10 +945,11 @@ export class TunnelRegistry {
 
     const existing = this.hosts.get(environmentId);
     const tunnel = new HostTunnel(environmentId, ws, (closedTunnel) => {
-      if (this.hosts.get(environmentId) === closedTunnel) {
+      const isCurrent = this.hosts.get(environmentId) === closedTunnel;
+      if (isCurrent) {
         this.hosts.delete(environmentId);
       }
-      if (onClose) onClose(closedTunnel);
+      if (onClose) onClose(closedTunnel, { replaced: !isCurrent });
     });
     this.hosts.set(environmentId, tunnel);
     if (existing) {

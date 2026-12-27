@@ -1533,6 +1533,10 @@ NodeTest.test(
       // Wire mock host tunnel forwarding to localHostServer
       const activeLocalReqs = new Map();
       const activeLocalWs = new Map();
+      tunnelSocket.on("close", () => {
+        for (const ws of activeLocalWs.values()) ws.close();
+        activeLocalWs.clear();
+      });
       tunnelSocket.on("message", (payload) => {
         const packet = decodeTunnelPacket(payload);
         if (!packet) return;
@@ -1628,6 +1632,24 @@ NodeTest.test(
         }
       });
 
+      // 3b. Push host resource metrics over the tunnel and verify relay exposes them
+      const reportedMetrics = {
+        sampledAt: "2026-12-27T04:10:00.000Z",
+        cpuPercent: 21.5,
+        cpuTemperatureC: 52.3,
+        memoryUsedBytes: 8_589_934_592,
+        memoryTotalBytes: 17_179_869_184,
+        diskUsedBytes: 214_748_364_800,
+        diskTotalBytes: 536_870_912_000,
+      };
+      const hostTunnel = relay.tunnels.getHost(envId);
+      NodeAssert.ok(hostTunnel);
+      const metricsReceived = new Promise((resolve) => {
+        hostTunnel.ws.on("message", () => resolve());
+      });
+      tunnelSocket.sendBinary(encodeTunnelPacket({ t: "host_metrics", metrics: reportedMetrics }));
+      await metricsReceived;
+
       // 4. Status & connect (mint) succeed over the reverse tunnel!
       const onlineStatusRes = await fetch(offlineStatusUrl, {
         method: "POST",
@@ -1643,7 +1665,26 @@ NodeTest.test(
       NodeAssert.equal(onlineStatusRes.status, 200);
       const onlineStatus = await onlineStatusRes.json();
       NodeAssert.equal(onlineStatus.status, "online");
+      NodeAssert.equal(typeof onlineStatus.latencyMs, "number");
+      NodeAssert.equal(typeof onlineStatus.onlineSince, "string");
+      NodeAssert.equal(onlineStatus.offlineSince, null);
+      NodeAssert.equal(typeof onlineStatus.lastSeenAt, "string");
+      NodeAssert.deepEqual(onlineStatus.metrics, reportedMetrics);
       NodeAssert.equal(onlineStatus.descriptor.label, "Windows PC");
+
+      const onlineListRes = await fetch(`${origin}/v1/environments`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      NodeAssert.equal(onlineListRes.status, 200);
+      const onlineListed = (await onlineListRes.json()).environments.find(
+        (e) => e.environmentId === envId,
+      );
+      NodeAssert.equal(onlineListed.status, "online");
+      NodeAssert.equal(onlineListed.onlineSince, onlineStatus.onlineSince);
+      NodeAssert.equal(onlineListed.offlineSince, null);
+      NodeAssert.equal(typeof onlineListed.lastSeenAt, "string");
+      NodeAssert.deepEqual(onlineListed.metrics, reportedMetrics);
+      NodeAssert.ok(onlineListed.latencyMs === null || typeof onlineListed.latencyMs === "number");
 
       const connectUrl = `${origin}/v1/environments/${envId}/connect`;
       const connectRes = await fetch(connectUrl, {
@@ -1690,7 +1731,28 @@ NodeTest.test(
       });
       NodeAssert.equal(wsReply, "echo:ping-from-mac");
 
-      // 7. Recovery endpoint returns ready while linked, and 401 after unlink
+      // 7. Disconnecting the tunnel marks the environment offline with an offlineSince timestamp
+      const tunnelClosed = new Promise((resolve) => {
+        hostTunnel.ws.on("close", () => resolve());
+      });
+      tunnelSocket.close();
+      tunnelSocket = null;
+      await tunnelClosed;
+      const offlineListRes = await fetch(`${origin}/v1/environments`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      NodeAssert.equal(offlineListRes.status, 200);
+      const offlineListed = (await offlineListRes.json()).environments.find(
+        (e) => e.environmentId === envId,
+      );
+      NodeAssert.equal(offlineListed.status, "offline");
+      NodeAssert.equal(offlineListed.latencyMs, null);
+      NodeAssert.equal(offlineListed.onlineSince, null);
+      NodeAssert.equal(offlineListed.metrics, null);
+      NodeAssert.equal(typeof offlineListed.offlineSince, "string");
+      NodeAssert.equal(typeof offlineListed.lastSeenAt, "string");
+
+      // 8. Recovery endpoint returns ready while linked, and 401 after unlink
       const recRes = await fetch(`${origin}/v1/environments/${envId}/tunnel/recovery`, {
         method: "POST",
         headers: { Authorization: `Bearer ${linkBody.environmentCredential}` },

@@ -28,6 +28,16 @@ export interface OverviewResponse {
   counts: OverviewCounts;
 }
 
+export interface HostMetrics {
+  sampledAt: string;
+  cpuPercent: number | null;
+  cpuTemperatureC?: number | null;
+  memoryUsedBytes: number | null;
+  memoryTotalBytes: number | null;
+  diskUsedBytes?: number | null;
+  diskTotalBytes?: number | null;
+}
+
 export interface EnvironmentItem {
   environmentId: string;
   label: string;
@@ -36,6 +46,12 @@ export interface EnvironmentItem {
   providerKind: string;
   linkedAt: string | number | null;
   updatedAt: string | number | null;
+  lastSeenAt?: string | null;
+  onlineSince?: string | null;
+  offlineSince?: string | null;
+  tunnelConnected?: boolean;
+  latencyMs?: number | null;
+  metrics?: HostMetrics | null;
   holdWebhooksWhileOffline: boolean;
   liveActivitiesEnabled: boolean;
 }
@@ -45,6 +61,7 @@ export interface ProbeResult {
   status: "online" | "offline";
   latencyMs: number | null;
   checkedAt: string | number;
+  metrics?: HostMetrics | null;
   error?: string | null;
   endpointFailure?: string | null;
 }

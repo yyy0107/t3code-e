@@ -1,9 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  formatRelayEnvironmentHealthLines,
   managedRelaySessionAtom,
   normalizeSelfHostedRelayInput,
   readManagedRelaySnapshotState,
+  resolveRelayEnvironmentHealth,
+  type RelayEnvironmentHealthState,
 } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
@@ -16,11 +19,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { createStackNavigator, NavigationContainer } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
 import {
   changeSelfHostedAccountToken,
@@ -39,8 +43,10 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
 import { FieldRow, Note } from "./controls.tsx";
+import { phaseColor } from "./environmentStatus.ts";
 import { accountSheetOpenAtom } from "./T3ConnectProfilePage.tsx";
 
 type AccountModalRoutes = { SelfHostedAccount: undefined };
@@ -55,12 +61,28 @@ function closeAccountSheet(): void {
   appAtomRegistry.set(accountSheetOpenAtom, false);
 }
 
+function healthPhase(state: RelayEnvironmentHealthState) {
+  switch (state) {
+    case "online":
+      return "connected" as const;
+    case "checking":
+      return "connecting" as const;
+    case "offline":
+      return "offline" as const;
+    case "unknown":
+      return "available" as const;
+  }
+}
+
 function SelfHostedAccountContent() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const nowMs = useNowMinuteMs();
   const account = useAtomValue(cloudAccountAtom);
   const activeRelayUrl = useAtomValue(selfHostedRelayUrlAtom);
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const envsResult = useAtomValue(
     accountId === null ? EMPTY_ENVS_ATOM : managedRelayQueries.environmentsAtom(accountId),
   );
@@ -223,27 +245,34 @@ function SelfHostedAccountContent() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
+        itemStyle="standard"
         title={{ text: m(msg("T3 Connect")) }}
-        actions={{
-          items: [{ id: "close", title: m(msg("Done")), systemImage: "xmark" }],
-          onSelect: () => closeAccountSheet(),
-        }}
+        {...(Platform.OS === "android"
+          ? {
+              actions: {
+                items: [{ id: "close", title: m(msg("Done")), systemImage: "xmark" }],
+                onSelect: () => closeAccountSheet(),
+              },
+            }
+          : {})}
       />
       <ScrollPage
+        lazy
         gap={24}
         paddingTop={12}
         paddingBottom={36}
         paddingHorizontal={16}
-        background={theme.screen}
+        background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
         refreshControl={
           accountId !== null
             ? {
-                refreshing: envsState.isPending && envsState.data !== null,
+                refreshing:
+                  (envsState.isPending || discovery.refreshing) && envsState.data !== null,
                 onRefresh: () => {
                   managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
                   void runAtomCommand(
                     appAtomRegistry,
-                    relayEnvironmentDiscovery.refreshAfterMutation,
+                    relayEnvironmentDiscovery.refresh,
                     undefined,
                   );
                 },
@@ -253,7 +282,7 @@ function SelfHostedAccountContent() {
       >
         {account === null ? (
           <>
-            <GroupedSection title={m(msg("Relay Server"))}>
+            <GroupedSection key="sign-in" title={m(msg("Relay Server"))}>
               <FieldRow
                 label={m(msg("Server Address"))}
                 placeholder="http://47.100.0.130:8787"
@@ -277,8 +306,13 @@ function SelfHostedAccountContent() {
                 }}
               />
             </GroupedSection>
-            {signInError !== null ? <Note tone="danger">{signInError}</Note> : null}
+            {signInError !== null ? (
+              <Note key="sign-in-error" tone="danger">
+                {signInError}
+              </Note>
+            ) : null}
             <Button
+              key="sign-in-button"
               label={signingIn ? m(msg("Signing in…")) : m(msg("Sign in"))}
               tone="primary"
               fullWidth
@@ -288,7 +322,7 @@ function SelfHostedAccountContent() {
           </>
         ) : (
           <>
-            <GroupedSection title={m(msg("Relay Server"))}>
+            <GroupedSection key="relay-server" title={m(msg("Relay Server"))}>
               <GroupedRow
                 icon="server.rack"
                 title={m(msg("Relay Server"))}
@@ -307,7 +341,12 @@ function SelfHostedAccountContent() {
             </GroupedSection>
 
             {tokenSuccess !== null ? (
-              <Text fontSize={14} color={theme.primaryText} layout={{ paddingLeft: 4 }}>
+              <Text
+                key="token-success"
+                fontSize={14}
+                color={theme.primaryText}
+                layout={{ paddingLeft: 4 }}
+              >
                 {tokenSuccess}
               </Text>
             ) : null}
@@ -360,7 +399,7 @@ function SelfHostedAccountContent() {
               </View>
             ) : null}
 
-            <GroupedSection title={m(msg("Registered servers"))}>
+            <GroupedSection key="registered-servers" title={m(msg("Registered servers"))}>
               {envsState.error !== null ? (
                 <GroupedRow
                   icon="exclamationmark.triangle"
@@ -389,24 +428,43 @@ function SelfHostedAccountContent() {
                   }
                 />
               ) : (
-                environments.map((env) => (
-                  <GroupedRow
-                    key={env.environmentId}
-                    icon="desktopcomputer"
-                    title={env.label}
-                    subtitle={env.endpoint.httpBaseUrl}
-                    detail={
-                      deregisteringId === env.environmentId
-                        ? m(msg("Deregistering…"))
-                        : m(msg("Deregister"))
-                    }
-                    onPress={() => void handleDeregister(env)}
-                  />
-                ))
+                environments.map((env) => {
+                  const health = resolveRelayEnvironmentHealth(
+                    env,
+                    discovery.environments.get(env.environmentId),
+                  );
+                  const healthLines = formatRelayEnvironmentHealthLines(health, {
+                    locale,
+                    nowMs,
+                    resolve: m,
+                  });
+                  const endpointText =
+                    env.endpoint.providerKind === "cloudflare_tunnel" ||
+                    env.endpoint.providerKind === "t3_relay"
+                      ? m(msg("Managed tunnel"))
+                      : env.endpoint.httpBaseUrl;
+                  return (
+                    <GroupedRow
+                      key={env.environmentId}
+                      icon="desktopcomputer"
+                      iconColor={phaseColor(theme, healthPhase(health.state))}
+                      title={env.label}
+                      subtitle={[...healthLines, endpointText].join("\n")}
+                      subtitleLines={6}
+                      detail={
+                        deregisteringId === env.environmentId
+                          ? m(msg("Deregistering…"))
+                          : m(msg("Deregister"))
+                      }
+                      onPress={() => void handleDeregister(env)}
+                    />
+                  );
+                })
               )}
             </GroupedSection>
 
             <Button
+              key="sign-out"
               label={signingOut ? m(msg("Signing out…")) : m(msg("Sign out"))}
               tone="danger"
               fullWidth
@@ -421,16 +479,17 @@ function SelfHostedAccountContent() {
 }
 
 export function SelfHostedAccountCoordinator() {
+  const m = useMessages();
   const open = useAtomValue(accountSheetOpenAtom);
   if (!IS_SELF_HOSTED_AUTH || !open) return null;
   return (
-    <PresentedGroup presentation="fullScreenModal" detents={[]} onDismiss={closeAccountSheet}>
+    <PresentedGroup presentation="formSheet" detents={[1]} onDismiss={closeAccountSheet}>
       <NavigationContainer>
         <Stack.Navigator initialRouteName="SelfHostedAccount">
           <Stack.Screen
             name="SelfHostedAccount"
             component={SelfHostedAccountContent}
-            options={{ headerShown: false }}
+            options={{ title: m(msg("T3 Connect")) }}
           />
         </Stack.Navigator>
       </NavigationContainer>

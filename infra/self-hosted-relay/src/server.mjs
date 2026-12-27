@@ -14,7 +14,7 @@ import {
 } from "./crypto.mjs";
 import { createAuthLockoutGuard, resolveAuthLockoutConfig } from "./auth-lockout.mjs";
 import { RelayStore } from "./store.mjs";
-import { TunnelRegistry, rejectUpgrade } from "./tunnel.mjs";
+import { TunnelRegistry, rejectUpgrade, sanitizeHostMetrics } from "./tunnel.mjs";
 
 const USER_ACCESS_TOKEN_TYP = "t3-self-auth+jwt";
 const RELEASE_DOWNLOAD_TOKEN_TYP = "t3-release-download+jwt";
@@ -545,6 +545,7 @@ export function createSelfHostedRelayServer(options = {}) {
   const store = new RelayStore(dbPath, { now: options.now });
   const lockoutConfig = resolveAuthLockoutConfig(options);
   const tunnels = new TunnelRegistry();
+  const hostMetricsByEnv = new Map();
   const agentActivities = new Map();
   const nowMs = typeof options.now === "function" ? options.now : () => Date.now();
   const mintKeys = store.getOrCreateMintKeyPair();
@@ -1244,10 +1245,25 @@ export function createSelfHostedRelayServer(options = {}) {
         const principal = requireAdminApiPrincipal(req, res);
         if (!principal) return;
         sendJson(res, 200, {
-          environments: store.listEnvironmentsDetailed().map((env) => ({
-            ...env,
-            tunnelConnected: tunnels.hasHost(env.environmentId),
-          })),
+          environments: store.listEnvironmentsDetailed().map((env) => {
+            const hostTunnel = tunnels.getHost(env.environmentId);
+            const metrics = hostTunnel
+              ? (hostTunnel.metrics ?? hostMetricsByEnv.get(env.environmentId) ?? null)
+              : env.providerKind === "t3_relay"
+                ? null
+                : (hostMetricsByEnv.get(env.environmentId) ?? null);
+            return {
+              ...env,
+              tunnelConnected: hostTunnel !== null,
+              latencyMs: hostTunnel?.latencyMs ?? null,
+              lastSeenAt: hostTunnel
+                ? (hostTunnel.lastPongAt ?? hostTunnel.connectedAt)
+                : env.lastSeenAt,
+              onlineSince: hostTunnel ? (env.onlineSince ?? hostTunnel.connectedAt) : null,
+              offlineSince: hostTunnel ? null : env.offlineSince,
+              metrics,
+            };
+          }),
         });
         return;
       }
@@ -1293,6 +1309,8 @@ export function createSelfHostedRelayServer(options = {}) {
           const latencyMs = Date.now() - startedAt;
           if (!resp.ok || !resp.json || typeof resp.json.proof !== "string") {
             const checkedAt = new Date().toISOString();
+            hostMetricsByEnv.delete(environmentId);
+            store.markEnvironmentOffline(environmentId, checkedAt, { updateLastSeen: false });
             recordAudit({
               category: "connect",
               event: "status",
@@ -1306,6 +1324,7 @@ export function createSelfHostedRelayServer(options = {}) {
               status: "offline",
               latencyMs,
               checkedAt,
+              metrics: null,
               error: `Environment health returned HTTP ${resp.status}`,
               endpointFailure: "origin_unreachable",
             });
@@ -1327,6 +1346,16 @@ export function createSelfHostedRelayServer(options = {}) {
             throw new Error("Health proof mismatch");
           }
           const checkedAt = resp.json.checkedAt || new Date().toISOString();
+          const hostTunnel =
+            link.providerKind === "t3_relay" ? tunnels.getHost(environmentId) : null;
+          const probedMetrics = sanitizeHostMetrics(resp.json.metrics);
+          if (probedMetrics !== null) {
+            hostMetricsByEnv.set(environmentId, probedMetrics);
+            if (hostTunnel) hostTunnel.metrics = probedMetrics;
+          }
+          const metrics =
+            probedMetrics ?? hostTunnel?.metrics ?? hostMetricsByEnv.get(environmentId) ?? null;
+          store.markEnvironmentOnline(environmentId, checkedAt);
           recordAudit({
             category: "connect",
             event: "status",
@@ -1340,12 +1369,15 @@ export function createSelfHostedRelayServer(options = {}) {
             status: "online",
             latencyMs,
             checkedAt,
+            metrics,
             ...(resp.json.descriptor ? { descriptor: resp.json.descriptor } : {}),
           });
         } catch (err) {
           const latencyMs = Date.now() - startedAt;
           const failure = classifyEndpointError(err);
           const checkedAt = new Date().toISOString();
+          hostMetricsByEnv.delete(environmentId);
+          store.markEnvironmentOffline(environmentId, checkedAt, { updateLastSeen: false });
           recordAudit({
             category: "connect",
             event: "status",
@@ -1359,6 +1391,7 @@ export function createSelfHostedRelayServer(options = {}) {
             status: "offline",
             latencyMs,
             checkedAt,
+            metrics: null,
             error: err?.message || "Could not reach environment",
             endpointFailure: failure,
           });
@@ -1377,6 +1410,7 @@ export function createSelfHostedRelayServer(options = {}) {
           return;
         }
         tunnels.disconnectHost(environmentId, "unlinked");
+        hostMetricsByEnv.delete(environmentId);
         store.deleteEnvironmentLinkById(environmentId);
         recordAudit({
           category: "env",
@@ -2145,7 +2179,33 @@ export function createSelfHostedRelayServer(options = {}) {
         const principal = requireBearer(req, res);
         if (!principal) return;
         sendJson(res, 200, {
-          environments: store.listAllEnvironmentsForRelay(),
+          environments: store.listAllEnvironmentsForRelay().map((env) => {
+            if (env.endpoint.providerKind === "t3_relay") {
+              const hostTunnel = tunnels.getHost(env.environmentId);
+              if (hostTunnel) {
+                return {
+                  ...env,
+                  status: "online",
+                  latencyMs: hostTunnel.latencyMs,
+                  lastSeenAt: hostTunnel.lastPongAt ?? hostTunnel.connectedAt,
+                  onlineSince: env.onlineSince ?? hostTunnel.connectedAt,
+                  offlineSince: null,
+                  metrics: hostTunnel.metrics ?? hostMetricsByEnv.get(env.environmentId) ?? null,
+                };
+              }
+              return {
+                ...env,
+                status: "offline",
+                latencyMs: null,
+                lastSeenAt: env.lastSeenAt,
+                onlineSince: null,
+                offlineSince: env.offlineSince ?? env.lastSeenAt,
+                metrics: null,
+              };
+            }
+            const cachedMetrics = hostMetricsByEnv.get(env.environmentId) ?? null;
+            return cachedMetrics !== null ? { ...env, metrics: cachedMetrics } : env;
+          }),
         });
         return;
       }
@@ -2358,6 +2418,7 @@ export function createSelfHostedRelayServer(options = {}) {
         const environmentId = decodeURIComponent(unlinkMatch[1]);
         const existingLink = store.getEnvironmentLinkById(environmentId);
         tunnels.disconnectHost(environmentId, "unlinked");
+        hostMetricsByEnv.delete(environmentId);
         store.deleteEnvironmentLinkById(environmentId);
         recordAudit({
           category: "env",
@@ -2422,6 +2483,7 @@ export function createSelfHostedRelayServer(options = {}) {
             scope: ["environment:status"],
           },
         });
+        const startedAt = Date.now();
         try {
           const resp = await callLinkedEnvironment(
             link,
@@ -2429,12 +2491,21 @@ export function createSelfHostedRelayServer(options = {}) {
             { proof: healthProof },
             origin,
           );
+          const latencyMs = Math.max(0, Date.now() - startedAt);
           if (!resp.ok || !resp.json || typeof resp.json.proof !== "string") {
+            const checkedAt = new Date().toISOString();
+            hostMetricsByEnv.delete(environmentId);
+            store.markEnvironmentOffline(environmentId, checkedAt, { updateLastSeen: false });
+            const latest = store.getEnvironmentLinkById(environmentId);
             sendJson(res, 200, {
               environmentId,
               endpoint,
               status: "offline",
-              checkedAt: new Date().toISOString(),
+              checkedAt,
+              lastSeenAt: latest?.lastSeenAt ?? null,
+              onlineSince: null,
+              offlineSince: latest?.offlineSince ?? latest?.lastSeenAt ?? checkedAt,
+              metrics: null,
               error: `Environment health returned HTTP ${resp.status}`,
               endpointFailure: "origin_unreachable",
               endpointStatus: resp.status,
@@ -2457,22 +2528,46 @@ export function createSelfHostedRelayServer(options = {}) {
           ) {
             throw new Error("Health proof mismatch");
           }
+          const checkedAt = resp.json.checkedAt || new Date().toISOString();
+          const hostTunnel =
+            link.providerKind === "t3_relay" ? tunnels.getHost(environmentId) : null;
+          const probedMetrics = sanitizeHostMetrics(resp.json.metrics);
+          if (probedMetrics !== null) {
+            hostMetricsByEnv.set(environmentId, probedMetrics);
+            if (hostTunnel) hostTunnel.metrics = probedMetrics;
+          }
+          const metrics =
+            probedMetrics ?? hostTunnel?.metrics ?? hostMetricsByEnv.get(environmentId) ?? null;
+          store.markEnvironmentOnline(environmentId, checkedAt);
+          const latest = store.getEnvironmentLinkById(environmentId);
+          const onlineSince = hostTunnel
+            ? (latest?.onlineSince ?? hostTunnel.connectedAt)
+            : (latest?.onlineSince ?? checkedAt);
           recordAudit({
             category: "connect",
             event: "status",
             outcome: "ok",
             ip,
             target: link.label,
-            detail: `online (${link.httpBaseUrl})`,
+            detail: `online (${latencyMs}ms, ${link.httpBaseUrl})`,
           });
           sendJson(res, 200, {
             environmentId,
             endpoint,
             status: "online",
-            checkedAt: resp.json.checkedAt || new Date().toISOString(),
+            checkedAt,
+            latencyMs,
+            lastSeenAt: checkedAt,
+            onlineSince,
+            offlineSince: null,
+            metrics,
             descriptor: resp.json.descriptor,
           });
         } catch (err) {
+          const checkedAt = new Date().toISOString();
+          hostMetricsByEnv.delete(environmentId);
+          store.markEnvironmentOffline(environmentId, checkedAt, { updateLastSeen: false });
+          const latest = store.getEnvironmentLinkById(environmentId);
           recordAudit({
             category: "connect",
             event: "status",
@@ -2485,7 +2580,11 @@ export function createSelfHostedRelayServer(options = {}) {
             environmentId,
             endpoint,
             status: "offline",
-            checkedAt: new Date().toISOString(),
+            checkedAt,
+            lastSeenAt: latest?.lastSeenAt ?? null,
+            onlineSince: null,
+            offlineSince: latest?.offlineSince ?? latest?.lastSeenAt ?? checkedAt,
+            metrics: null,
             error: err?.message || "Could not reach environment over EasyTier/network",
             endpointFailure: classifyEndpointError(err),
             traceId: traceId(),
@@ -2803,8 +2902,15 @@ export function createSelfHostedRelayServer(options = {}) {
       }
       const link = store.getEnvironmentLinkById(env.environmentId);
       const targetLabel = link?.label || env.environmentId;
+      const hadExistingTunnel = tunnels.hasHost(env.environmentId);
       const attached = tunnels.attachHost(env.environmentId, req, socket, head, {
-        onClose: () => {
+        onClose: (_closedTunnel, { replaced } = {}) => {
+          if (!replaced) {
+            hostMetricsByEnv.delete(env.environmentId);
+            store.markEnvironmentOffline(env.environmentId, new Date().toISOString(), {
+              updateLastSeen: true,
+            });
+          }
           recordAudit({
             category: "connect",
             event: "tunnel_offline",
@@ -2816,6 +2922,9 @@ export function createSelfHostedRelayServer(options = {}) {
         },
       });
       if (attached) {
+        store.markEnvironmentOnline(env.environmentId, attached.connectedAt, {
+          resetOnlineSince: !hadExistingTunnel,
+        });
         recordAudit({
           category: "connect",
           event: "tunnel_online",

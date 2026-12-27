@@ -1,11 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
+  formatRelayEnvironmentHealthLines,
   hostRequestObservedLabel,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
+  resolveRelayEnvironmentHealth,
   verifiedHostRequestCode,
   type HostRequestDecision,
+  type RelayEnvironmentHealthState,
 } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
@@ -21,7 +24,12 @@ import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import {
+  m as mNow,
+  type MessageResolver,
+  useFormattingLocale,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
@@ -40,6 +48,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
+import { phaseColor } from "./environmentStatus.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
 const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -236,11 +245,27 @@ function HostRequestRows() {
   );
 }
 
+function healthPhase(state: RelayEnvironmentHealthState) {
+  switch (state) {
+    case "online":
+      return "connected" as const;
+    case "checking":
+      return "connecting" as const;
+    case "offline":
+      return "offline" as const;
+    case "unknown":
+      return "available" as const;
+  }
+}
+
 /** apps/mobile's T3ConnectProfilePage: the account's registered servers, inside Clerk's profile. */
 function T3ConnectProfilePage() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const nowMs = useNowMinuteMs();
   const environmentsState = useManagedRelayEnvironments();
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
   const pending = useRef(false);
@@ -365,11 +390,24 @@ Trace ID: ${{ traceId }}`)
   } else {
     for (const environment of environments) {
       const busy = deregisteringId === environment.environmentId;
+      const health = resolveRelayEnvironmentHealth(
+        environment,
+        discovery.environments.get(environment.environmentId),
+      );
+      const healthLines = formatRelayEnvironmentHealthLines(health, {
+        locale,
+        nowMs,
+        resolve: m,
+      });
       rows.push(
         <ClerkRow
           key={environment.environmentId}
           title={environment.label}
-          subtitle={`${linkedAtLabel(environment.linkedAt, m)} · ${endpointLabel(environment, m)}`}
+          statusDotColor={phaseColor(theme, healthPhase(health.state))}
+          subtitle={[
+            ...healthLines,
+            `${linkedAtLabel(environment.linkedAt, m)} · ${endpointLabel(environment, m)}`,
+          ].join("\n")}
           accessory={
             busy ? (
               <Text fontSize={14} color={theme.clerkForegroundMuted}>
@@ -395,9 +433,11 @@ Trace ID: ${{ traceId }}`)
       paddingBottom={32}
       background={theme.clerkPage}
       refreshControl={{
-        refreshing: environmentsState.isPending && environmentsState.data !== null,
+        refreshing:
+          (environmentsState.isPending || discovery.refreshing) && environmentsState.data !== null,
         onRefresh: () => {
           environmentsState.refresh();
+          void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
           if (environmentsState.accountId !== null) {
             managedRelayQueries.refreshHostRequests(appAtomRegistry, environmentsState.accountId);
           }
@@ -455,6 +495,7 @@ function ClerkCell(props: { readonly children: ReactNode }) {
 
 function ClerkRow(props: {
   readonly title: string;
+  readonly statusDotColor?: string;
   readonly subtitle: string;
   readonly accessory?: ReactNode;
 }) {
@@ -462,10 +503,24 @@ function ClerkRow(props: {
   return (
     <ClerkCell>
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={16} color={theme.clerkForeground} numberOfLines={1} iosRenderer="label">
-          {props.title}
-        </Text>
-        <Text fontSize={14} color={theme.clerkForegroundMuted} numberOfLines={2}>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {props.statusDotColor === undefined ? null : (
+            <View
+              layout={{ width: 8, height: 8 }}
+              style={{ background: props.statusDotColor, cornerRadius: 4 }}
+            />
+          )}
+          <Text
+            fontSize={16}
+            color={theme.clerkForeground}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
+            {props.title}
+          </Text>
+        </View>
+        <Text fontSize={14} color={theme.clerkForegroundMuted} numberOfLines={6}>
           {props.subtitle}
         </Text>
       </View>
@@ -482,6 +537,7 @@ export function openAccount(): void {
   if (accountId !== null) {
     managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
     managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
   }
   if (IS_SELF_HOSTED_AUTH) {
     appAtomRegistry.set(accountSheetOpenAtom, true);

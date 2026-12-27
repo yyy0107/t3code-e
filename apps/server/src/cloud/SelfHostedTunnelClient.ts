@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 import type * as NodeNet from "node:net";
+import type { RelayEnvironmentMetrics } from "@t3tools/contracts/relay";
 
 import {
   SELF_HOSTED_FORWARDED_PREFIX_HEADER,
@@ -16,6 +17,7 @@ const INITIAL_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
 const STABLE_CONNECTION_MS = 15_000;
 const CONNECT_TIMEOUT_MS = 15_000;
+const DEFAULT_METRICS_REPORT_INTERVAL_MS = 30_000;
 
 const STRIPPED_UPSTREAM_HEADERS = new Set([
   "connection",
@@ -422,6 +424,8 @@ export interface SelfHostedTunnelClientOptions {
   readonly relayUrl: string;
   readonly connectorToken: string;
   readonly localOrigin: string;
+  readonly readHostMetrics?: () => Promise<RelayEnvironmentMetrics | null>;
+  readonly metricsIntervalMs?: number;
   readonly onConnected?: () => void;
   readonly onDisconnected?: () => void;
   readonly onUnauthorized?: () => void;
@@ -434,6 +438,8 @@ export class SelfHostedTunnelClient {
   private connected = false;
   private activeWs: ClientWebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private metricsTimer: ReturnType<typeof setInterval> | null = null;
+  private metricsInFlight = false;
   private reconnectDelayMs = INITIAL_RECONNECT_MS;
   private readonly httpRequests = new Map<string, NodeHttp.ClientRequest>();
   private readonly wsStreams = new Map<string, ClientWebSocket>();
@@ -466,6 +472,7 @@ export class SelfHostedTunnelClient {
 
   stop(): void {
     this.stopped = true;
+    this.stopMetricsReporting();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -508,6 +515,7 @@ export class SelfHostedTunnelClient {
       this.activeWs = ws;
       this.connected = true;
       this.options.onConnected?.();
+      this.startMetricsReporting(ws);
 
       ws.onMessage((payload) => {
         let packet: ReturnType<typeof decodeTunnelPacket> = null;
@@ -523,6 +531,7 @@ export class SelfHostedTunnelClient {
       ws.onClose(() => {
         if (this.activeWs === ws) {
           this.activeWs = null;
+          this.stopMetricsReporting();
         }
         this.cleanupActiveStreams();
         if (this.connected) {
@@ -542,6 +551,40 @@ export class SelfHostedTunnelClient {
         return;
       }
       this.scheduleReconnect();
+    }
+  }
+
+  private startMetricsReporting(ws: ClientWebSocket): void {
+    this.stopMetricsReporting();
+    const readMetrics = this.options.readHostMetrics;
+    if (!readMetrics) return;
+    const reportOnce = () => {
+      if (this.stopped || this.activeWs !== ws || this.metricsInFlight) return;
+      this.metricsInFlight = true;
+      void readMetrics()
+        .then((metrics) => {
+          if (metrics !== null && !this.stopped && this.activeWs === ws) {
+            this.sendPacket(ws, { t: "host_metrics", metrics });
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          this.metricsInFlight = false;
+        });
+    };
+    reportOnce();
+    const intervalMs = Math.max(
+      1_000,
+      this.options.metricsIntervalMs ?? DEFAULT_METRICS_REPORT_INTERVAL_MS,
+    );
+    this.metricsTimer = setInterval(reportOnce, intervalMs);
+    if (typeof this.metricsTimer.unref === "function") this.metricsTimer.unref();
+  }
+
+  private stopMetricsReporting(): void {
+    if (this.metricsTimer !== null) {
+      clearInterval(this.metricsTimer);
+      this.metricsTimer = null;
     }
   }
 

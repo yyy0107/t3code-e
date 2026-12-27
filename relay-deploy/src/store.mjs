@@ -68,6 +68,9 @@ export class RelayStore {
         relay_issuer TEXT,
         hold_webhooks_while_offline INTEGER NOT NULL DEFAULT 0,
         live_activities_enabled INTEGER NOT NULL DEFAULT 0,
+        last_seen_at TEXT,
+        online_since TEXT,
+        offline_since TEXT,
         linked_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -116,6 +119,64 @@ export class RelayStore {
     const envCols = this.db.prepare("PRAGMA table_info(environment_links)").all();
     if (!envCols.some((col) => col.name === "relay_issuer")) {
       this.db.exec("ALTER TABLE environment_links ADD COLUMN relay_issuer TEXT;");
+    }
+    if (!envCols.some((col) => col.name === "last_seen_at")) {
+      this.db.exec("ALTER TABLE environment_links ADD COLUMN last_seen_at TEXT;");
+      this.db.exec(`
+        UPDATE environment_links
+        SET last_seen_at = (
+          SELECT created_at
+          FROM audit_logs
+          WHERE category = 'connect'
+            AND event IN ('tunnel_online', 'tunnel_offline')
+            AND detail = environment_links.environment_id
+          ORDER BY id DESC
+          LIMIT 1
+        )
+        WHERE last_seen_at IS NULL;
+      `);
+    }
+    if (!envCols.some((col) => col.name === "offline_since")) {
+      this.db.exec("ALTER TABLE environment_links ADD COLUMN offline_since TEXT;");
+      this.db.exec(`
+        UPDATE environment_links
+        SET offline_since = (
+          SELECT created_at
+          FROM audit_logs AS offline_log
+          WHERE offline_log.category = 'connect'
+            AND offline_log.event = 'tunnel_offline'
+            AND offline_log.detail = environment_links.environment_id
+            AND offline_log.id = (
+              SELECT MAX(latest.id)
+              FROM audit_logs AS latest
+              WHERE latest.category = 'connect'
+                AND latest.event IN ('tunnel_online', 'tunnel_offline')
+                AND latest.detail = environment_links.environment_id
+            )
+        )
+        WHERE offline_since IS NULL;
+      `);
+    }
+    if (!envCols.some((col) => col.name === "online_since")) {
+      this.db.exec("ALTER TABLE environment_links ADD COLUMN online_since TEXT;");
+      this.db.exec(`
+        UPDATE environment_links
+        SET online_since = (
+          SELECT created_at
+          FROM audit_logs AS online_log
+          WHERE online_log.category = 'connect'
+            AND online_log.event = 'tunnel_online'
+            AND online_log.detail = environment_links.environment_id
+            AND online_log.id = (
+              SELECT MAX(latest.id)
+              FROM audit_logs AS latest
+              WHERE latest.category = 'connect'
+                AND latest.event IN ('tunnel_online', 'tunnel_offline')
+                AND latest.detail = environment_links.environment_id
+            )
+        )
+        WHERE online_since IS NULL AND offline_since IS NULL;
+      `);
     }
   }
 
@@ -478,8 +539,8 @@ export class RelayStore {
         .prepare(
           `INSERT INTO environment_links (
              environment_id, user_id, label, http_base_url, ws_base_url, provider_kind,
-             environment_public_key, environment_credential_hash, relay_issuer, linked_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             environment_public_key, environment_credential_hash, relay_issuer, last_seen_at, linked_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           environmentId,
@@ -493,6 +554,7 @@ export class RelayStore {
           normalizedIssuer,
           now,
           now,
+          now,
         );
     }
     return { ok: true, environmentCredential };
@@ -503,7 +565,8 @@ export class RelayStore {
       .prepare(
         `SELECT environment_id, user_id, label, http_base_url, ws_base_url, provider_kind,
                 environment_public_key, environment_credential_hash, relay_issuer,
-                hold_webhooks_while_offline, live_activities_enabled, linked_at, updated_at
+                hold_webhooks_while_offline, live_activities_enabled,
+                last_seen_at, online_since, offline_since, linked_at, updated_at
          FROM environment_links WHERE environment_id = ?`,
       )
       .get(environmentId);
@@ -520,9 +583,60 @@ export class RelayStore {
       relayIssuer: row.relay_issuer || null,
       holdWebhooksWhileOffline: row.hold_webhooks_while_offline === 1,
       liveActivitiesEnabled: row.live_activities_enabled === 1,
+      lastSeenAt: row.last_seen_at || null,
+      onlineSince: row.online_since || null,
+      offlineSince: row.offline_since || null,
       linkedAt: row.linked_at,
       updatedAt: row.updated_at,
     };
+  }
+
+  markEnvironmentOnline(
+    environmentId,
+    seenAt = new Date(this.now()).toISOString(),
+    { resetOnlineSince = false } = {},
+  ) {
+    if (resetOnlineSince) {
+      this.db
+        .prepare(
+          `UPDATE environment_links
+           SET last_seen_at = ?, online_since = ?, offline_since = NULL
+           WHERE environment_id = ?`,
+        )
+        .run(seenAt, seenAt, environmentId);
+      return;
+    }
+    this.db
+      .prepare(
+        `UPDATE environment_links
+         SET last_seen_at = ?, online_since = COALESCE(online_since, ?), offline_since = NULL
+         WHERE environment_id = ?`,
+      )
+      .run(seenAt, seenAt, environmentId);
+  }
+
+  markEnvironmentOffline(
+    environmentId,
+    at = new Date(this.now()).toISOString(),
+    { updateLastSeen = false } = {},
+  ) {
+    if (updateLastSeen) {
+      this.db
+        .prepare(
+          `UPDATE environment_links
+           SET last_seen_at = ?, online_since = NULL, offline_since = COALESCE(offline_since, ?)
+           WHERE environment_id = ?`,
+        )
+        .run(at, at, environmentId);
+      return;
+    }
+    this.db
+      .prepare(
+        `UPDATE environment_links
+         SET online_since = NULL, offline_since = COALESCE(offline_since, ?)
+         WHERE environment_id = ?`,
+      )
+      .run(at, environmentId);
   }
 
   authenticateEnvironment(bearerToken) {
@@ -544,7 +658,8 @@ export class RelayStore {
   listAllEnvironmentsForRelay() {
     return this.db
       .prepare(
-        `SELECT environment_id, label, http_base_url, ws_base_url, provider_kind, linked_at
+        `SELECT environment_id, label, http_base_url, ws_base_url, provider_kind,
+                last_seen_at, online_since, offline_since, linked_at
          FROM environment_links ORDER BY linked_at DESC`,
       )
       .all()
@@ -557,6 +672,9 @@ export class RelayStore {
           providerKind: row.provider_kind,
         },
         linkedAt: row.linked_at,
+        lastSeenAt: row.last_seen_at || null,
+        onlineSince: row.online_since || null,
+        offlineSince: row.offline_since || null,
       }));
   }
 
@@ -578,6 +696,7 @@ export class RelayStore {
       .prepare(
         `SELECT environment_id, label, http_base_url, ws_base_url,
                 provider_kind, linked_at, updated_at,
+                last_seen_at, online_since, offline_since,
                 hold_webhooks_while_offline, live_activities_enabled
          FROM environment_links
          ORDER BY linked_at DESC`,
@@ -591,6 +710,9 @@ export class RelayStore {
         providerKind: row.provider_kind,
         linkedAt: row.linked_at,
         updatedAt: row.updated_at,
+        lastSeenAt: row.last_seen_at || null,
+        onlineSince: row.online_since || null,
+        offlineSince: row.offline_since || null,
         holdWebhooksWhileOffline: row.hold_webhooks_while_offline === 1,
         liveActivitiesEnabled: row.live_activities_enabled === 1,
       }));

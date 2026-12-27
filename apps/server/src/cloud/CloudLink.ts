@@ -104,8 +104,10 @@ import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSelfHostedCloudAuth } from "./hasCloudPublicConfig.ts";
+import { readHostRelayMetrics } from "./HostRelayMetrics.ts";
 import { relayUrlConfig } from "./publicConfig.ts";
 import {
   filterRelayResponse,
@@ -580,6 +582,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const hostResources = Option.getOrNull(yield* Effect.serviceOption(HostResources.HostResources));
 
   // Relay-signed text must not name a file directly; a digest is also a fixed, safe length.
   // Untraced: it runs twice per proof inside the health and mint spans.
@@ -1858,11 +1861,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
               }),
           ),
         );
+      const metrics = yield* readHostRelayMetrics(hostResources);
       return {
         environmentId,
         status: "online",
         descriptor,
         checkedAt: responsePayload.checkedAt,
+        ...(metrics !== null ? { metrics } : {}),
         proof: responseProof,
       } satisfies RelayEnvironmentHealthResponse;
     },

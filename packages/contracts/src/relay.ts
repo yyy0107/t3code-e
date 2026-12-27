@@ -778,11 +778,31 @@ export class RelayDpopClientAuth extends HttpApiMiddleware.Service<
   security: { relayDpop: RelayDpopAuthorization },
 }) {}
 
+export const RelayEnvironmentStatusValue = Schema.Literals(["online", "offline"]);
+export type RelayEnvironmentStatusValue = typeof RelayEnvironmentStatusValue.Type;
+
+export const RelayEnvironmentMetrics = Schema.Struct({
+  sampledAt: TrimmedNonEmptyString,
+  cpuPercent: Schema.NullOr(Schema.Number),
+  cpuTemperatureC: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  memoryUsedBytes: Schema.NullOr(Schema.Number),
+  memoryTotalBytes: Schema.NullOr(Schema.Number),
+  diskUsedBytes: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  diskTotalBytes: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+});
+export type RelayEnvironmentMetrics = typeof RelayEnvironmentMetrics.Type;
+
 export const RelayClientEnvironmentRecord = Schema.Struct({
   environmentId: EnvironmentId,
   label: TrimmedNonEmptyString,
   endpoint: RelayManagedEndpoint,
   linkedAt: TrimmedNonEmptyString,
+  status: Schema.optionalKey(RelayEnvironmentStatusValue),
+  latencyMs: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  lastSeenAt: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  onlineSince: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  offlineSince: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  metrics: Schema.optionalKey(Schema.NullOr(RelayEnvironmentMetrics)),
 });
 export type RelayClientEnvironmentRecord = typeof RelayClientEnvironmentRecord.Type;
 
@@ -900,9 +920,6 @@ export const RelayEnvironmentConnectResponse = Schema.Struct({
 });
 export type RelayEnvironmentConnectResponse = typeof RelayEnvironmentConnectResponse.Type;
 
-export const RelayEnvironmentStatusValue = Schema.Literals(["online", "offline"]);
-export type RelayEnvironmentStatusValue = typeof RelayEnvironmentStatusValue.Type;
-
 const RelayEnvironmentOfflineReason = Schema.Literals(["tunnel_released"]);
 type RelayEnvironmentOfflineReason = typeof RelayEnvironmentOfflineReason.Type;
 
@@ -911,6 +928,11 @@ export const RelayEnvironmentStatusResponse = Schema.Struct({
   endpoint: RelayManagedEndpoint,
   status: RelayEnvironmentStatusValue,
   checkedAt: TrimmedNonEmptyString,
+  latencyMs: Schema.optionalKey(Schema.Number),
+  lastSeenAt: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  onlineSince: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  offlineSince: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  metrics: Schema.optionalKey(Schema.NullOr(RelayEnvironmentMetrics)),
   descriptor: Schema.optional(ExecutionEnvironmentDescriptor),
   error: Schema.optional(TrimmedNonEmptyString),
   endpointFailure: Schema.optional(RelayEnvironmentEndpointFailure),
@@ -984,6 +1006,7 @@ export const RelayEnvironmentHealthResponse = Schema.Struct({
   status: Schema.Literal("online"),
   descriptor: ExecutionEnvironmentDescriptor,
   checkedAt: TrimmedNonEmptyString,
+  metrics: Schema.optionalKey(Schema.NullOr(RelayEnvironmentMetrics)),
   proof: TrimmedNonEmptyString,
 });
 export type RelayEnvironmentHealthResponse = typeof RelayEnvironmentHealthResponse.Type;

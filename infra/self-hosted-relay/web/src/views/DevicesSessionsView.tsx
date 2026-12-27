@@ -1,11 +1,15 @@
 import {
   Check,
   Copy,
+  Cpu,
+  HardDrive,
   KeyRound,
   Laptop,
+  MemoryStick,
   Radio,
   RefreshCw,
   Smartphone,
+  Thermometer,
   Trash2,
   Unlink,
   Wifi,
@@ -25,9 +29,51 @@ import { useI18n } from "../i18n";
 import type {
   DeviceItem,
   EnvironmentItem,
+  HostMetrics,
   ProbeResult,
   SessionItem,
 } from "../types";
+
+const METRIC_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+
+function scaleMetricBytes(bytes: number): { scaled: number; unitIndex: number } {
+  let value = Math.max(0, bytes);
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < METRIC_UNITS.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return { scaled: value, unitIndex };
+}
+
+function formatCompactValue(value: number): string {
+  if (value >= 100) return String(Math.round(value));
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function formatMetricBytePair(usedBytes: number, totalBytes: number): { usage: string; percent: number } {
+  const safeTotal = Math.max(1, totalBytes);
+  const safeUsed = Math.min(safeTotal, Math.max(0, usedBytes));
+  const percent = Math.round((safeUsed / safeTotal) * 100);
+  const used = scaleMetricBytes(safeUsed);
+  const total = scaleMetricBytes(safeTotal);
+  const usage =
+    used.unitIndex === total.unitIndex
+      ? `${formatCompactValue(used.scaled)}/${formatCompactValue(total.scaled)} ${METRIC_UNITS[total.unitIndex]}`
+      : `${formatCompactValue(used.scaled)} ${METRIC_UNITS[used.unitIndex]}/${formatCompactValue(total.scaled)} ${METRIC_UNITS[total.unitIndex]}`;
+  return { usage, percent };
+}
+
+function resolveHostMetrics(env: EnvironmentItem, probe?: ProbeResult): HostMetrics | null {
+  if (probe) {
+    return probe.status === "online" ? (probe.metrics ?? env.metrics ?? null) : null;
+  }
+  if (env.providerKind === "t3_relay" && env.tunnelConnected === false) {
+    return null;
+  }
+  return env.metrics ?? null;
+}
 
 type SubTab = "hosts" | "mobile" | "sessions";
 
@@ -331,6 +377,7 @@ export function DevicesSessionsView() {
                     <th className="px-4 py-2.5">{t("hosts.label")}</th>
                     <th className="px-3 py-2.5">{t("hosts.endpoints")}</th>
                     <th className="px-3 py-2.5">{t("hosts.provider")}</th>
+                    <th className="px-3 py-2.5">{t("hosts.resources")}</th>
                     <th className="px-3 py-2.5">{t("hosts.reachability")}</th>
                     <th className="px-3 py-2.5">{t("common.updatedAt")}</th>
                     <th className="px-4 py-2.5 text-right">{t("common.actions")}</th>
@@ -340,6 +387,23 @@ export function DevicesSessionsView() {
                   {environments.map((env) => {
                     const probe = probeResults[env.environmentId];
                     const probing = !!probingIds[env.environmentId];
+                    const metrics = resolveHostMetrics(env, probe);
+                    const ramPair =
+                      metrics &&
+                      metrics.memoryUsedBytes !== null &&
+                      metrics.memoryTotalBytes !== null &&
+                      metrics.memoryTotalBytes > 0
+                        ? formatMetricBytePair(metrics.memoryUsedBytes, metrics.memoryTotalBytes)
+                        : null;
+                    const diskPair =
+                      metrics &&
+                      metrics.diskUsedBytes !== undefined &&
+                      metrics.diskUsedBytes !== null &&
+                      metrics.diskTotalBytes !== undefined &&
+                      metrics.diskTotalBytes !== null &&
+                      metrics.diskTotalBytes > 0
+                        ? formatMetricBytePair(metrics.diskUsedBytes, metrics.diskTotalBytes)
+                        : null;
                     return (
                       <tr
                         key={env.environmentId}
@@ -408,8 +472,66 @@ export function DevicesSessionsView() {
                           </Badge>
                         </td>
                         <td className="px-3 py-3">
+                          {metrics ? (
+                            <div className="flex flex-col gap-1 text-[11px] text-zinc-600 tabular-nums dark:text-zinc-300">
+                              {(metrics.cpuPercent !== null ||
+                                (metrics.cpuTemperatureC !== undefined &&
+                                  metrics.cpuTemperatureC !== null)) && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {metrics.cpuPercent !== null && (
+                                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                      <Cpu className="h-3 w-3 text-zinc-400" />
+                                      CPU {Math.round(metrics.cpuPercent)}%
+                                    </span>
+                                  )}
+                                  {metrics.cpuTemperatureC !== undefined &&
+                                    metrics.cpuTemperatureC !== null && (
+                                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                                        <Thermometer className="h-3 w-3 text-zinc-400" />
+                                        {Math.round(metrics.cpuTemperatureC)}°C
+                                      </span>
+                                    )}
+                                </div>
+                              )}
+                              {ramPair && (
+                                <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                                  <MemoryStick className="h-3 w-3 text-zinc-400" />
+                                  {t("hosts.metricsRam")} {ramPair.usage} ({ramPair.percent}%)
+                                </div>
+                              )}
+                              {diskPair && (
+                                <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                                  <HardDrive className="h-3 w-3 text-zinc-400" />
+                                  {t("hosts.metricsDisk")} {diskPair.usage} ({diskPair.percent}%)
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-zinc-400 dark:text-zinc-500">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
                           {!probe ? (
-                            <Badge variant="neutral">{t("hosts.untested")}</Badge>
+                            env.providerKind === "t3_relay" ? (
+                              env.tunnelConnected ? (
+                                <Badge variant="success" className="w-fit">
+                                  <Wifi className="h-3 w-3" />
+                                  {t("hosts.online")}
+                                  {env.latencyMs !== undefined && env.latencyMs !== null && (
+                                    <span className="tabular-nums font-mono">
+                                      {env.latencyMs}ms
+                                    </span>
+                                  )}
+                                </Badge>
+                              ) : (
+                                <Badge variant="danger" className="w-fit">
+                                  <WifiOff className="h-3 w-3" />
+                                  {t("hosts.offline")}
+                                </Badge>
+                              )
+                            ) : (
+                              <Badge variant="neutral">{t("hosts.untested")}</Badge>
+                            )
                           ) : probe.status === "online" ? (
                             <div className="flex flex-col gap-0.5">
                               <Badge variant="success" className="w-fit">

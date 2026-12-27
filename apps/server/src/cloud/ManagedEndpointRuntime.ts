@@ -30,7 +30,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { RELAY_URL_SECRET } from "./config.ts";
+import { readHostRelayMetrics } from "./HostRelayMetrics.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 import { SelfHostedTunnelClient } from "./SelfHostedTunnelClient.ts";
 
@@ -295,6 +297,7 @@ export const make = Effect.gen(function* () {
   const relayClient = yield* RelayClient.RelayClient;
   const relayClientLedger = yield* RelayClientLedger.RelayClientLedger;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const hostResources = Option.getOrNull(yield* Effect.serviceOption(HostResources.HostResources));
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   // Without T3 Connect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
@@ -1109,6 +1112,11 @@ export const make = Effect.gen(function* () {
         relayUrl,
         connectorToken: config.connectorToken,
         localOrigin,
+        ...(hostResources !== null
+          ? {
+              readHostMetrics: () => runInRuntime(readHostRelayMetrics(hostResources)),
+            }
+          : {}),
         onConnected: () => {
           void runInRuntime(
             Clock.currentTimeMillis.pipe(
