@@ -53,6 +53,10 @@ import {
   shouldShowDesktopUpdateCheckIcon,
 } from "./DesktopUpdateStatusIcon";
 import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
+import {
+  DesktopUpdateCheckDialog,
+  shouldOpenDesktopUpdateCheckDialog,
+} from "./DesktopUpdateCheckDialog";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
 import type { UpdateEverythingRun, UpdateRunLocalState } from "./updateEverything.logic";
@@ -299,6 +303,8 @@ function SidebarUpdateControl() {
   const [providerCheck, setProviderCheck] = useState<"button" | "dialog" | null>(null);
   const isCheckingProviders = providerCheck === "button";
   const [isConfirmingEverything, setIsConfirmingEverything] = useState(false);
+  const [checkedUpdateDialogState, setCheckedUpdateDialogState] =
+    useState<DesktopUpdateState | null>(null);
   const [checkAnimationKey, setCheckAnimationKey] = useState(0);
   const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
   const suppressReleaseNotesFocusOpen = useRef(false);
@@ -439,7 +445,13 @@ function SidebarUpdateControl() {
     const appCheck = bridge
       .checkForUpdate()
       .then((result) => {
-        if (result.checked) return;
+        if (result.checked) {
+          if (shouldOpenDesktopUpdateCheckDialog(result)) {
+            setReleaseNotesOpen(false);
+            setCheckedUpdateDialogState(result.state);
+          }
+          return;
+        }
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -731,6 +743,37 @@ function SidebarUpdateControl() {
       ) : null}
       {control}
       {confirmDialog}
+      <DesktopUpdateCheckDialog
+        open={checkedUpdateDialogState !== null}
+        onOpenChange={(open) => {
+          if (!open) setCheckedUpdateDialogState(null);
+        }}
+        state={checkedUpdateDialogState}
+        shell={window.desktopBridge}
+        busy={isActionPending}
+        onDownload={() => {
+          const bridge = window.desktopBridge;
+          if (!bridge) return;
+          setIsActionPending(true);
+          void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
+            setIsActionPending(false),
+          );
+        }}
+        onInstall={() => {
+          const bridge = window.desktopBridge;
+          const activeState = checkedUpdateDialogState ?? state;
+          if (!bridge || !activeState) return;
+          setIsActionPending(true);
+          void confirmAndInstallLocalUpdate(bridge, activeState).finally(() =>
+            setIsActionPending(false),
+          );
+        }}
+        onOpenDownloads={() => {
+          const activeState = checkedUpdateDialogState ?? state;
+          if (!activeState) return;
+          void ensureLocalApi().shell.openExternal(desktopDownloadPage(activeState.channel));
+        }}
+      />
     </>
   );
 }

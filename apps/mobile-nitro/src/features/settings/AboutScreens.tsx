@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
-import { keySelfHostedReleaseNotes } from "@t3tools/client-runtime/relay";
+import {
+  formatSelfHostedReleaseNotesText,
+  keySelfHostedReleaseNotes,
+} from "@t3tools/client-runtime/relay";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
@@ -65,18 +68,50 @@ export function AboutScreen() {
   const displayedRelease = storeUpdate !== null ? selfHostedRelease : selfHostedLatestRelease;
   const displayedReleaseNotes = displayedRelease?.releaseNotes ?? [];
 
+  const presentUpdateReleaseNotesAlert = async (
+    release: NonNullable<typeof selfHostedRelease> | null,
+    hasUpdate: boolean,
+  ) => {
+    const notesText = release ? formatSelfHostedReleaseNotesText(release.releaseNotes) : "";
+    if (hasUpdate) {
+      const title = release
+        ? `${mNow(msg("Update available"))} (${release.versionName})`
+        : mNow(msg("Update available"));
+      const body =
+        notesText.length > 0
+          ? `${mNow(msg("What's changed"))}\n${notesText}`
+          : mNow(msg("A new version of T3 Code is available."));
+      const index = await showAlert(title, body, [
+        { title: mNow(msg("Later")), style: "cancel" },
+        { title: mNow(msg("Update")), style: "default" },
+      ]);
+      if (index === 1) {
+        openStorePage();
+      }
+      return;
+    }
+    const latestMessage = release
+      ? `${mNow(msg("You are on the latest version."))} (${release.versionName})`
+      : mNow(msg("You are on the latest version."));
+    const body =
+      notesText.length > 0
+        ? `${latestMessage}\n\n${mNow(msg("Release notes"))}\n${notesText}`
+        : latestMessage;
+    await showAlert(mNow(msg("Check for updates")), body, [
+      { title: mNow(msg("OK")), style: "cancel" },
+    ]);
+  };
+
   const handleManualUpdateCheck = async () => {
     if (checkingUpdate || installingUpdate) return;
     setCheckingUpdate(true);
     try {
       const found = await checkForStoreUpdateNow();
-      if (found === null) {
-        await showAlert(
-          mNow(msg("Check for updates")),
-          mNow(msg("You are on the latest version.")),
-          [{ title: mNow(msg("OK")), style: "cancel" }],
-        );
+      if (found !== null) {
+        await presentUpdateReleaseNotesAlert(appAtomRegistry.get(selfHostedReleaseAtom), true);
+        return;
       }
+      await presentUpdateReleaseNotesAlert(appAtomRegistry.get(selfHostedLatestReleaseAtom), false);
     } finally {
       setCheckingUpdate(false);
     }
@@ -106,7 +141,13 @@ export function AboutScreen() {
             title={installingUpdate ? m(msg("Downloading…")) : m(msg("Update available"))}
             {...(selfHostedRelease === null ? {} : { detail: selfHostedRelease.versionName })}
             chevron
-            onPress={openStorePage}
+            onPress={() => {
+              if (IS_SELF_HOSTED_AUTH && isAndroid && selfHostedRelease !== null) {
+                void presentUpdateReleaseNotesAlert(selfHostedRelease, true);
+                return;
+              }
+              openStorePage();
+            }}
           />
         ) : IS_SELF_HOSTED_AUTH && isAndroid ? (
           <GroupedRow

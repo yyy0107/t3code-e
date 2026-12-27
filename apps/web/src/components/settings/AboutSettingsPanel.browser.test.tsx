@@ -1,5 +1,6 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
@@ -77,4 +78,46 @@ it("reports the running Nightly app and displays update release notes", async ()
   });
 
   await expect.element(screen.getByText("Current release highlight")).toBeVisible();
+});
+
+it("opens a release notes dialog immediately when checking for updates", async () => {
+  const availableState: DesktopUpdateState = {
+    ...upToDateNightly,
+    status: "available",
+    availableVersion: "0.1.19-nightly.20261227.23910",
+    releaseNotes: [
+      {
+        version: "0.1.19-nightly.20261227.23910",
+        items: ["Popup release notes on check"],
+        totalItems: 1,
+      },
+    ],
+  };
+  const checkForUpdate = vi.fn(async () => ({ checked: true, state: availableState }));
+  const downloadUpdate = vi.fn(async () => ({
+    accepted: true,
+    completed: false,
+    state: availableState,
+  }));
+  using _bridge = stubGlobal("desktopBridge", {
+    getAppBranding: () => null,
+    getLocalEnvironmentBootstraps: () => [],
+    getLocalEnvironmentEnabled: () => false,
+    getRelayTelemetryEnabled: () => false,
+    getUpdateState: async () => upToDateNightly,
+    onUpdateState: () => () => {},
+    checkForUpdate,
+    downloadUpdate,
+  } satisfies Partial<DesktopBridge>);
+
+  const { AboutSettingsPanel } = await import("./SettingsPanels");
+  await using screen = await render(<AboutSettingsPanel />);
+
+  await userEvent.click(screen.getByRole("button", { name: "Up to Date" }));
+  expect(checkForUpdate).toHaveBeenCalledOnce();
+  await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  await expect.element(page.getByText("Popup release notes on check")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Download", exact: true }));
+  expect(downloadUpdate).toHaveBeenCalledOnce();
 });

@@ -76,6 +76,14 @@ export function keySelfHostedReleaseNotes(
   });
 }
 
+export function formatSelfHostedReleaseNotesText(releaseNotes: ReadonlyArray<string>): string {
+  return releaseNotes
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+    .map((item) => `• ${item}`)
+    .join("\n");
+}
+
 export function parseSelfHostedAndroidReleaseManifest(
   raw: unknown,
 ): SelfHostedAndroidRelease | null {

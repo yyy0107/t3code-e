@@ -52,7 +52,12 @@ import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { SidebarUpdateReleaseNotes } from "../sidebar/SidebarUpdateReleaseNotes";
+import {
+  DesktopUpdateCheckDialog,
+  shouldOpenDesktopUpdateCheckDialog,
+} from "../sidebar/DesktopUpdateCheckDialog";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -196,6 +201,8 @@ function AboutVersionSection() {
   const appVersion = useRunningAppVersion();
   const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
+  const [checkedUpdateDialogState, setCheckedUpdateDialogState] =
+    useState<DesktopUpdateState | null>(null);
   const { environments } = useEnvironments();
   const sessionStates = useAtomValue(
     environmentSessionStatesAtom(
@@ -274,6 +281,10 @@ function AboutVersionSection() {
                 gt`Automatic updates are not available in this build.`,
             }),
           );
+          return;
+        }
+        if (shouldOpenDesktopUpdateCheckDialog(result)) {
+          setCheckedUpdateDialogState(result.state);
         }
       })
       .catch((error: unknown) => {
@@ -342,6 +353,34 @@ function AboutVersionSection() {
 
   return (
     <>
+      <DesktopUpdateCheckDialog
+        open={checkedUpdateDialogState !== null}
+        onOpenChange={(open) => {
+          if (!open) setCheckedUpdateDialogState(null);
+        }}
+        state={checkedUpdateDialogState}
+        shell={window.desktopBridge}
+        busy={isUpdateActionPending}
+        onDownload={() => {
+          const bridge = window.desktopBridge;
+          if (!bridge) return;
+          void downloadLocalUpdate(bridge, { notifyDownloaded: false });
+        }}
+        onInstall={() => {
+          const bridge = window.desktopBridge;
+          const activeState = checkedUpdateDialogState ?? updateState;
+          if (!bridge || !activeState || isUpdateActionPending) return;
+          setIsUpdateActionPending(true);
+          void confirmAndInstallLocalUpdate(bridge, activeState).finally(() =>
+            setIsUpdateActionPending(false),
+          );
+        }}
+        onOpenDownloads={() => {
+          const activeState = checkedUpdateDialogState ?? updateState;
+          if (!activeState) return;
+          void ensureLocalApi().shell.openExternal(desktopDownloadPage(activeState.channel));
+        }}
+      />
       <SettingsRow
         id={setting("app-version").id}
         title={<AboutVersionTitle />}

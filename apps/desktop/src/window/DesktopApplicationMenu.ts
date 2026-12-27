@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -87,6 +87,27 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
     ? m(msg({ context: "release track" })`Nightly`)
     : m(msg({ context: "release track" })`Stable`);
 
+const formatDesktopReleaseNotesDetail = (
+  notes: ReadonlyArray<DesktopUpdateReleaseNote> | undefined,
+  heading: string,
+): string | null => {
+  if (!notes || notes.length === 0) return null;
+  const sections: string[] = [];
+  for (const note of notes) {
+    const items = note.items
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+      .map((item) => `• ${item}`);
+    if (items.length === 0) continue;
+    sections.push(notes.length > 1 ? `${note.version}\n${items.join("\n")}` : items.join("\n"));
+  }
+  if (sections.length === 0) return null;
+  return `${heading}\n${sections.join("\n\n")}`;
+};
+
+const combineDialogDetail = (baseDetail: string, notesDetail: string | null): string =>
+  notesDetail ? `${baseDetail}\n\n${notesDetail}` : baseDetail;
+
 const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(function* (
   checkLock: Semaphore.Semaphore,
 ) {
@@ -108,6 +129,10 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
   let updateState = Option.isSome(checked) ? checked.value : yield* updates.getState;
   while (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
+    const notesDetail = formatDesktopReleaseNotesDetail(
+      updateState.releaseNotes,
+      m(msg("What's changed")),
+    );
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update ready")),
@@ -115,7 +140,10 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
         version === null
           ? m(msg("A new version of T3 Code is ready to install."))
           : m(msg`T3 Code ${{ version }} is ready to install.`),
-      detail: m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
+      detail: combineDialogDetail(
+        m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
+        notesDetail,
+      ),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -128,23 +156,35 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
   }
 
   if (updateState.status === "up-to-date") {
+    const currentNotesDetail = formatDesktopReleaseNotesDetail(
+      updateState.currentReleaseNotes,
+      m(msg("Release notes")),
+    );
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
         msg`T3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`,
       ),
+      ...(currentNotesDetail ? { detail: currentNotesDetail } : {}),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "manual" && updateState.availableVersion) {
+    const notesDetail = formatDesktopReleaseNotesDetail(
+      updateState.releaseNotes,
+      m(msg("What's changed")),
+    );
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Manual update required")),
       message: m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(
-        msg(
-          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+      detail: combineDialogDetail(
+        m(
+          msg(
+            "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+          ),
         ),
+        notesDetail,
       ),
       buttons: [m(msg("Open downloads")), m(msg("Later"))],
       defaultId: 0,
@@ -155,6 +195,10 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
       yield* shell.openExternal(desktopDownloadPage(updateState.channel));
     }
   } else if (updateState.status === "available") {
+    const notesDetail = formatDesktopReleaseNotesDetail(
+      updateState.releaseNotes,
+      m(msg("What's changed")),
+    );
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update available")),
@@ -162,13 +206,20 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is available."))
           : m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
+      detail: combineDialogDetail(
+        m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
+        notesDetail,
+      ),
       buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
     });
     if (response === 0) yield* updates.download;
   } else if (updateState.status === "downloading") {
+    const notesDetail = formatDesktopReleaseNotesDetail(
+      updateState.releaseNotes,
+      m(msg("What's changed")),
+    );
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update downloading")),
@@ -176,6 +227,7 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
         updateState.availableVersion === null
           ? m(msg("A new version of T3 Code is already downloading."))
           : m(msg`T3 Code ${{ version: updateState.availableVersion }} is already downloading.`),
+      ...(notesDetail ? { detail: notesDetail } : {}),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "error") {

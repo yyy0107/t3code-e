@@ -89,6 +89,7 @@ const layerDesktopUpdates = ({ updates }: MenuServices) =>
     disabledReason: Effect.succeedNone,
     configure: Effect.void,
     setChannel: () => Effect.die("unexpected setChannel"),
+    setAuth: () => Effect.void,
     check: () => Effect.die("unexpected check"),
     download: Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
@@ -438,6 +439,49 @@ describe("DesktopApplicationMenu", () => {
       click();
       assert.equal((yield* Queue.take(shown)).title, "Update downloading");
       assert.equal(yield* Queue.size(shown), 0);
+    }),
+  );
+
+  it.effect("includes release notes in menu update check dialogs", () =>
+    Effect.gen(function* () {
+      const shown = yield* Queue.unbounded<Electron.MessageBoxOptions>();
+      let state = updateState({
+        status: "available",
+        availableVersion: "0.1.19-nightly.20261227.23910",
+        releaseNotes: [
+          {
+            version: "0.1.19-nightly.20261227.23910",
+            items: ["Sidebar needs-attention filter", "Diff annotation anchor check"],
+            totalItems: 2,
+          },
+        ],
+      });
+      const click = yield* checkForUpdatesMenuItem({
+        showMessageBox: (options) => Queue.offer(shown, options).pipe(Effect.as(1)),
+        updates: {
+          getState: Effect.sync(() => state),
+          check: () => Effect.sync(() => ({ checked: true, state })),
+        },
+      });
+
+      click();
+      const offer = yield* Queue.take(shown);
+      assert.include(offer.detail ?? "", "Sidebar needs-attention filter");
+      assert.include(offer.detail ?? "", "Diff annotation anchor check");
+
+      state = updateState({
+        status: "up-to-date",
+        currentReleaseNotes: [
+          {
+            version: "0.1.6",
+            items: ["Current version highlight"],
+            totalItems: 1,
+          },
+        ],
+      });
+      click();
+      const current = yield* Queue.take(shown);
+      assert.include(current.detail ?? "", "Current version highlight");
     }),
   );
 });
