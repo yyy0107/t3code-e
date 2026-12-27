@@ -6,11 +6,12 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -18,6 +19,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -26,6 +30,9 @@ import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import com.margelo.nitro.navigation.AndroidNavigationChrome
+import com.margelo.nitro.navigation.LiquidGlassSurface
+import com.margelo.nitro.renderer.PressHighlightDrawable
+import com.margelo.nitro.renderer.PressShape
 import org.json.JSONObject
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -35,7 +42,7 @@ internal data class T3MenuItem(
   val id: String,
   val title: String,
   val subtitle: String? = null,
-  /** An SF Symbol name; rows whose symbol has an Android drawable show it before the title. */
+  /** An SF Symbol name; rows whose symbol has an Android drawable show it on the trailing edge like iOS UIMenu. */
   val systemImage: String? = null,
   val destructive: Boolean = false,
   val disabled: Boolean = false,
@@ -45,18 +52,20 @@ internal data class T3MenuItem(
   val children: List<T3MenuSection> = emptyList(),
 )
 
-/** Rows drawn together, with an optional heading and a divider from the section above. */
+/** Rows drawn together, with an optional heading and an iOS section band from the section above. */
 internal data class T3MenuSection(val title: String? = null, val items: List<T3MenuItem>)
 
 /**
- * The app's popup menu, themed from the chrome config like the rest of the native chrome: a
- * rounded card in the theme's grouped-card color, the checked row as an accent pill, the app
- * font, and submenus that slide in over their parent with a row back.
+ * Apple iOS 26 UIMenu / Context Menu on Android:
+ * frosted Liquid Glass card with specular rim highlight, leading checkmarks, trailing glyph icons,
+ * crisp 0.5dp hairlines between items, translucent section bands, spring scale-in from anchor,
+ * and zero Material ripples or garish selected-row pill backgrounds.
  */
 internal class T3Menu private constructor(
   private val anchor: View,
   private val title: String?,
   private val gravity: Int,
+  private val contextMenu: Boolean,
   private val onSelect: (String) -> Unit,
   private val onDismiss: (() -> Unit)?,
 ) {
@@ -65,17 +74,25 @@ internal class T3Menu private constructor(
   private val density = context.resources.displayMetrics.density
   private fun dp(value: Float) = (value * density).roundToInt()
 
-  private val shadowMargin = dp(14f)
+  private val scrim = View(context)
+  private val cardSlot = FrameLayout(context).apply {
+    clipChildren = false
+    clipToPadding = false
+  }
   private val card = FrameLayout(context)
   private val root = object : FrameLayout(context) {
+    init {
+      clipChildren = false
+      clipToPadding = false
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-      // The window is larger than the card so its shadow shows; a touch on that margin is outside.
       if (event.actionMasked == MotionEvent.ACTION_DOWN) dismiss()
       return true
     }
   }
-  private val popup = PopupWindow(root, 0, 0, true)
+  private val popup = PopupWindow(root, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, true)
   private val levels = ArrayList<View>()
   private var cardWidth = 0
   private var maxCardHeight = 0
@@ -88,13 +105,13 @@ internal class T3Menu private constructor(
     anchor.getWindowVisibleDisplayFrame(display)
     val location = IntArray(2)
     anchor.getLocationInWindow(location)
-    val edge = dp(8f)
-    val gap = dp(4f)
-    val maxWidth = min(dp(300f), display.width() - 2 * edge)
+    val anchorScreen = IntArray(2)
+    anchor.getLocationOnScreen(anchorScreen)
+    val edge = dp(10f)
+    val gap = dp(6f)
+    val maxWidth = min(dp(276f), display.width() - 2 * edge)
 
     val first = buildLevel(sections, header = title, submenu = false)
-    // Every level is measured up front so the window can hold the largest one: first at its natural
-    // width, so the card wraps its rows, then for its height at the width they share.
     val all = ArrayList<View>()
     fun collect(level: View, entries: List<T3MenuSection>) {
       all += level
@@ -105,7 +122,7 @@ internal class T3Menu private constructor(
     collect(first, sections)
     val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
     cardWidth = all.maxOf { it.measure(unspecified, unspecified); it.measuredWidth }
-      .coerceIn(min(dp(180f), maxWidth), maxWidth)
+      .coerceIn(min(dp(216f), maxWidth), maxWidth)
     val heights = all.map { measuredHeight(it) }
     val contentHeight = heights.max()
     val firstHeight = heights.first()
@@ -120,33 +137,87 @@ internal class T3Menu private constructor(
     val anchorStart = location[0] + if (gravity == Gravity.START) 0 else anchor.width - cardWidth
     val x = anchorStart.coerceIn(display.left + edge, display.right - edge - cardWidth)
     val cardTop = if (above) anchorTop - gap - maxCardHeight else anchorBottom + gap
+    val targetScreenX = (anchorScreen[0] - location[0]) + x
+    val targetScreenY = (anchorScreen[1] - location[1]) + cardTop
 
-    card.background = GradientDrawable().apply {
-      cornerRadius = dp(20f).toFloat()
-      setColor(style.background)
+    val scrimColor = when {
+      contextMenu && style.dark -> 0x6E000000.toInt()
+      contextMenu -> 0x3D000000
+      style.dark -> 0x45000000
+      else -> 0x22000000
     }
-    // The hairline sits over the levels, which paint the card color edge to edge.
-    if (style.dark) {
-      card.foreground = GradientDrawable().apply {
-        cornerRadius = dp(20f).toFloat()
-        setStroke(dp(1f).coerceAtLeast(1), style.border)
-      }
+    scrim.setBackgroundColor(scrimColor)
+    root.addView(
+      scrim,
+      FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+    )
+
+    val radiusPx = dp(20f).toFloat()
+    card.background = LiquidGlassSurface.GlassDrawable(
+      dark = style.dark,
+      density = density,
+      cornerRadiusPx = radiusPx,
+      elevated = true,
+    )
+    // Drawn above child ScrollViews so the card always has a crisp outer edge against any surface.
+    card.foreground = GradientDrawable().apply {
+      shape = GradientDrawable.RECTANGLE
+      cornerRadius = radiusPx
+      setColor(Color.TRANSPARENT)
+      setStroke(
+        maxOf(1, (1f * density).roundToInt()),
+        if (style.dark) 0x3AFFFFFF else 0x26000000,
+      )
     }
     card.isClickable = true
-    card.outlineProvider = ViewOutlineProvider.BACKGROUND
+    card.outlineProvider = object : ViewOutlineProvider() {
+      override fun getOutline(view: View, outline: android.graphics.Outline) {
+        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+      }
+    }
     card.clipToOutline = true
-    card.elevation = dp(8f).toFloat()
-    root.addView(
+    card.elevation = dp(20f).toFloat()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      // Android scales outline shadow colors by theme spot/ambientShadowAlpha; keep full black here.
+      card.outlineAmbientShadowColor = Color.BLACK
+      card.outlineSpotShadowColor = Color.BLACK
+    }
+    cardSlot.addView(
       card,
       FrameLayout.LayoutParams(cardWidth, min(firstHeight, maxCardHeight)).apply {
-        setMargins(shadowMargin, shadowMargin, shadowMargin, shadowMargin)
         this.gravity = if (above) Gravity.BOTTOM else Gravity.TOP
+      },
+    )
+    root.addView(
+      cardSlot,
+      FrameLayout.LayoutParams(cardWidth, maxCardHeight).apply {
+        leftMargin = x
+        topMargin = cardTop
       },
     )
     push(first, animate = false)
 
-    popup.width = cardWidth + 2 * shadowMargin
-    popup.height = maxCardHeight + 2 * shadowMargin
+    root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+      override fun onPreDraw(): Boolean {
+        root.viewTreeObserver.removeOnPreDrawListener(this)
+        val rootScreen = IntArray(2)
+        root.getLocationOnScreen(rootScreen)
+        val adjustedX = targetScreenX - rootScreen[0]
+        val adjustedY = targetScreenY - rootScreen[1]
+        val lp = cardSlot.layoutParams as FrameLayout.LayoutParams
+        if (lp.leftMargin != adjustedX || lp.topMargin != adjustedY) {
+          lp.leftMargin = adjustedX
+          lp.topMargin = adjustedY
+          cardSlot.layoutParams = lp
+          return false
+        }
+        return true
+      }
+    })
+
+    val hostRoot = anchor.rootView
+    popup.width = hostRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT
+    popup.height = hostRoot.height.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT
     popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
     popup.isOutsideTouchable = true
     popup.isClippingEnabled = false
@@ -155,26 +226,45 @@ internal class T3Menu private constructor(
       heightAnimator?.cancel()
       onDismiss?.invoke()
     }
-    popup.showAtLocation(anchor, Gravity.NO_GRAVITY, x - shadowMargin, cardTop - shadowMargin)
+    popup.showAtLocation(anchor, Gravity.NO_GRAVITY, 0, 0)
 
-    card.pivotX = if (gravity == Gravity.START) 0f else cardWidth.toFloat()
+    scrim.alpha = 0f
+    scrim.animate()
+      .alpha(1f)
+      .setDuration(200L)
+      .setInterpolator(DecelerateInterpolator())
+      .start()
+
+    card.pivotX = if (gravity == Gravity.START) dp(24f).toFloat() else (cardWidth - dp(24f)).toFloat()
     card.pivotY = if (above) min(firstHeight, maxCardHeight).toFloat() else 0f
     card.alpha = 0f
-    card.scaleX = 0.88f
-    card.scaleY = 0.88f
-    card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(EMPHASIZED).start()
+    card.scaleX = 0.84f
+    card.scaleY = 0.84f
+    card.animate()
+      .alpha(1f)
+      .scaleX(1f)
+      .scaleY(1f)
+      .setDuration(240L)
+      .setInterpolator(SPRING_OPEN)
+      .start()
   }
 
   fun dismiss() {
     if (dismissing) return
     dismissing = true
+    scrim.animate().cancel()
+    scrim.animate()
+      .alpha(0f)
+      .setDuration(140L)
+      .setInterpolator(APPLE_EASE)
+      .start()
     card.animate().cancel()
     card.animate()
       .alpha(0f)
-      .scaleX(0.95f)
-      .scaleY(0.95f)
-      .setDuration(120)
-      .setInterpolator(EMPHASIZED_ACCELERATE)
+      .scaleX(0.92f)
+      .scaleY(0.92f)
+      .setDuration(140L)
+      .setInterpolator(APPLE_EASE)
       .withEndAction { runCatching { popup.dismiss() } }
       .start()
   }
@@ -184,19 +274,18 @@ internal class T3Menu private constructor(
     onSelect(item.id)
   }
 
-  // Levels stack in the card: a submenu slides in from the end over its parent, and back reverses.
   private fun push(level: View, animate: Boolean) {
     val previous = levels.lastOrNull()
     levels += level
     card.addView(level, FrameLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.MATCH_PARENT))
     if (!animate || previous == null) return
     level.translationX = cardWidth.toFloat()
-    level.animate().translationX(0f).setDuration(260).setInterpolator(EMPHASIZED).start()
+    level.animate().translationX(0f).setDuration(280L).setInterpolator(APPLE_EASE).start()
     previous.animate()
-      .translationX(-cardWidth * 0.25f)
+      .translationX(-cardWidth * 0.28f)
       .alpha(0f)
-      .setDuration(260)
-      .setInterpolator(EMPHASIZED)
+      .setDuration(280L)
+      .setInterpolator(APPLE_EASE)
       .withEndAction { previous.visibility = View.INVISIBLE }
       .start()
     resizeCard(level)
@@ -207,11 +296,11 @@ internal class T3Menu private constructor(
     val top = levels.removeAt(levels.lastIndex)
     val previous = levels.last()
     previous.visibility = View.VISIBLE
-    previous.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(EMPHASIZED).start()
+    previous.animate().translationX(0f).alpha(1f).setDuration(260L).setInterpolator(APPLE_EASE).start()
     top.animate()
       .translationX(cardWidth.toFloat())
-      .setDuration(240)
-      .setInterpolator(EMPHASIZED)
+      .setDuration(260L)
+      .setInterpolator(APPLE_EASE)
       .withEndAction { card.removeView(top) }
       .start()
     resizeCard(previous)
@@ -230,8 +319,8 @@ internal class T3Menu private constructor(
     val params = card.layoutParams
     heightAnimator?.cancel()
     heightAnimator = ValueAnimator.ofInt(params.height, target).apply {
-      duration = 260
-      interpolator = EMPHASIZED
+      duration = 260L
+      interpolator = APPLE_EASE
       addUpdateListener {
         params.height = it.animatedValue as Int
         card.layoutParams = params
@@ -243,95 +332,104 @@ internal class T3Menu private constructor(
   private fun buildLevel(sections: List<T3MenuSection>, header: String?, submenu: Boolean): View {
     val list = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
-      setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
     }
-    // Icons only when every row has one: a few Android drawables among unmapped symbols read as noise.
-    val rows = sections.flatMap { it.items }
-    val showIcons = rows.isNotEmpty() && rows.all { menuIcon(it.systemImage) != null }
+    val allRows = sections.flatMap { it.items }
+    val reserveCheckSlot = allRows.any { it.checked || it.keepsOpen }
     if (submenu) {
       list.addView(backRow(header ?: ""))
-      list.addView(divider())
+      list.addView(sectionBand())
     } else if (!header.isNullOrEmpty()) {
       list.addView(heading(header))
+      list.addView(hairline())
     }
-    sections.forEachIndexed { index, section ->
-      if (section.items.isEmpty()) return@forEachIndexed
-      if (index > 0 && list.childCount > 0) list.addView(divider())
-      section.title?.takeIf { it.isNotEmpty() }?.let { list.addView(heading(it)) }
-      for (item in section.items) list.addView(row(item, showIcons))
+    var addedSection = false
+    sections.forEach { section ->
+      if (section.items.isEmpty()) return@forEach
+      if (addedSection) list.addView(sectionBand())
+      addedSection = true
+      section.title?.takeIf { it.isNotEmpty() }?.let {
+        list.addView(heading(it))
+        list.addView(hairline())
+      }
+      section.items.forEachIndexed { itemIdx, item ->
+        if (itemIdx > 0) list.addView(hairline())
+        list.addView(row(item, reserveCheckSlot))
+      }
     }
     return ScrollView(context).apply {
-      // Opaque, so the level a submenu slides over doesn't show through it.
-      setBackgroundColor(style.background)
+      // Crisp elevated surface backing so submenus cover their parent cleanly and pop off dimmed content.
+      setBackgroundColor(if (style.dark) 0xFA2E2E35.toInt() else 0xFCFFFFFF.toInt())
       isVerticalScrollBarEnabled = false
       overScrollMode = View.OVER_SCROLL_NEVER
       addView(list)
     }
   }
 
-  private fun row(item: T3MenuItem, showIcon: Boolean): View {
+  private fun row(item: T3MenuItem, reserveCheckSlot: Boolean): View {
     var checked = item.checked
-    val pill = !item.keepsOpen
     val row = LinearLayout(context).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      minimumHeight = dp(48f)
-      setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+      minimumHeight = dp(44f)
+      setPadding(dp(14f), dp(9f), dp(14f), dp(9f))
       isEnabled = !item.disabled
       alpha = if (item.disabled) 0.38f else 1f
       contentDescription = item.title
     }
-    val icon = ImageView(context)
-    val titleView = text(item.title, 16f, style.foreground, medium = false).apply {
+    val checkView = ImageView(context)
+    val titleView = text(item.title, 15.5f, style.foreground, medium = false).apply {
       maxLines = 2
       ellipsize = TextUtils.TruncateAt.END
     }
-    val trailing = ImageView(context)
+
     fun paint() {
-      val color = when {
-        item.destructive -> style.danger
-        checked -> style.accent
-        else -> style.foreground
-      }
+      val color = if (item.destructive) style.danger else style.foreground
       titleView.setTextColor(color)
-      icon.imageTintList = ColorStateList.valueOf(if (item.destructive) style.danger else if (checked) style.accent else style.muted)
-      row.background = rowBackground(checked && pill)
       row.isSelected = checked
-      when {
-        item.children.isNotEmpty() -> {
-          trailing.setImageDrawable(drawable("ic_pierre_chevron_flat"))
-          trailing.rotation = 0f
-          trailing.imageTintList = ColorStateList.valueOf(style.muted)
-          trailing.visibility = View.VISIBLE
+      if (reserveCheckSlot) {
+        if (checked) {
+          checkView.setImageDrawable(drawable("ic_pierre_check"))
+          checkView.imageTintList = ColorStateList.valueOf(if (item.destructive) style.danger else style.foreground)
+          checkView.visibility = View.VISIBLE
+        } else {
+          checkView.visibility = View.INVISIBLE
         }
-        checked -> {
-          trailing.setImageDrawable(drawable("ic_pierre_check"))
-          trailing.rotation = 0f
-          trailing.imageTintList = ColorStateList.valueOf(style.accent)
-          trailing.visibility = View.VISIBLE
-        }
-        else -> trailing.visibility = if (item.keepsOpen) View.INVISIBLE else View.GONE
       }
     }
-    if (showIcon) {
-      icon.setImageDrawable(menuIcon(item.systemImage)?.let(::drawable))
-      row.addView(icon, iconParams(20f, start = 0f, end = 12f))
+
+    if (reserveCheckSlot) {
+      row.addView(checkView, iconParams(16f, start = 0f, end = 8f))
     }
     val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     labels.addView(titleView)
     item.subtitle?.takeIf { it.isNotEmpty() }?.let {
       labels.addView(
-        text(it, 13f, style.muted, medium = false).apply {
+        text(it, 12.5f, style.muted, medium = false).apply {
           maxLines = 2
           ellipsize = TextUtils.TruncateAt.END
-          setPadding(0, dp(1f), 0, 0)
+          setPadding(0, dp(1.5f), 0, 0)
         },
       )
     }
     row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    row.addView(trailing, iconParams(20f, start = 12f, end = 0f))
+    menuIcon(item.systemImage)?.let { name ->
+      val icon = ImageView(context).apply {
+        setImageDrawable(drawable(name))
+        imageTintList = ColorStateList.valueOf(if (item.destructive) style.danger else style.foreground)
+      }
+      row.addView(icon, iconParams(18f, start = 12f, end = 0f))
+    }
+    if (item.children.isNotEmpty()) {
+      val chevron = ImageView(context).apply {
+        setImageDrawable(drawable("ic_pierre_chevron_flat"))
+        imageTintList = ColorStateList.valueOf(style.muted)
+      }
+      row.addView(chevron, iconParams(16f, start = 6f, end = 0f))
+    }
     paint()
+
     if (!item.disabled) {
+      installAppleRowHighlight(row)
       row.setOnClickListener {
         when {
           dismissing -> Unit
@@ -353,21 +451,21 @@ internal class T3Menu private constructor(
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
       minimumHeight = dp(44f)
-      setPadding(dp(8f), dp(6f), dp(12f), dp(6f))
-      background = rowBackground(false)
+      setPadding(dp(12f), dp(8f), dp(14f), dp(8f))
       contentDescription = label
       setOnClickListener { if (!dismissing) pop() }
     }
+    installAppleRowHighlight(row)
     row.addView(
       ImageView(context).apply {
         setImageDrawable(drawable("ic_pierre_chevron_flat"))
         rotation = 180f
         imageTintList = ColorStateList.valueOf(style.muted)
       },
-      iconParams(20f, start = 0f, end = 8f),
+      iconParams(18f, start = 0f, end = 6f),
     )
     row.addView(
-      text(label, 15f, style.foreground, medium = true).apply {
+      text(label, 15.5f, style.foreground, medium = true).apply {
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
       },
@@ -376,8 +474,18 @@ internal class T3Menu private constructor(
     return row
   }
 
-  // Pierre drawables keep a margin around their 24 grid for badges that overflow it, so the view
-  // is that much larger and the margins take it back: the glyph lands where a [glyph]dp box would.
+  @SuppressLint("ClickableViewAccessibility")
+  private fun installAppleRowHighlight(target: View) {
+    val pressedColor = if (style.dark) 0x1EFFFFFF else 0x12000000
+    target.setOnTouchListener { v, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> v.setBackgroundColor(pressedColor)
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.setBackgroundColor(Color.TRANSPARENT)
+      }
+      false
+    }
+  }
+
   private fun iconParams(glyph: Float, start: Float, end: Float): LinearLayout.LayoutParams {
     val pad = glyph * ICON_PAD / 24f
     return LinearLayout.LayoutParams(dp(glyph + 2 * pad), dp(glyph + 2 * pad)).apply {
@@ -387,18 +495,25 @@ internal class T3Menu private constructor(
   }
 
   private fun heading(label: String): View =
-    text(label, 13f, style.muted, medium = true).apply {
+    text(label, 12f, style.muted, medium = true).apply {
       maxLines = 2
       ellipsize = TextUtils.TruncateAt.END
-      setPadding(dp(12f), dp(8f), dp(12f), dp(4f))
+      setPadding(dp(14f), dp(9f), dp(14f), dp(7f))
     }
 
-  private fun divider(): View =
+  private fun hairline(): View =
     View(context).apply {
-      setBackgroundColor(style.border)
-      layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f).coerceAtLeast(1)).apply {
-        setMargins(dp(12f), dp(6f), dp(12f), dp(6f))
-      }
+      setBackgroundColor(if (style.dark) 0x24FFFFFF else 0x1A000000)
+      layoutParams = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        maxOf(1, (0.5f * density).roundToInt()),
+      )
+    }
+
+  private fun sectionBand(): View =
+    View(context).apply {
+      setBackgroundColor(if (style.dark) 0x33000000 else 0x10000000)
+      layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6f))
     }
 
   private fun text(value: String, size: Float, color: Int, medium: Boolean): TextView =
@@ -410,19 +525,6 @@ internal class T3Menu private constructor(
       includeFontPadding = false
     }
 
-  private fun rowBackground(selected: Boolean): Drawable {
-    val radius = dp(14f).toFloat()
-    val fill = GradientDrawable().apply {
-      cornerRadius = radius
-      setColor(if (selected) style.accentBackground else Color.TRANSPARENT)
-    }
-    val mask = GradientDrawable().apply {
-      cornerRadius = radius
-      setColor(Color.WHITE)
-    }
-    return RippleDrawable(ColorStateList.valueOf(style.pressed), fill, mask)
-  }
-
   private fun drawable(name: String): Drawable? {
     val id = context.resources.getIdentifier(name, "drawable", context.packageName)
     if (id == 0) return null
@@ -430,27 +532,25 @@ internal class T3Menu private constructor(
   }
 
   companion object {
-    private val EMPHASIZED = PathInterpolator(0.2f, 0f, 0f, 1f)
-    /** scripts/pierre-symbols.ts's PAD: the viewport margin around each Pierre icon's 24 grid. */
+    private val SPRING_OPEN = OvershootInterpolator(0.75f)
+    private val APPLE_EASE = PathInterpolator(0.32f, 0.72f, 0f, 1f)
     private const val ICON_PAD = 3f
-    private val EMPHASIZED_ACCELERATE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
 
-    /** Opens [sections] under [anchor], or over it when there is more room above. */
     fun show(
       anchor: View,
       sections: List<T3MenuSection>,
       title: String? = null,
       gravity: Int = Gravity.START,
+      contextMenu: Boolean = false,
       onDismiss: (() -> Unit)? = null,
       onSelect: (String) -> Unit,
     ): T3Menu? {
       if (sections.all { it.items.isEmpty() } || anchor.windowToken == null) return null
-      val menu = T3Menu(anchor, title?.takeIf { it.isNotEmpty() }, gravity, onSelect, onDismiss)
+      val menu = T3Menu(anchor, title?.takeIf { it.isNotEmpty() }, gravity, contextMenu, onSelect, onDismiss)
       menu.show(sections)
       return menu
     }
 
-    /** Sections from flat rows that name their section, in first-seen order. */
     fun <T> sectioned(
       rows: List<T>,
       section: (T) -> String,
@@ -464,7 +564,6 @@ internal class T3Menu private constructor(
       }
     }
 
-    /** A tree from rows that name their parent by id, as ContextMenuView's items do. */
     fun <T> tree(
       rows: List<T>,
       id: (T) -> String,
@@ -487,7 +586,6 @@ internal class T3Menu private constructor(
       return level("")
     }
 
-    /** The Pierre drawable for an SF Symbol name; names without one draw no icon. */
     fun menuIcon(systemImage: String?): String? {
       val name = systemImage?.takeIf { it.isNotEmpty() } ?: return null
       return PIERRE_SYMBOLS[name] ?: PIERRE_SYMBOLS[name.removeSuffix(".fill")]
@@ -549,16 +647,15 @@ internal object T3MenuStyle {
       muted = palette.headerMuted,
       accent = palette.actionBg,
       accentBackground = (palette.actionBg and 0x00FFFFFF) or (0x29 shl 24),
-      danger = if (palette.dark) 0xFFF87171.toInt() else 0xFFDC2626.toInt(),
+      danger = if (palette.dark) 0xFFFF453A.toInt() else 0xFFFF3B30.toInt(),
       border = palette.borderColor,
-      pressed = (palette.headerFg and 0x00FFFFFF) or (0x1A shl 24),
+      pressed = (palette.headerFg and 0x00FFFFFF) or (0x18 shl 24),
       font = null,
       fontMedium = null,
     )
   }
 }
 
-/** A filter menu's rows: those sharing a `group` form one section, titled when there are several. */
 internal fun filterMenuSections(filters: List<NavigationFilter>): List<T3MenuSection> =
   T3Menu.sectioned(filters, { it.group }, titled = true) { filter ->
     T3MenuItem(
@@ -573,7 +670,6 @@ internal fun filterMenuSections(filters: List<NavigationFilter>): List<T3MenuSec
     )
   }
 
-/** ContextMenuView's rows: an item that others name as `parent` opens them as a submenu. */
 internal fun contextMenuSections(entries: List<MenuItem>): List<T3MenuSection> =
   T3Menu.tree(entries, { it.id }, { it.parent }) { entry, children ->
     T3MenuItem(
@@ -590,50 +686,81 @@ internal fun contextMenuSections(entries: List<MenuItem>): List<T3MenuSection> =
   }
 
 /**
- * Material feedback for an invisible menu trigger laid over a view drawn in JS: a ripple while
- * pressed and a held state layer while its menu is open, both clipped to the parent's rounded
- * outline so a pill chip or a card row gets its own shape.
+ * Apple iOS press & open highlight for an invisible menu trigger laid over a view drawn in JS:
+ * uniform shaped state overlay matching the parent's (or its visual child's) exact bounds and
+ * corner radii across solid backgrounds, gradients, maskedCorners, pills, circles, and bare icons.
  */
 internal class MenuTriggerFeedback(private val view: View) {
   private val palette get() = AndroidNavigationChrome.paletteFor(view.context)
-  private val stateLayer = GradientDrawable()
-  private val mask = GradientDrawable().apply { setColor(Color.WHITE) }
-  private val ripple = RippleDrawable(ColorStateList.valueOf(Color.TRANSPARENT), stateLayer, mask)
-  val drawable: Drawable get() = ripple
+  private val stateLayer = PressHighlightDrawable()
+  private val shapeRect = RectF()
+  private val shapeRadii = FloatArray(8)
+  private var fadeAnim: ValueAnimator? = null
+  val drawable: Drawable get() = stateLayer
 
   var open = false
     set(value) {
       field = value
-      paint()
+      paint(pressed = false)
     }
 
   init {
-    // Nitro UI owns a view's outline and clipping, so the drawables carry the shape themselves: the
-    // trigger fills its parent, whose rounded corners (a pill chip, a card row) they take on.
-    view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-      val radius = parentCornerRadius(v)
-      mask.cornerRadius = radius
-      stateLayer.cornerRadius = radius
+    view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+      syncShape()
     }
-    paint()
+    paint(pressed = false)
   }
 
-  // Nitro UI draws a view's rounded corners with a GradientDrawable background, possibly layered.
-  private fun parentCornerRadius(target: View): Float {
-    fun radius(drawable: Drawable?): Float? = when (drawable) {
-      is GradientDrawable -> drawable.cornerRadius
-      is android.graphics.drawable.LayerDrawable ->
-        (0 until drawable.numberOfLayers).firstNotNullOfOrNull { radius(drawable.getDrawable(it)) }
-      else -> null
+  fun setPressedVisual(pressed: Boolean) {
+    paint(pressed)
+  }
+
+  private fun syncShape() {
+    val host = view.parent as? View ?: view
+    PressShape.resolve(host, shapeRect, shapeRadii, excludeChild = if (host === view) null else view)
+    if (host !== view) {
+      shapeRect.offset(-view.left.toFloat(), -view.top.toFloat())
     }
-    val parent = target.parent as? View ?: return 0f
-    return (radius(parent.background) ?: 0f).coerceAtMost(minOf(target.width, target.height) / 2f)
+    stateLayer.setShape(
+      shapeRect.left,
+      shapeRect.top,
+      shapeRect.right,
+      shapeRect.bottom,
+      shapeRadii,
+      view.width,
+      view.height,
+    )
   }
 
   private fun overlay(alpha: Int): Int = (palette.headerFg and 0x00FFFFFF) or (alpha shl 24)
 
-  private fun paint() {
-    ripple.setColor(ColorStateList.valueOf(overlay(0x29)))
-    stateLayer.setColor(if (open) overlay(0x1F) else Color.TRANSPARENT)
+  private fun paint(pressed: Boolean) {
+    fadeAnim?.cancel()
+    val targetAlpha = when {
+      open -> 0x1A
+      pressed -> 0x16
+      else -> 0x00
+    }
+    if (pressed || open) {
+      syncShape()
+      stateLayer.setHighlightColor(overlay(targetAlpha))
+      stateLayer.setHighlightAlpha(1f)
+      view.invalidate()
+    } else {
+      val start = stateLayer.currentAlphaFraction
+      if (start <= 0.001f) {
+        stateLayer.setHighlightAlpha(0f)
+      } else {
+        fadeAnim = ValueAnimator.ofFloat(start, 0f).apply {
+          duration = 160L
+          interpolator = DecelerateInterpolator()
+          addUpdateListener {
+            stateLayer.setHighlightAlpha(it.animatedValue as Float)
+            view.invalidate()
+          }
+          start()
+        }
+      }
+    }
   }
 }

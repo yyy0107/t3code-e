@@ -6,9 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Outline
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -21,11 +19,8 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityEvent
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
@@ -42,9 +37,11 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class HybridSwipeActionsView
 private constructor(
@@ -82,7 +79,7 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      hostView.labelTextColor = parseCssColor(value) ?: 0xFF71717A.toInt()
+      hostView.labelTextColor = parseCssColor(value) ?: 0xFF8E8E93.toInt()
     }
 
   override var resetKey: String = ""
@@ -116,20 +113,27 @@ private constructor(
   }
 }
 
-// Android's list swipe, like Gmail: the row rounds into a card and follows the finger, and a pill
-// in the action's color stretches into the space it leaves, its icon centered. Left runs the first action, right the second. Past the threshold
-// (or flung) the row flies off and the action runs; short of it, the row springs back. An action
-// with a menu springs back and opens its menu instead, like Gmail's snooze.
+/**
+ * Apple iOS trailing circular swipe action tray (matching HybridSwipeActionsView.swift):
+ * swiping left reveals circular colored action buttons with caption labels underneath; releasing
+ * settles into an open tray (one open row at a time) or triggers full-swipe primary action when
+ * pulled past threshold, stretching the primary pill with a crisp haptic click.
+ */
 private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private val density = resources.displayMetrics.density
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-  private val minFlingVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
 
   private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+  }
   private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     textAlign = Paint.Align.CENTER
     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
   }
+  private val pillRect = RectF()
   private val icons = HashMap<String, Drawable?>()
 
   private var resolvedActions: Array<SwipeAction> = emptyArray()
@@ -137,7 +141,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   var hasActions: Boolean = false
   var compact: Boolean = false
   var actionsBackgroundColor: Int? = null
-  var labelTextColor: Int = 0xFF71717A.toInt()
+  var labelTextColor: Int = 0xFF8E8E93.toInt()
   var actionProvider: Callback<() -> Array<SwipeAction>>? = null
     set(value) {
       field = value
@@ -145,31 +149,25 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
   var onAction: Callback<(id: String) -> Unit>? = null
 
-  /** The children's horizontal shift: negative reveals the right edge (first action). */
-  private var offsetPx = 0f
+  /** How far the content is shifted left (>= 0). */
+  private var revealPx = 0f
+  private var panStartReveal = 0f
   private var armed = false
   private var dragging = false
+  private var dismissed = false
+  private var pressedButtonIndex = -1
   private var downX = 0f
   private var downY = 0f
   private var velocityTracker: VelocityTracker? = null
   private var springAnim: SpringAnimation? = null
-  private var flyAnim: ValueAnimator? = null
-  private var iconScale = 1f
-  private val pillPath = Path()
-  private val pillRect = RectF()
-  private var cornerPx = 0f
-  private val rowOutline = object : ViewOutlineProvider() {
-    override fun getOutline(view: View, outline: Outline) {
-      outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
-    }
-  }
-  private var iconAnim: ValueAnimator? = null
+  private var dismissAnim: ValueAnimator? = null
+  private var gapClose: GapClose? = null
 
-  private val thresholdPx get() = max(96f * density, width * 0.4f)
-  // A lazy provider only swipes while the row says it has actions: a row that cannot swipe keeps
-  // its provider mounted, and asking it on every drag would call into JavaScript for nothing.
-  private val swipeEnabled get() =
-    if (actionProvider != null) hasActions else hasActions || resolvedActions.isNotEmpty()
+  private val slotWidthPx get() = SLOT_WIDTH_DP * density
+  private val actionsWidthPx get() = slotWidthPx * resolvedActions.size
+  private val fullSwipeThresholdPx get() = max(actionsWidthPx + 44f * density, width * 0.58f)
+  private val swipeEnabled
+    get() = if (actionProvider != null) hasActions else hasActions || resolvedActions.isNotEmpty()
 
   fun setStaticActions(next: Array<SwipeAction>) {
     resolvedActions = next
@@ -177,9 +175,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     if (next.isEmpty() && actionProvider == null) resetSnap()
   }
 
-  // A new swipe asks again so time-based entries (snooze times) are current; its drag reuses them.
   private fun refreshLazyActions() {
-    if (actionProvider != null && offsetPx == 0f && !dragging) actionsLoaded = false
+    if (actionProvider != null && revealPx == 0f && !dragging && !dismissed) actionsLoaded = false
   }
 
   private fun ensureActionsLoaded() {
@@ -190,50 +187,38 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     actionsLoaded = true
   }
 
-  /** The action a swipe in this direction runs: left the first, right the second. */
-  private fun actionFor(offset: Float): SwipeAction? =
-    if (offset < 0f) resolvedActions.getOrNull(0) else if (offset > 0f) resolvedActions.getOrNull(1) else null
-
   fun resetSnap() {
-    gone = false
-    // The rows below keep sliding: this view may be reused for another row as the list updates.
+    dismissed = false
     gapClose = null
     springAnim?.cancel()
     springAnim = null
-    flyAnim?.cancel()
-    flyAnim = null
+    dismissAnim?.cancel()
+    dismissAnim = null
     armed = false
     dragging = false
+    pressedButtonIndex = -1
+    if (openRow?.get() === this) openRow = null
     actionsLoaded = actionProvider == null
-    setOffset(0f)
+    setReveal(0f)
   }
 
   fun closeAnimated() {
     armed = false
-    flyAnim?.cancel()
-    // A row that went away and comes back (its action failed) reopens its place first.
-    gone = false
+    dismissAnim?.cancel()
+    dismissAnim = null
+    dismissed = false
+    pressedButtonIndex = -1
+    if (openRow?.get() === this) openRow = null
     gapClose?.release(restore = true)
     gapClose = null
-    animateOffsetTo(0f)
+    settleTo(0f, 0f)
   }
 
-  private var gapClose: GapClose? = null
-  /** The row went off the edge; its pill stays hidden while the list takes it away. */
-  private var gone = false
-
-  /**
-   * The rows below a swiped-away row slide up at once, like Gmail, rather than after the list's
-   * update round-trips. Each row is drawn where it is on its way to, whatever the list lays it out
-   * at: when the update moves it up, its translation takes the move back in the same frame, so the
-   * slide carries on without a jump however soon or late the update lands.
-   */
   private inner class GapClose(private val list: ViewGroup, cell: View) : ViewTreeObserver.OnGlobalLayoutListener {
     private val rows = ArrayList<Pair<View, Int>>()
     private val height = cell.height.toFloat()
     private var progress = 0f
     private var slide: ValueAnimator? = null
-    /** The list's update moved the rows; rows it left where they were (a shelf pinned below) are its call. */
     private var landed = false
     private val giveUp = Runnable { if (!landed && gapClose === this) closeAnimated() else release(restore = false) }
 
@@ -244,14 +229,13 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       }
       slide = animateProgress(1f) { if (landed) release(restore = false) }
       list.viewTreeObserver.addOnGlobalLayoutListener(this)
-      // An action that never removes the row (the list kept it) shows it again.
       list.postDelayed(giveUp, GAP_GIVE_UP_MS)
     }
 
     private fun animateProgress(to: Float, onEnd: () -> Unit): ValueAnimator =
       ValueAnimator.ofFloat(progress, to).apply {
         duration = GAP_CLOSE_MS
-        interpolator = STANDARD_EASING
+        interpolator = APPLE_EASE
         addUpdateListener {
           progress = it.animatedValue as Float
           place()
@@ -290,11 +274,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       slide = null
       if (gapClose === this) gapClose = null
       if (restore) {
-        // Back down to where the rows were, then nothing is left to track.
         val tracked = ArrayList(rows)
         ValueAnimator.ofFloat(progress, 0f).apply {
           duration = GAP_CLOSE_MS
-          interpolator = STANDARD_EASING
+          interpolator = APPLE_EASE
           addUpdateListener { anim ->
             val p = anim.animatedValue as Float
             for ((row, top) in tracked) if (row.parent === list) row.translationY = top - height * p - row.top
@@ -320,63 +303,69 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     gapClose = GapClose(list, cell)
   }
 
-  private fun setOffset(next: Float) {
-    if (offsetPx == next) return
-    offsetPx = next
-    // The row lifts into a card as it leaves its place, and settles flat again on its way back.
-    val corner = min(abs(next) * 0.5f, CARD_CORNER_DP * density)
-    val cornersChanged = corner != cornerPx
-    cornerPx = corner
+  private fun setReveal(next: Float) {
+    val clamped = next.coerceAtLeast(0f)
+    if (revealPx == clamped) return
+    revealPx = clamped
     for (i in 0 until childCount) {
-      val child = getChildAt(i)
-      child.translationX = next
-      if (corner > 0f && child.outlineProvider !== rowOutline) {
-        child.outlineProvider = rowOutline
-        child.clipToOutline = true
-      } else if (corner == 0f && child.outlineProvider === rowOutline) {
-        child.clipToOutline = false
-        child.outlineProvider = ViewOutlineProvider.BACKGROUND
-      }
-      if (cornersChanged && corner > 0f) child.invalidateOutline()
+      getChildAt(i).translationX = -clamped
     }
     invalidate()
   }
 
-  private fun animateOffsetTo(target: Float) {
+  private fun settleTo(target: Float, velocityPxPerSec: Float) {
     springAnim?.cancel()
-    if (abs(offsetPx - target) < 0.5f) {
-      setOffset(target)
+    if (abs(revealPx - target) < 0.5f) {
+      setReveal(target)
       return
     }
-    val anim = SpringAnimation(FloatValueHolder(offsetPx)).apply {
+    val anim = SpringAnimation(FloatValueHolder(revealPx)).apply {
+      setStartVelocity(-velocityPxPerSec)
       spring = SpringForce(target).apply {
-        stiffness = SpringForce.STIFFNESS_MEDIUM
-        dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
+        stiffness = 380f
+        dampingRatio = 0.86f
       }
-      addUpdateListener { _, value, _ -> setOffset(value) }
+      addUpdateListener { _, value, _ -> setReveal(value) }
     }
     springAnim = anim
     anim.start()
   }
 
-  // Off the edge it came from, keeping the finger's speed, then the action runs.
-  private fun flyOff(direction: Float, velocity: Float, onEnd: () -> Unit) {
+  private fun commitFullSwipe() {
+    val primary = resolvedActions.firstOrNull() ?: return
+    if (primary.fullSwipe == "none") {
+      settleTo(actionsWidthPx, 0f)
+      return
+    }
+    if (primary.menu.isNotEmpty()) {
+      settleTo(0f, 0f)
+      showMenu(primary)
+      return
+    }
+    if (primary.fullSwipe == "close") {
+      closeAnimated()
+      onAction?.callAndForget(primary.id)
+      return
+    }
     springAnim?.cancel()
-    val target = direction * width
-    val distance = abs(target - offsetPx)
-    val speed = max(abs(velocity), 2400f * density)
-    val anim = ValueAnimator.ofFloat(offsetPx, target).apply {
-      duration = (distance / speed * 1000f).toLong().coerceIn(120L, 260L)
-      interpolator = DecelerateInterpolator()
-      addUpdateListener { setOffset(it.animatedValue as Float) }
+    dismissed = true
+    if (openRow?.get() === this) openRow = null
+    val target = max(revealPx, width.toFloat())
+    dismissAnim = ValueAnimator.ofFloat(revealPx, target).apply {
+      duration = 220L
+      interpolator = APPLE_EASE
+      addUpdateListener { setReveal(it.animatedValue as Float) }
       addListener(object : AnimatorListenerAdapter() {
         var cancelled = false
         override fun onAnimationCancel(animation: Animator) { cancelled = true }
-        override fun onAnimationEnd(animation: Animator) { if (!cancelled) onEnd() }
+        override fun onAnimationEnd(animation: Animator) {
+          if (cancelled || !dismissed) return
+          closeGap()
+          onAction?.callAndForget(primary.id)
+        }
       })
+      start()
     }
-    flyAnim = anim
-    anim.start()
   }
 
   private fun setArmed(next: Boolean) {
@@ -389,92 +378,166 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         else -> HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
       },
     )
-    iconAnim?.cancel()
-    // Like Gmail's icon morph: armed, it settles smaller with a little give.
-    iconAnim = ValueAnimator.ofFloat(iconScale, if (next) 0.8f else 1f).apply {
-      duration = 220L
-      interpolator = OvershootInterpolator(3f)
-      addUpdateListener {
-        iconScale = it.animatedValue as Float
-        invalidate()
-      }
-      start()
-    }
   }
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    if (openRow?.get() === this) openRow = null
     gapClose = null
     springAnim?.cancel()
-    flyAnim?.cancel()
-    iconAnim?.cancel()
+    dismissAnim?.cancel()
   }
 
   override fun dispatchDraw(canvas: Canvas) {
-    val action = actionFor(offsetPx)
-    if (action != null && abs(offsetPx) > 0.5f && !gone) drawBackdrop(canvas, action)
+    if (revealPx > 0.5f && !dismissed && resolvedActions.isNotEmpty()) {
+      drawTrailingTray(canvas)
+    }
     super.dispatchDraw(canvas)
   }
 
-  private fun drawBackdrop(canvas: Canvas, action: SwipeAction) {
-    val gap = PILL_GAP_DP * density
-    val edge = PILL_EDGE_DP * density
-    val inset = PILL_INSET_DP * density
-    val reveal = abs(offsetPx) - gap - edge
-    if (reveal <= 0f) return
-    val fromRight = offsetPx < 0f
-    if (fromRight) {
-      pillRect.set(width - edge - reveal, inset, width - edge, height - inset)
-    } else {
-      pillRect.set(edge, inset, edge + reveal, height - inset)
-    }
-    val radius = pillRect.height() / 2f
-    pillPath.reset()
-    pillPath.addRoundRect(pillRect, radius, radius, Path.Direction.CW)
-    bgPaint.color = parseCssColor(action.fill) ?: 0xFF3F3F46.toInt()
-    canvas.drawPath(pillPath, bgPaint)
+  private fun progress(value: Float, from: Float, to: Float): Float {
+    if (to <= from) return if (value >= to) 1f else 0f
+    return ((value - from) / (to - from)).coerceIn(0f, 1f)
+  }
 
-    val iconColor = parseCssColor(action.iconColor) ?: Color.WHITE
-    val glyph = (if (compact) 20f else 24f) * density * iconScale
-    val cx = pillRect.centerX()
-    val cy = pillRect.centerY()
+  private fun drawTrailingTray(canvas: Canvas) {
+    val h = height.toFloat()
+    val w = width.toFloat()
+    if (h <= 0f || w <= 0f) return
+
+    actionsBackgroundColor?.let { bg ->
+      bgPaint.color = bg
+      canvas.drawRect(w - revealPx, 0f, w, h, bgPaint)
+    }
+
+    val totalW = actionsWidthPx
+    val threshold = fullSwipeThresholdPx
+    val isCompact = compact || h < (CIRCLE_DP + LABEL_OFFSET_DP * 2 + LABEL_HEIGHT_DP) * density
+    val circle = (if (isCompact) COMPACT_CIRCLE_DP else CIRCLE_DP) * density
+    val showsLabel = !isCompact || h >= circle + 12f * density
+    val labelH = LABEL_HEIGHT_DP * density
+    val stackH = circle + if (showsLabel) labelH else 0f
+    val circleTop = ((h - stackH) / 2f).roundToInt().toFloat()
+    val stretch = max(revealPx - totalW, 0f)
+    val fullProg = progress(revealPx, totalW, threshold + 20f * density)
+    val armedProg = progress(revealPx, threshold, threshold + 20f * density)
+    val trayLeft = w - max(revealPx, totalW) + max(totalW - revealPx, 0f)
+    val single = resolvedActions.size == 1
+
     canvas.save()
-    canvas.clipPath(pillPath)
-    val icon = pierreIcon(action.systemImage)
-    if (icon != null) {
-      // Pierre drawables keep a 3-unit margin around their 24 grid (see T3Menu.iconParams).
-      val half = (glyph + 2 * glyph * 3f / 24f) / 2f
-      icon.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-      icon.setTint(iconColor)
-      icon.draw(canvas)
-    } else if (action.title.isNotEmpty()) {
-      glyphPaint.color = iconColor
-      glyphPaint.textSize = 15f * density * iconScale
-      canvas.drawText(action.title.take(1).uppercase(), cx, cy - (glyphPaint.descent() + glyphPaint.ascent()) / 2f, glyphPaint)
+    canvas.clipRect(w - revealPx, 0f, w, h)
+
+    // Draw secondary buttons first so the stretching primary pill glides cleanly over them.
+    for (index in resolvedActions.lastIndex downTo 0) {
+      val action = resolvedActions[index]
+      val primary = index == 0
+      val entry = if (primary && !single) {
+        progress(revealPx, slotWidthPx * 0.55f, totalW * 0.85f)
+      } else {
+        progress(revealPx, 8f * density, slotWidthPx * 0.72f)
+      }
+      val alphaFactor = if (primary) entry else entry * (1f - fullProg)
+      if (alphaFactor <= 0.01f) continue
+
+      val pressedFactor = if (pressedButtonIndex == index) 0.72f else 1f
+      val effectiveAlpha = (alphaFactor * pressedFactor * 255f).roundToInt().coerceIn(0, 255)
+      val scale = 0.78f + 0.22f * entry
+      val slotX = trayLeft + slotWidthPx * index + 18f * density * (1f - entry) - (if (primary) 0f else stretch)
+      val circleLeft = slotX + (slotWidthPx - circle) / 2f
+      val pillStretch = if (primary) stretch else 0f
+
+      val pillLeft = circleLeft - pillStretch
+      val pillWidth = circle + pillStretch
+      val cx = pillLeft + pillWidth / 2f
+      val cy = circleTop + circle / 2f
+
+      canvas.save()
+      canvas.scale(scale, scale, cx, cy)
+
+      val fillColor = parseCssColor(action.fill) ?: 0xFF3F3F46.toInt()
+      pillPaint.color = fillColor
+      pillPaint.alpha = ((Color.alpha(fillColor) / 255f) * effectiveAlpha).roundToInt().coerceIn(0, 255)
+      pillRect.set(pillLeft, circleTop, pillLeft + pillWidth, circleTop + circle)
+      canvas.drawRoundRect(pillRect, circle / 2f, circle / 2f, pillPaint)
+
+      val iconColor = parseCssColor(action.iconColor) ?: Color.WHITE
+      val glyph = (if (isCompact) COMPACT_ICON_DP else ICON_DP) * density
+      val iconCenterX = circleLeft - pillStretch * (0.5f + armedProg * 0.5f) + circle / 2f
+      val icon = pierreIcon(action.systemImage)
+      if (icon != null) {
+        val half = (glyph + 2f * glyph * 3f / 24f) / 2f
+        icon.setBounds(
+          (iconCenterX - half).roundToInt(),
+          (cy - half).roundToInt(),
+          (iconCenterX + half).roundToInt(),
+          (cy + half).roundToInt(),
+        )
+        icon.setTint(iconColor)
+        icon.alpha = effectiveAlpha
+        icon.draw(canvas)
+      } else if (action.title.isNotEmpty()) {
+        glyphPaint.color = iconColor
+        glyphPaint.alpha = effectiveAlpha
+        glyphPaint.textSize = 13f * density
+        canvas.drawText(
+          action.title.take(1).uppercase(),
+          iconCenterX,
+          cy - (glyphPaint.descent() + glyphPaint.ascent()) / 2f,
+          glyphPaint,
+        )
+      }
+
+      if (showsLabel && action.title.isNotEmpty()) {
+        val labelFade = if (primary) {
+          1f - progress(revealPx, threshold - 24f * density, threshold)
+        } else {
+          1f - progress(stretch, 0f, slotWidthPx - circle)
+        }
+        val labelAlpha = (effectiveAlpha * labelFade).roundToInt().coerceIn(0, 255)
+        if (labelAlpha > 2) {
+          labelPaint.color = labelTextColor
+          labelPaint.alpha = labelAlpha
+          labelPaint.textSize = 10f * density
+          val labelY = circleTop + circle + (if (isCompact) 0f else LABEL_OFFSET_DP * density) - labelPaint.ascent()
+          val labelCenterX = slotX + slotWidthPx / 2f - pillStretch * 0.5f
+          canvas.drawText(action.title, labelCenterX, labelY, labelPaint)
+        }
+      }
+      canvas.restore()
     }
     canvas.restore()
   }
 
-  private fun canSwipe(dx: Float): Boolean {
-    ensureActionsLoaded()
-    return actionFor(dx) != null
+  private fun trayButtonIndexAt(x: Float): Int {
+    if (revealPx <= 1f || resolvedActions.isEmpty()) return -1
+    val trayStart = width - revealPx
+    if (x < trayStart) return -1
+    val index = ((x - trayStart) / slotWidthPx).toInt()
+    return if (index in resolvedActions.indices) index else -1
   }
 
   override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-    if (!swipeEnabled) return false
+    if (!swipeEnabled || dismissed) return false
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         refreshLazyActions()
         downX = event.x
         downY = event.y
         dragging = false
+        if (revealPx > 0.5f) {
+          // Intercept taps anywhere on an open row (tray buttons or content cover to close).
+          return true
+        }
       }
       MotionEvent.ACTION_MOVE -> {
         val dx = event.x - downX
         val dy = event.y - downY
-        if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f && canSwipe(dx)) {
-          startDrag()
-          return true
+        if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.15f && (dx < 0f || revealPx > 0f)) {
+          ensureActionsLoaded()
+          if (resolvedActions.isNotEmpty()) {
+            startDrag()
+            return true
+          }
         }
       }
     }
@@ -483,17 +546,17 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   private fun startDrag() {
     springAnim?.cancel()
-    flyAnim?.cancel()
+    dismissAnim?.cancel()
     dragging = true
-    // The drag starts from the finger, not from where it crossed the slop.
-    downX -= offsetPx
+    panStartReveal = revealPx
+    pressedButtonIndex = -1
+    openRow?.get()?.takeIf { it !== this }?.closeAnimated()
+    openRow = WeakReference(this)
     parent?.requestDisallowInterceptTouchEvent(true)
-    // The row's press ripple ends with the cancel this drag sends it; skip its fade like a list does.
-    post { for (i in 0 until childCount) getChildAt(i).jumpDrawablesToCurrentState() }
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    if (!swipeEnabled) return false
+    if (!swipeEnabled || dismissed) return false
     if (velocityTracker == null) velocityTracker = VelocityTracker.obtain()
     velocityTracker?.addMovement(event)
     when (event.actionMasked) {
@@ -502,16 +565,23 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         downX = event.x
         downY = event.y
         dragging = false
+        pressedButtonIndex = trayButtonIndexAt(event.x)
+        if (pressedButtonIndex >= 0) invalidate()
         return true
       }
       MotionEvent.ACTION_MOVE -> {
         val dx = event.x - downX
-        if (!dragging && abs(dx) > touchSlop && abs(dx) > abs(event.y - downY) && canSwipe(dx)) startDrag()
+        val dy = event.y - downY
+        if (!dragging && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+          ensureActionsLoaded()
+          if (resolvedActions.isNotEmpty()) startDrag()
+        }
         if (dragging) {
-          // A side with no action resists instead of revealing nothing.
-          val next = if (actionFor(dx) == null) dx * 0.15f else dx
-          setOffset(next.coerceIn(-width.toFloat(), width.toFloat()))
-          setArmed(actionFor(offsetPx) != null && abs(offsetPx) >= thresholdPx)
+          val maxLimit = if (resolvedActions.firstOrNull()?.fullSwipe == "none") actionsWidthPx else width.toFloat()
+          val raw = panStartReveal - dx
+          val next = raw.coerceIn(0f, maxLimit)
+          setReveal(next)
+          setArmed(resolvedActions.firstOrNull()?.fullSwipe != "none" && revealPx >= fullSwipeThresholdPx)
           return true
         }
       }
@@ -522,52 +592,63 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         val vx = vt?.xVelocity ?: 0f
         vt?.recycle()
         velocityTracker = null
-        if (!dragging) return false
-        dragging = false
-        val action = actionFor(offsetPx)
-        val direction = if (offsetPx < 0f) -1f else 1f
-        val flung = abs(vx) > minFlingVelocity * 4 && vx * direction > 0f && abs(offsetPx) > thresholdPx * 0.35f
-        val commit = event.actionMasked == MotionEvent.ACTION_UP && action != null && (armed || flung)
-        setArmed(false)
-        if (!commit || action == null) {
-          animateOffsetTo(0f)
-        } else {
-          run(action, direction, vx)
+
+        val tappedBtn = pressedButtonIndex
+        pressedButtonIndex = -1
+        invalidate()
+
+        if (!dragging) {
+          if (event.actionMasked == MotionEvent.ACTION_UP && revealPx > 0.5f) {
+            val hit = trayButtonIndexAt(event.x)
+            if (hit >= 0 && hit == tappedBtn) {
+              val action = resolvedActions[hit]
+              if (action.menu.isNotEmpty()) {
+                showMenu(action)
+              } else {
+                closeAnimated()
+                onAction?.callAndForget(action.id)
+              }
+            } else {
+              closeAnimated()
+            }
+            return true
+          }
+          return false
         }
+
+        dragging = false
+        val primaryCanFullSwipe = resolvedActions.firstOrNull()?.fullSwipe != "none"
+        if (event.actionMasked == MotionEvent.ACTION_UP && primaryCanFullSwipe && revealPx >= fullSwipeThresholdPx) {
+          setArmed(false)
+          commitFullSwipe()
+          return true
+        }
+        setArmed(false)
+        val projected = revealPx - vx * 0.05f
+        val opens = event.actionMasked == MotionEvent.ACTION_UP &&
+          (if (panStartReveal > 0f) projected >= actionsWidthPx * 0.58f else projected > actionsWidthPx * 0.42f)
+        if (!opens && openRow?.get() === this) openRow = null
+        settleTo(if (opens) actionsWidthPx else 0f, vx)
         return true
       }
     }
-    return dragging
+    return dragging || revealPx > 0.5f
   }
 
-  private fun run(action: SwipeAction, direction: Float, velocity: Float) {
-    if (action.menu.isNotEmpty()) {
-      animateOffsetTo(0f)
-      showMenu(action, if (direction < 0f) Gravity.END else Gravity.START)
-    } else if (action.fullSwipe == "dismiss") {
-      flyOff(direction, velocity) {
-        gone = true
-        invalidate()
-        closeGap()
-        onAction?.callAndForget(action.id)
-      }
-    } else {
-      animateOffsetTo(0f)
-      onAction?.callAndForget(action.id)
-    }
-  }
-
-  private fun showMenu(action: SwipeAction, gravity: Int) {
+  private fun showMenu(action: SwipeAction) {
     T3Menu.show(
       this,
       contextMenuSections(action.menu.toList()),
       title = action.menuTitle,
-      gravity = gravity,
-    ) { id -> onAction?.callAndForget(id) }
+      gravity = Gravity.END,
+      contextMenu = true,
+      onDismiss = { closeAnimated() },
+    ) { id ->
+      closeAnimated()
+      onAction?.callAndForget(id)
+    }
   }
 
-  // Swiping is the shortcut; TalkBack reaches the same actions from the row's action list. It reads
-  // that list from the view it focuses, the tappable row inside this one, not from this view.
   private val rowAccessibility = object : AccessibilityDelegateCompat() {
     override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
       super.onInitializeAccessibilityNodeInfo(host, info)
@@ -582,7 +663,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     override fun performAccessibilityAction(host: View, id: Int, args: Bundle?): Boolean {
       val action = resolvedActions.getOrNull(accessibilityActionIds.indexOf(id))
       if (action == null || !swipeEnabled) return super.performAccessibilityAction(host, id, args)
-      if (action.menu.isNotEmpty()) showMenu(action, Gravity.END) else onAction?.callAndForget(action.id)
+      if (action.menu.isNotEmpty()) showMenu(action) else onAction?.callAndForget(action.id)
       return true
     }
   }
@@ -599,8 +680,6 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
   }
 
-  // Both run only while an accessibility service is on, before it reads the row: when it walks the
-  // tree, and when the row reports an event such as a finger exploring it.
   override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
     attachRowAccessibility()
     super.addChildrenForAccessibility(outChildren)
@@ -611,28 +690,31 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     return super.onRequestSendAccessibilityEvent(child, event)
   }
 
-  private companion object {
-    // Custom actions need resource ids; one for each swipe direction.
-    val accessibilityActionIds = listOf(
-      androidx.core.R.id.accessibility_custom_action_0,
-      androidx.core.R.id.accessibility_custom_action_1,
-    )
-    const val CARD_CORNER_DP = 16f
-    const val PILL_GAP_DP = 6f
-    const val PILL_EDGE_DP = 4f
-    const val PILL_INSET_DP = 4f
-    const val GAP_CLOSE_MS = 300L
-    const val GAP_GIVE_UP_MS = 4000L
-    // Material's standard curve: it eases in, so the rows don't leap on the first frame.
-    val STANDARD_EASING = PathInterpolator(0.2f, 0f, 0f, 1f)
-  }
-
   private fun pierreIcon(systemImage: String): Drawable? {
     val name = T3Menu.menuIcon(systemImage) ?: return null
     return icons.getOrPut(name) {
       val id = resources.getIdentifier(name, "drawable", context.packageName)
       if (id == 0) null else resources.getDrawable(id, context.theme)?.mutate()
     }
+  }
+
+  private companion object {
+    var openRow: WeakReference<SwipeActionsHostView>? = null
+    val accessibilityActionIds = listOf(
+      androidx.core.R.id.accessibility_custom_action_0,
+      androidx.core.R.id.accessibility_custom_action_1,
+      androidx.core.R.id.accessibility_custom_action_2,
+    )
+    const val SLOT_WIDTH_DP = 58f
+    const val CIRCLE_DP = 36f
+    const val COMPACT_CIRCLE_DP = 28f
+    const val ICON_DP = 15f
+    const val COMPACT_ICON_DP = 13f
+    const val LABEL_HEIGHT_DP = 14f
+    const val LABEL_OFFSET_DP = 2f
+    const val GAP_CLOSE_MS = 300L
+    const val GAP_GIVE_UP_MS = 4000L
+    val APPLE_EASE = PathInterpolator(0.32f, 0.72f, 0f, 1f)
   }
 }
 
