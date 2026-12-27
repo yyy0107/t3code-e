@@ -166,7 +166,7 @@ export function useSelfHostedAuthSnapshot(): SelfHostedAuthSnapshot {
   );
 }
 
-export type SelfHostedAuthDialogMode = "closed" | "sign-in" | "account";
+export type SelfHostedAuthDialogMode = "closed" | "sign-in";
 
 let dialogMode: SelfHostedAuthDialogMode = "closed";
 const dialogListeners = new Set<() => void>();
@@ -181,10 +181,6 @@ function setDialogMode(next: SelfHostedAuthDialogMode): void {
 
 export function openSelfHostedSignIn(): void {
   setDialogMode("sign-in");
-}
-
-export function openSelfHostedAccount(): void {
-  setDialogMode("account");
 }
 
 export function closeSelfHostedAuthDialog(): void {

@@ -41,6 +41,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
+import { hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
@@ -119,6 +120,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
   "/settings/access": ShieldCheckIcon,
+  "/settings/t3-connect": ServerIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,
   "/settings/labs": FlaskConicalIcon,
@@ -559,12 +561,20 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
           </div>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="max-md:hidden">
+      <SidebarFooter
+        className={cn(!compactSearchOpen && !hasSelfHostedCloudConfig() && "max-md:hidden")}
+      >
         <Suspense fallback={null}>
-          <T3ConnectSidebarSignIn />
+          <T3ConnectSidebarSignIn
+            compact={!compactSearchOpen}
+            onNavigate={() => setCompactSearchOpen(false)}
+          />
         </Suspense>
         <Suspense fallback={null}>
-          <T3ConnectSidebarAvatar />
+          <T3ConnectSidebarAvatar
+            compact={!compactSearchOpen}
+            onNavigate={() => setCompactSearchOpen(false)}
+          />
         </Suspense>
       </SidebarFooter>
     </nav>

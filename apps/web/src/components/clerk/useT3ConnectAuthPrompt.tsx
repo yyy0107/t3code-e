@@ -1,4 +1,5 @@
 import { useClerk } from "@clerk/react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
 import { openSelfHostedSignIn } from "../../cloud/selfHostedAuth";
@@ -6,10 +7,24 @@ import { isElectron } from "../../env";
 import { resolveClerkSignInProps } from "./authRedirect";
 import { retryClerkLoad } from "./clerkLoadFailure";
 
-const SELF_HOSTED_AUTH_PROMPT = { openAuthPrompt: openSelfHostedSignIn } as const;
+function useSelfHostedAuthPrompt() {
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const inSettings = pathname === "/settings" || pathname.startsWith("/settings/");
 
-function selfHostedAuthPrompt() {
-  return SELF_HOSTED_AUTH_PROMPT;
+  const openAuthPrompt = () => {
+    if (inSettings) {
+      void navigate({
+        to: "/settings/t3-connect",
+        hash: "",
+        replace: true,
+        hashScrollIntoView: false,
+      });
+      return;
+    }
+    openSelfHostedSignIn();
+  };
+  return { openAuthPrompt };
 }
 
 function useClerkAuthPrompt() {
@@ -25,4 +40,4 @@ function useClerkAuthPrompt() {
 }
 
 export const useT3ConnectAuthPrompt: () => { readonly openAuthPrompt: () => void } =
-  hasSelfHostedCloudConfig() ? selfHostedAuthPrompt : useClerkAuthPrompt;
+  hasSelfHostedCloudConfig() ? useSelfHostedAuthPrompt : useClerkAuthPrompt;

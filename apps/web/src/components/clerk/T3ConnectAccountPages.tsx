@@ -1,11 +1,12 @@
 import { useAuth, useClerk } from "@clerk/react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
 import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
-import { openSelfHostedAccount, useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
+import { useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
 import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
@@ -40,8 +41,20 @@ function useSelfHostedAccountPage(): {
   readonly portals: ReactNode;
 } {
   const snapshot = useSelfHostedAuthSnapshot();
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const inSettings = pathname === "/settings" || pathname.startsWith("/settings/");
   return {
-    open: snapshot.isSignedIn ? () => openSelfHostedAccount() : null,
+    open: snapshot.isSignedIn
+      ? () => {
+          void navigate({
+            to: "/settings/t3-connect",
+            hash: "",
+            replace: inSettings,
+            hashScrollIntoView: false,
+          });
+        }
+      : null,
     portals: null,
   };
 }

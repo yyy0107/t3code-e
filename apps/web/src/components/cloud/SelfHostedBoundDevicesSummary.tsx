@@ -1,18 +1,17 @@
 import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { RefreshCwIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useManagedRelayDevices, useManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
-import {
-  openSelfHostedAccount,
-  openSelfHostedSignIn,
-  useSelfHostedAuthSnapshot,
-} from "../../cloud/selfHostedAuth";
+import { useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
 import { useCloudLinkController } from "../../cloud/useCloudLinkController";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { usePrimaryEnvironmentId, useRelayEnvironmentDiscovery } from "../../state/environments";
+import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useEnvironmentCanConfigureRelay, useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
@@ -21,6 +20,10 @@ import { toastManager } from "../ui/toast";
 export function useSelfHostedBoundCounts() {
   const environments = useManagedRelayEnvironments();
   const devices = useManagedRelayDevices();
+  const discovery = useRelayEnvironmentDiscovery();
+  const refreshRelayDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+    reportFailure: false,
+  });
   const hostList = environments.data ?? [];
   const mobileList = devices.data ?? [];
   const hostCount = environments.data?.length ?? null;
@@ -30,12 +33,13 @@ export function useSelfHostedBoundCounts() {
     (environments.accountId === null && devices.accountId === null) ||
     (environments.data === null && !environments.error) ||
     (devices.data === null && !devices.error);
-  const isPending = environments.isPending || devices.isPending;
+  const isPending = environments.isPending || devices.isPending || discovery.refreshing;
   const error = environments.error ?? devices.error;
 
   const refresh = () => {
     environments.refresh();
     devices.refresh();
+    void refreshRelayDiscovery();
   };
 
   return {
@@ -75,6 +79,7 @@ export function SelfHostedBoundDevicesSummary({
   readonly showDeviceTags?: boolean;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const snapshot = useSelfHostedAuthSnapshot();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const canReadRelay = useEnvironmentScope(primaryEnvironmentId, AuthRelayReadScope);
@@ -118,7 +123,7 @@ export function SelfHostedBoundDevicesSummary({
   const handleRegisterThisDevice = async () => {
     if (registering || primaryEnvironmentId === null) return;
     setRegistering(true);
-    try {
+    await (async () => {
       const currentLink = cloudLink.linkState.data;
       if (
         currentLink?.linked &&
@@ -137,9 +142,9 @@ export function SelfHostedBoundDevicesSummary({
           description: gt`This environment is available to your other devices through T3 Connect.`,
         });
       }
-    } finally {
+    })().finally(() => {
       setRegistering(false);
-    }
+    });
   };
 
   return (
@@ -169,7 +174,16 @@ export function SelfHostedBoundDevicesSummary({
             {isPending ? gt`Refreshing…` : gt`Refresh`}
           </InlineButton>
           {showManageAction ? (
-            <InlineButton onClick={openSelfHostedAccount}>
+            <InlineButton
+              onClick={() =>
+                void navigate({
+                  to: "/settings/t3-connect",
+                  hash: "",
+                  replace: true,
+                  hashScrollIntoView: false,
+                })
+              }
+            >
               <T>Manage devices</T>
             </InlineButton>
           ) : null}
@@ -225,10 +239,19 @@ export function SelfHostedConnectSettingsSection() {
 
 function ConfiguredSelfHostedConnectSettingsSection() {
   const gt = useGT();
+  const navigate = useNavigate();
   const snapshot = useSelfHostedAuthSnapshot();
   const relayUrl =
     snapshot.session?.relayUrl ?? snapshot.relayUrl ?? resolveCloudPublicConfig().relayUrl;
   const { isPending, refresh } = useSelfHostedBoundCounts();
+  const openConnectPage = () => {
+    void navigate({
+      to: "/settings/t3-connect",
+      hash: "",
+      replace: true,
+      hashScrollIntoView: false,
+    });
+  };
 
   return (
     <SettingsSection id="self-hosted-t3-connect" title={gt`T3 Connect`}>
@@ -254,12 +277,12 @@ function ConfiguredSelfHostedConnectSettingsSection() {
                 <RefreshCwIcon />
                 {isPending ? gt`Refreshing…` : gt`Refresh`}
               </Button>
-              <Button type="button" size="sm" variant="outline" onClick={openSelfHostedAccount}>
+              <Button type="button" size="sm" variant="outline" onClick={openConnectPage}>
                 <T>Manage devices</T>
               </Button>
             </div>
           ) : (
-            <Button type="button" size="sm" variant="outline" onClick={openSelfHostedSignIn}>
+            <Button type="button" size="sm" variant="outline" onClick={openConnectPage}>
               <T>Sign in</T>
             </Button>
           )
