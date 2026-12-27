@@ -1,5 +1,16 @@
 import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
+import IconBook from "@tabler/icons-react-native/IconBook";
+import IconBug from "@tabler/icons-react-native/IconBug";
+import IconContrast from "@tabler/icons-react-native/IconContrast";
+import IconFileSearch from "@tabler/icons-react-native/IconFileSearch";
+import IconHandStop from "@tabler/icons-react-native/IconHandStop";
+import IconListCheck from "@tabler/icons-react-native/IconListCheck";
+import IconLogout from "@tabler/icons-react-native/IconLogout";
+import IconPower from "@tabler/icons-react-native/IconPower";
+import IconZoomIn from "@tabler/icons-react-native/IconZoomIn";
+import IconZoomOut from "@tabler/icons-react-native/IconZoomOut";
+import IconZoomReset from "@tabler/icons-react-native/IconZoomReset";
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
 import IconAlarmFilled from "@tabler/icons-react-native/IconAlarmFilled";
@@ -175,6 +186,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "arrow.right": IconArrowRight,
   "arrow.left.arrow.right": IconArrowsLeftRight,
   "arrow.clockwise": IconRefresh,
+  "arrow.clockwise.circle": IconRefresh,
   "arrow.triangle.2.circlepath": IconRefresh,
   "arrow.down": IconArrowDown,
   "arrow.down.circle": IconCircleArrowDown,
@@ -199,20 +211,24 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "bolt.circle": IconBolt,
   "bolt.horizontal.circle": IconBolt,
   brain: IconBrain,
+  book: IconBook,
   "cable.connector": IconPlug,
   camera: IconCamera,
   car: IconCar,
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
+  checklist: IconListCheck,
   "checkmark.circle": IconCircleCheck,
   "checkmark.circle.fill": IconCircleCheckFilled,
   circle: IconCircle,
+  "circle.lefthalf.filled": IconContrast,
   "circle.fill": IconCircleFilled,
   "circle.dashed": IconCircleDashed,
   "circle.inset.filled": IconCircleDot,
   "circle.dashed.inset.filled": IconCircleDot,
   "calendar.badge.clock": IconCalendarClock,
   alarm: IconAlarm,
+  "1.magnifyingglass": IconZoomReset,
   "alarm.fill": IconAlarmFilled,
   clock: IconClock,
   timer: IconClock,
@@ -229,6 +245,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "chevron.up": IconChevronUp,
   desktopcomputer: IconDeviceDesktop,
   doc: IconFileText,
+  "document.on.document": IconCopy,
+  "doc.text.magnifyingglass": IconFileSearch,
+  "doc.on.clipboard": IconClipboard,
   "doc.on.doc": IconCopy,
   "doc.text": IconFileText,
   "file.diff": IconFileDiff,
@@ -250,11 +269,13 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   hammer: IconHammer,
   headphones: IconHeadphones,
   house: IconHome,
+  "hand.raised": IconHandStop,
   "info.circle": IconInfoCircle,
   internaldrive: IconDatabase,
   iphone: IconDeviceMobile,
   keyboard: IconKeyboard,
   laptopcomputer: IconDeviceLaptop,
+  ladybug: IconBug,
   link: IconLink,
   lock: IconLock,
   "list.number": IconListNumbers,
@@ -287,7 +308,10 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   pause: IconPlayerPause,
   "pause.fill": IconPlayerPauseFilled,
   plus: IconPlus,
+  power: IconPower,
+  "plus.magnifyingglass": IconZoomIn,
   minus: IconMinus,
+  "minus.magnifyingglass": IconZoomOut,
   "slash.circle": IconBan,
   "qrcode.viewfinder": IconQrcode,
   "point.3.connected.trianglepath.dotted": IconNetwork,
@@ -322,9 +346,12 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "exclamationmark.shield.fill": IconShieldExclamation,
   "bubble.left.and.bubble.right": IconMessage,
   "bubble.left": IconMessage,
+  "bubble.left.and.text.bubble.right": IconMessage,
   "plus.bubble": IconMessagePlus,
   "ellipsis.bubble": IconMessageDots,
   robot: IconRobot,
+  "rectangle.portrait.and.arrow.right": IconLogout,
+  "rectangle.and.arrow.up.right.and.arrow.down.left": IconArrowsDiagonal2,
   "user.exclamation": IconUserExclamation,
   "text.word.spacing": IconLetterSpacing,
   textformat: IconLetterCase,

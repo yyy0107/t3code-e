@@ -6,6 +6,7 @@ import {
   type ColorValue,
   Image,
   type ImageStyleProps,
+  processColor,
   registerView,
   type SharedViewProps,
   viewPropsSetters,
@@ -14,7 +15,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
 import { fileIcons, glyphIcons } from "./icons/index.ts";
-import { PIERRE_ICON_PAD, pierreSymbolIcons } from "./icons/pierreSymbols.ts";
+import { PIERRE_ICON_PAD } from "./icons/pierreSymbols.ts";
 import { preloadSymbols } from "./uikit.ts";
 
 interface NativeSymbolIconProps extends SharedViewProps {
@@ -132,8 +133,8 @@ export function fileIconName(path: string): string {
 }
 
 /**
- * An SF Symbol or app glyph in any color. SF Symbols render through a cached native CGImage
- * layer; tinted custom glyphs use native Image `tintColor` (no offscreen CALayer.mask pass).
+ * An SF Symbol or app glyph in any color. Android uses vector drawables and iOS uses
+ * cached SF Symbols or tinted custom glyphs.
  */
 function IconView(props: {
   /** An SF Symbol name, an app glyph name, a `fileIconName` or a `sourcecontrol.` mark. */
@@ -171,26 +172,19 @@ function IconView(props: {
     );
   }
   const name = ALIASES[props.name] ?? props.name;
-  const pierre =
-    Platform.OS === "android" && mark === undefined ? pierreSymbolIcons[name] : undefined;
-  if (pierre !== undefined) {
-    return (
-      <Image
-        image={pierre}
-        resizeMode="contain"
-        layout={pierreLayout(size, props.marginLeft)}
-        style={tintedImageStyle(props.color, props.opacity)}
-      />
-    );
-  }
-  const customImage: ImageLoader | undefined = mark?.image ?? glyphIcons[name];
+  // Android symbols use the same synchronous vector drawables as native menus. Page
+  // translations can bring a row onscreen without triggering an Image visibility update.
+  const androidSymbol = Platform.OS === "android" && mark === undefined;
+  const customImage: ImageLoader | undefined = androidSymbol
+    ? undefined
+    : (mark?.image ?? glyphIcons[name]);
   if (customImage === undefined) {
     return (
       <NativeSymbolIcon
         name={name}
         size={size}
-        color={toCssColor(props.color)}
-        layout={layout}
+        color={toCssColor(androidSymbol ? processColor(props.color) : props.color)}
+        layout={androidSymbol ? pierreLayout(size, props.marginLeft) : layout}
         {...(alphaStyle === undefined ? {} : { style: alphaStyle })}
       />
     );

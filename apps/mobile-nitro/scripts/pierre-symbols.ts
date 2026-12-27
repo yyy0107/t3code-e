@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a one-off generator script, not app code.
-// Writes the Pierre icons that native Android chrome (T3UIKit's menus) draws for SF Symbol names:
+// Writes the Pierre icons that Android (T3UIKit's symbols and menus) draws for SF Symbol names:
 // one vector drawable per icon from @pierre/icons' v2 set, or from src/ui/icons/pierre-custom for
 // glyphs Pierre doesn't draw yet, and the SF name → drawable table Kotlin reads. Run after the
 // table or an icon changes:
@@ -16,7 +16,6 @@ const pierreBeta = NodePath.join(
 );
 const customDirectory = NodePath.join(app, "src/ui/icons/pierre-custom");
 const drawableDirectory = NodePath.join(app, "android/app/src/main/res/drawable");
-const svgDirectory = NodePath.join(app, "src/ui/icons/pierre-android");
 const jsFile = NodePath.join(app, "src/ui/icons/pierreSymbols.ts");
 const kotlinFile = NodePath.join(
   app,
@@ -48,6 +47,7 @@ const SYMBOLS: Record<string, string> = {
   "arrow.up": "IconArrowUp",
   "arrow.up.arrow.down": "IconArrowUpDown",
   "arrow.up.circle": "IconSquircleArrowUp",
+  "arrow.up.left": "IconArrowUpRight:flipX",
   "arrow.up.left.and.arrow.down.right": "IconArrows",
   "arrow.up.right": "IconArrowUpRight",
   "arrow.up.right.circle": "IconArrowUpRight",
@@ -78,6 +78,7 @@ const SYMBOLS: Record<string, string> = {
   car: "IconCar",
   "chart.bar": "IconBarChart",
   "chart.bar.xaxis": "IconBarChart",
+  checklist: "IconListCheck",
   checkmark: "IconCheck",
   "checkmark.circle": "IconCircleCheck",
   "checkmark.circle.fill": "IconCircleCheck:fill",
@@ -148,6 +149,7 @@ const SYMBOLS: Record<string, string> = {
   key: "IconKey",
   keyboard: "IconKeyboard",
   "keyboard.chevron.compact.down": "IconKeyboardDismiss",
+  ladybug: "IconMagnifyingGlassCode",
   laptopcomputer: "IconLaptop",
   lightbulb: "IconBulb",
   "line.3.horizontal": "IconMenu",
@@ -175,6 +177,7 @@ const SYMBOLS: Record<string, string> = {
   paperclip: "IconPaperclip",
   pause: "IconPause",
   pencil: "IconPencil",
+  "pencil.circle": "IconPencil",
   person: "IconPerson",
   "person.2": "IconPeople",
   "person.badge.clock": "IconPerson",
@@ -204,6 +207,7 @@ const SYMBOLS: Record<string, string> = {
   "questionmark.bubble": "IconCircleQuestion",
   "questionmark.circle": "IconCircleQuestion",
   "questionmark.circle.fill": "IconCircleQuestion:fill",
+  "quote.bubble": "IconComment",
   "rectangle.portrait.and.arrow.right": "IconArrowTrayOut",
   robot: "IconAgent",
   safari: "IconGlobe",
@@ -417,50 +421,27 @@ const assetName = (ref: string) => {
     .join("_");
 };
 
-function iconSource(ref: string): string | undefined {
+function iconSource(ref: string): string {
   const { icon, fill } = parseRef(ref);
   for (const directory of [customDirectory, pierreBeta]) {
     const file = NodePath.join(directory, icon, `${fill ? "fill" : "outline"}-24px.svg`);
     if (NodeFS.existsSync(file)) return NodeFS.readFileSync(file, "utf8");
   }
-  return undefined;
-}
-
-// The same artwork for Nitro UI's Image: black (tinted at draw time), padded and mirrored like the
-// drawables, since the bundler rasterizes within the viewBox.
-function paddedSvg(source: string, flip: Flip): string {
-  const inner = source
-    .replace(/^[\s\S]*?<svg[^>]*>/, "")
-    .replace(/<\/svg>\s*$/, "")
-    .replaceAll("currentColor", "#000000");
-  const size = 24 + 2 * PAD;
-  const mirror = `matrix(${flip.x ? -1 : 1} 0 0 ${flip.y ? -1 : 1} ${flip.x ? 24 : 0} ${flip.y ? 24 : 0})`;
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" fill="none" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
-    `<g transform="translate(${PAD} ${PAD}) ${mirror}">${inner}</g></svg>\n`
-  );
+  throw new Error(`Missing icon source for ${ref}`);
 }
 
 // The menu's own chrome: the check of a chosen row and the chevrons of submenus and back rows.
 const CHROME_ICONS = ["IconCheck", "IconChevronFlat"];
 
-const missing = new Set<string>();
 const written = new Map<string, string>();
-NodeFS.rmSync(svgDirectory, { recursive: true, force: true });
-NodeFS.mkdirSync(svgDirectory, { recursive: true });
 for (const ref of new Set([...Object.values(SYMBOLS), ...CHROME_ICONS])) {
   const source = iconSource(ref);
-  if (source === undefined) {
-    missing.add(parseRef(ref).icon);
-    continue;
-  }
   const name = assetName(ref);
   const { flip, rotate } = parseRef(ref);
   NodeFS.writeFileSync(
     NodePath.join(drawableDirectory, `ic_pierre_${name}.xml`),
     vectorDrawable(source, flip, rotate),
   );
-  NodeFS.writeFileSync(NodePath.join(svgDirectory, `${name}.svg`), paddedSvg(source, flip));
   written.set(ref, name);
 }
 const writtenNames = new Set(written.values());
@@ -511,10 +492,6 @@ const NATIVE_CHROME: Record<string, string> = {
 };
 for (const [drawable, ref] of Object.entries(NATIVE_CHROME)) {
   const source = iconSource(ref);
-  if (source === undefined) {
-    missing.add(parseRef(ref).icon);
-    continue;
-  }
   const { flip, rotate } = parseRef(ref);
   NodeFS.writeFileSync(
     NodePath.join(drawableDirectory, `${drawable}.xml`),
@@ -522,9 +499,7 @@ for (const [drawable, ref] of Object.entries(NATIVE_CHROME)) {
   );
 }
 
-const mapped = Object.entries(SYMBOLS)
-  .filter(([, ref]) => written.has(ref))
-  .toSorted(([a], [b]) => a.localeCompare(b));
+const mapped = Object.entries(SYMBOLS).toSorted(([a], [b]) => a.localeCompare(b));
 NodeFS.writeFileSync(
   kotlinFile,
   "// Generated by scripts/pierre-symbols.ts.\n" +
@@ -537,24 +512,11 @@ NodeFS.writeFileSync(
     "\n)\n",
 );
 
-const identifier = (name: string) => `pierre_${name}`;
 NodeFS.writeFileSync(
   jsFile,
   "// Generated by scripts/pierre-symbols.ts.\n" +
-    'import type { ImageLoader } from "nitro-ui-renderer/hybrids";\n\n' +
-    [...writtenNames]
-      .toSorted()
-      .map((name) => `import ${identifier(name)} from "./pierre-android/${name}.svg";`)
-      .join("\n") +
-    "\n\n/** Units of margin around each icon's 24 grid, for badges Pierre draws past it. */\n" +
-    `export const PIERRE_ICON_PAD = ${PAD};\n\n` +
-    "/** Android's Pierre icons for SF Symbol names, drawn in a (24 + 2 × pad) box. */\n" +
-    "export const pierreSymbolIcons: Record<string, ImageLoader> = {\n" +
-    mapped
-      .map(([symbol, ref]) => `  ${JSON.stringify(symbol)}: ${identifier(written.get(ref)!)},`)
-      .join("\n") +
-    "\n};\n",
+    "/** Units of margin around each Android vector drawable's 24 grid. */\n" +
+    `export const PIERRE_ICON_PAD = ${PAD};\n`,
 );
 
 console.log(`Wrote ${written.size} icons for ${mapped.length} symbol names.`);
-if (missing.size > 0) console.log(`Not drawn yet: ${[...missing].join(", ")}`);

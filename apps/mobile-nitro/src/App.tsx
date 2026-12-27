@@ -10,7 +10,7 @@ import {
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
-import pierreBranchIcon from "./ui/icons/pierre-android/branch.svg";
+import pierreBranchIcon from "./ui/icons/pierre/branch.svg";
 import barChartFillIcon from "./ui/icons/pierre/bar-chart-fill.svg";
 import barChartIcon from "./ui/icons/pierre/bar-chart.svg";
 import commentFillIcon from "./ui/icons/pierre/comment-fill.svg";

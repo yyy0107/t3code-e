@@ -637,6 +637,7 @@ private constructor(
       append('|')
       menuItems.forEach {
         append(it.id).append(':').append(it.title).append(':').append(it.subtitle ?: "").append(':')
+        append(it.systemImage).append(':').append(it.destructive).append(':')
         append(it.on).append(':').append(it.disabled).append(',')
       }
     }
@@ -715,11 +716,14 @@ private constructor(
     "plus" -> "ic_t3_plus"
     "square.and.pencil" -> "ic_t3_compose"
     "checkmark" -> "ic_t3_check"
+    "arrow.right" -> "ic_pierre_arrow_right"
     "arrow.clockwise" -> "ic_t3_refresh"
     "folder" -> "ic_t3_folder"
     "person.2" -> "ic_t3_users"
     "globe" -> "ic_t3_globe"
     "xmark" -> "ic_t3_close"
+    "ellipsis" -> "ic_t3_more"
+    "line.3.horizontal.decrease" -> "ic_t3_filter"
     "sidebar.right" -> "ic_t3_sidebar_right"
     "sidebar.left" -> "ic_t3_sidebar_left"
     "list.bullet" -> "ic_t3_list"
@@ -733,7 +737,7 @@ private constructor(
     "arrow.triangle.branch" -> "ic_t3_git_branch"
     "point.topleft.down.curvedto.point.bottomright.up" -> "ic_t3_git_merge"
     "exclamationmark.triangle" -> "ic_t3_warning"
-    else -> null
+    else -> T3Menu.menuIcon(systemImage)
   }
 
   init {
