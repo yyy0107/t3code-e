@@ -298,7 +298,7 @@ const SHELF_PREFERENCE = {
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
-  chips: ({ item }) => <MenuChips groups={item.data.groups} inset={16} />,
+  chips: ({ item }) => <MenuChips groups={item.data.groups} inset={12} />,
   pinnedHeader: ({ item }) => (
     <PinnedSectionHeader count={item.data.count} sidebarPane={item.data.sidebarPane} />
   ),

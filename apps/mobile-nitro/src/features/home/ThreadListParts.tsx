@@ -42,14 +42,20 @@ import {
 } from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
 import {
+  GROUPED_CARD_INNER_INSET,
+  GROUPED_CARD_INSET,
+  GROUPED_CARD_RADIUS,
   cardWrapperLayout,
   hasCardTrailingSeparator,
   themeCardStyles,
   type CardPosition,
 } from "./threadListCard.ts";
 
-const CARD_SEPARATOR_FULL_LAYOUT = { height: 1, marginLeft: 16, marginRight: 16 } as const;
-const CARD_SEPARATOR_INSET_LAYOUT = { height: 1, marginLeft: 48 } as const;
+const CARD_SEPARATOR_FULL_LAYOUT = { height: 1, marginLeft: GROUPED_CARD_INNER_INSET } as const;
+const CARD_SEPARATOR_INSET_LAYOUT = {
+  height: 1,
+  marginLeft: GROUPED_CARD_INNER_INSET + 28,
+} as const;
 
 /** Apple iOS grouped section title rendered on the grouped canvas above the Pinned card. */
 export function PinnedSectionHeader(props: {
@@ -66,8 +72,8 @@ export function PinnedSectionHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 22,
-        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 22,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 16,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 16,
         paddingTop: 4,
         paddingBottom: 6,
       }}
@@ -124,8 +130,16 @@ export function ShelfHeader(props: {
         alignItems: "center",
         gap: 8,
         minHeight: cardPosition !== undefined ? 42 : SHELF_MIN_HEIGHT,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
-        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
+        paddingLeft: sidebarPane
+          ? SIDEBAR_EDGE_INSET
+          : cardPosition !== undefined
+            ? GROUPED_CARD_INNER_INSET
+            : 20,
+        paddingRight: sidebarPane
+          ? SIDEBAR_EDGE_INSET
+          : cardPosition !== undefined
+            ? GROUPED_CARD_INNER_INSET
+            : 20,
       }}
     >
       <Text
@@ -190,7 +204,7 @@ const GROUP_PRESSABLE_CARD_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 8,
-  paddingLeft: 16,
+  paddingLeft: GROUPED_CARD_INNER_INSET,
   paddingRight: 4,
 };
 const GROUP_PRESSABLE_SCREEN_LAYOUT = {
@@ -617,7 +631,7 @@ export function ProjectFolderHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         marginTop: cardPosition !== undefined ? 0 : 8,
-        paddingRight: sidebarPane ? 10 : cardPosition !== undefined ? 10 : 12,
+        paddingRight: sidebarPane ? 10 : cardPosition !== undefined ? 6 : 12,
       }}
     >
       <ContextMenu items={menuItems} onSelect={handleMenuSelect} layout={{ flex: 1 }}>
@@ -628,53 +642,57 @@ export function ProjectFolderHeader(props: {
             minHeight: cardPosition !== undefined ? 46 : 40,
             flexDirection: "row",
             alignItems: "center",
-            gap: 10,
-            paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
-            paddingRight: 8,
+            paddingLeft: sidebarPane
+              ? SIDEBAR_EDGE_INSET
+              : cardPosition !== undefined
+                ? GROUPED_CARD_INNER_INSET
+                : 20,
+            paddingRight: cardPosition !== undefined ? 2 : 8,
           }}
         >
-          <ProjectFavicon
-            environmentId={project.environmentId}
-            projectTitle={project.title}
-            workspaceRoot={project.workspaceRoot}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={22}
-            fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
-          />
-          <Text
-            fontSize={15.5}
-            fontWeight="semibold"
-            color={titleColor}
-            numberOfLines={1}
-            iosRenderer="label"
-            layout={{ flexShrink: 1 }}
-          >
-            {props.scope.title}
-          </Text>
-          {countLabel === null ? null : (
-            <View
-              layout={{
-                paddingLeft: 7,
-                paddingRight: 7,
-                height: 20,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-              style={{
-                background: sidebarPane ? theme.subtleStrong : theme.subtle,
-                cornerRadius: 10,
-              }}
+          <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <ProjectFavicon
+              environmentId={project.environmentId}
+              projectTitle={project.title}
+              workspaceRoot={project.workspaceRoot}
+              faviconPath={project.faviconPath}
+              projectIcon={project.projectIcon}
+              size={22}
+              fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
+            />
+            <Text
+              fontSize={15.5}
+              fontWeight="semibold"
+              color={titleColor}
+              numberOfLines={1}
+              iosRenderer="label"
+              layout={{ flexShrink: 1 }}
             >
-              <Text fontSize={12} fontWeight="medium" color={mutedColor}>
-                {countLabel}
-              </Text>
-            </View>
-          )}
-          <View layout={{ flex: 1 }} />
+              {props.scope.title}
+            </Text>
+            {countLabel === null ? null : (
+              <View
+                layout={{
+                  paddingLeft: 7,
+                  paddingRight: 7,
+                  height: 20,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+                style={{
+                  background: sidebarPane ? theme.subtleStrong : theme.subtle,
+                  cornerRadius: 10,
+                }}
+              >
+                <Text fontSize={12} fontWeight="medium" color={mutedColor}>
+                  {countLabel}
+                </Text>
+              </View>
+            )}
+          </View>
           {props.dot !== null ? (
             <View
-              layout={{ width: 7, height: 7 }}
+              layout={{ width: 7, height: 7, marginLeft: 6 }}
               style={{ background: FOLDER_DOT_COLOR[props.dot](theme), cornerRadius: 3.5 }}
             />
           ) : null}
@@ -684,7 +702,12 @@ export function ProjectFolderHeader(props: {
         <Pressable
           onPress={props.onNewThread}
           accessibilityTitle={m(msg`New thread in ${{ project: props.scope.title }}`)}
-          layout={{ width: 32, height: 42, alignItems: "center", justifyContent: "center" }}
+          layout={{
+            width: cardPosition !== undefined ? 30 : 32,
+            height: 42,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
           <Icon name="plus" size={14} color={mutedColor} />
         </Pressable>
@@ -696,7 +719,12 @@ export function ProjectFolderHeader(props: {
             ? m(msg`Open ${{ title: props.scope.title }}`)
             : m(msg`Close ${{ title: props.scope.title }}`)
         }
-        layout={{ width: 28, height: 42, alignItems: "center", justifyContent: "center" }}
+        layout={{
+          width: cardPosition !== undefined ? 26 : 28,
+          height: 42,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
       >
         <Icon
           name={props.collapsed ? "chevron.right" : "chevron.down"}
@@ -743,8 +771,16 @@ export function ProjectFolderMoreRow(props: {
         alignItems: "center",
         gap: 6,
         minHeight: cardPosition !== undefined ? 40 : 36,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
-        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
+        paddingLeft: sidebarPane
+          ? SIDEBAR_EDGE_INSET + 28
+          : cardPosition !== undefined
+            ? GROUPED_CARD_INNER_INSET + 30
+            : 48,
+        paddingRight: sidebarPane
+          ? SIDEBAR_EDGE_INSET
+          : cardPosition !== undefined
+            ? GROUPED_CARD_INNER_INSET
+            : 20,
       }}
     >
       <Icon name={count === 0 ? "chevron.up" : "chevron.down"} size={12} color={color} />
@@ -795,8 +831,16 @@ export function ShowMoreRow(props: {
         alignItems: "center",
         gap: 8,
         minHeight: cardPosition !== undefined ? 40 : 36,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
-        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
+        paddingLeft: sidebarPane
+          ? SIDEBAR_EDGE_INSET
+          : cardPosition !== undefined
+            ? GROUPED_CARD_INNER_INSET
+            : 20,
+        paddingRight: sidebarPane
+          ? SIDEBAR_EDGE_INSET
+          : cardPosition !== undefined
+            ? GROUPED_CARD_INNER_INSET
+            : 20,
       }}
     >
       <Icon name="chevron.down" size={13} color={color} />
@@ -823,12 +867,14 @@ export function ShowMoreRow(props: {
 export function ListEmptyCard(props: { readonly title: string; readonly detail: string }) {
   const theme = useTheme();
   return (
-    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
+    <View
+      layout={{ paddingLeft: GROUPED_CARD_INSET, paddingRight: GROUPED_CARD_INSET, paddingTop: 8 }}
+    >
       <View
         layout={{ padding: 20 }}
         style={{
           background: theme.listCard,
-          cornerRadius: 18,
+          cornerRadius: GROUPED_CARD_RADIUS,
           cornerCurve: "continuous",
         }}
       >

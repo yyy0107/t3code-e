@@ -25,6 +25,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { themeRowStyles } from "./ThreadListRow.tsx";
 import {
+  GROUPED_CARD_INNER_INSET,
   cardClipStyle,
   cardWrapperLayout,
   hasCardTrailingSeparator,
@@ -206,8 +207,16 @@ export function PendingTaskRow(props: {
     >
       <View
         layout={{
-          paddingLeft: sidebarPane ? 12 : cardPosition !== undefined ? 16 : 20,
-          paddingRight: sidebarPane ? 12 : cardPosition !== undefined ? 16 : 20,
+          paddingLeft: sidebarPane
+            ? 12
+            : cardPosition !== undefined
+              ? GROUPED_CARD_INNER_INSET
+              : 20,
+          paddingRight: sidebarPane
+            ? 12
+            : cardPosition !== undefined
+              ? GROUPED_CARD_INNER_INSET
+              : 20,
           paddingTop: 11,
           paddingBottom: 11,
         }}
@@ -289,7 +298,10 @@ export function PendingTaskRow(props: {
       </View>
       {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
       {cardPosition !== undefined && hasCardTrailingSeparator(cardPosition) ? (
-        <View layout={{ height: 1, marginLeft: 44 }} style={cardStyles.separatorBg} />
+        <View
+          layout={{ height: 1, marginLeft: GROUPED_CARD_INNER_INSET + titleInset }}
+          style={cardStyles.separatorBg}
+        />
       ) : null}
     </Pressable>
   );

@@ -115,6 +115,7 @@ import {
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
 import {
+  GROUPED_CARD_INNER_INSET,
   cardClipStyle,
   cardWrapperLayout,
   hasCardTrailingSeparator,
@@ -136,8 +137,8 @@ const CARD_CONTAINER_LAYOUT = {
   paddingBottom: 10,
 } as const;
 const CARD_GROUPED_CONTAINER_LAYOUT = {
-  paddingLeft: 16,
-  paddingRight: 16,
+  paddingLeft: GROUPED_CARD_INNER_INSET,
+  paddingRight: GROUPED_CARD_INNER_INSET,
   paddingTop: 11,
   paddingBottom: 11,
 } as const;
@@ -153,8 +154,8 @@ const SLIM_CONTAINER_LAYOUT = {
 };
 const SLIM_GROUPED_CONTAINER_LAYOUT = {
   ...SLIM_CONTAINER_LAYOUT,
-  paddingLeft: 16,
-  paddingRight: 16,
+  paddingLeft: GROUPED_CARD_INNER_INSET,
+  paddingRight: GROUPED_CARD_INNER_INSET,
 };
 // apps/mobile's sidebar pane (thread-list-row-appearance): rows are rounded cards inset 8 pt
 // from the column edges with 12 pt of their own padding, and no dividers.
@@ -241,9 +242,9 @@ const FOLDER_ROW_LAYOUT = {
   minHeight: 44,
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
-  gap: 10,
-  paddingLeft: 16,
-  paddingRight: 16,
+  gap: 8,
+  paddingLeft: GROUPED_CARD_INNER_INSET,
+  paddingRight: GROUPED_CARD_INNER_INSET,
   paddingTop: 10,
   paddingBottom: 10,
 } as const;
@@ -354,9 +355,15 @@ const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: 4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
-const CARD_DIVIDER_FOLDER_LAYOUT = { height: 1, marginLeft: 48 } as const;
-const CARD_DIVIDER_CARD_LAYOUT = { height: 1, marginLeft: 44 } as const;
-const CARD_DIVIDER_SLIM_LAYOUT = { height: 1, marginLeft: 16 } as const;
+const CARD_DIVIDER_FOLDER_LAYOUT = {
+  height: 1,
+  marginLeft: GROUPED_CARD_INNER_INSET + 22 + 8,
+} as const;
+const CARD_DIVIDER_CARD_LAYOUT = {
+  height: 1,
+  marginLeft: GROUPED_CARD_INNER_INSET + TITLE_INSET,
+} as const;
+const CARD_DIVIDER_SLIM_LAYOUT = { height: 1, marginLeft: GROUPED_CARD_INNER_INSET } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,

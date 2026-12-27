@@ -5,9 +5,10 @@ export type CardPosition = "single" | "first" | "middle" | "last";
 
 type MaskedCorners = NonNullable<NonNullable<ViewProps["style"]>["maskedCorners"]>;
 
-export const GROUPED_CARD_INSET = 16;
-export const GROUPED_CARD_RADIUS = 18;
-export const GROUPED_CARD_GAP = 12;
+export const GROUPED_CARD_INSET = 10;
+export const GROUPED_CARD_INNER_INSET = 12;
+export const GROUPED_CARD_RADIUS = 16;
+export const GROUPED_CARD_GAP = 10;
 
 const ALL_CORNERS: MaskedCorners = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
 const TOP_CORNERS: MaskedCorners = ["topLeft", "topRight"];
