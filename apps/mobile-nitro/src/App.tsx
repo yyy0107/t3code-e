@@ -24,6 +24,7 @@ import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
 import { installStoreUpdateChecks } from "./features/appStore/storeUpdate.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
+import { AndroidLocalNotificationCoordinator } from "./features/notifications/AndroidLocalNotificationCoordinator.tsx";
 import { SelfHostedAccountCoordinator } from "./features/settings/SelfHostedAccountSheet.tsx";
 import { GitGraphScreen } from "./features/git-graph/GitGraphScreen.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -225,6 +226,7 @@ export function App() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <ConnectDeviceApprovalCoordinator />
+      <AndroidLocalNotificationCoordinator />
       <WidgetSyncCoordinator />
       <NavigationContainer
         ref={attachRootNavigation}

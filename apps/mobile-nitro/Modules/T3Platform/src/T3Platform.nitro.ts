@@ -281,6 +281,9 @@ export declare class T3Platform extends HybridObject {
   /** Clears Android native agent-activity notifications and stored relay identity. */
   clearAndroidAgentNotifications(): void;
 
+  /** Delivers a locally synthesized agent-activity payload to Android notifications (no-op on iOS). */
+  deliverAndroidAgentNotification(payloadJson: string): void;
+
   /** Opens Android 16+ Live Update / promoted notification settings; returns false when unsupported. */
   openAndroidLiveUpdateSettings(): boolean;
 

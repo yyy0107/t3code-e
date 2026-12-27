@@ -716,6 +716,21 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AgentNotifications.clear(AndroidHost.context)
   }
 
+  override fun deliverAndroidAgentNotification(payloadJson: String) {
+    val json = runCatching { JSONObject(payloadJson) }.getOrNull() ?: return
+    val data = LinkedHashMap<String, String>()
+    val keys = json.keys()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      if (!json.isNull(key)) {
+        data[key] = json.optString(key)
+      }
+    }
+    if (data.isNotEmpty()) {
+      T3AgentNotifications.receiveLocal(AndroidHost.context, data)
+    }
+  }
+
   override fun openAndroidLiveUpdateSettings(): Boolean =
     T3AgentNotifications.openLiveUpdateSettings(AndroidHost.context)
 

@@ -2028,3 +2028,151 @@ NodeTest.test(
     }
   },
 );
+
+NodeTest.test(
+  "agent-activity endpoint aggregates active threads for mobile snapshot and clears tombstones",
+  async () => {
+    const relay = createSelfHostedRelayServer({
+      dbPath: ":memory:",
+      relayToken: "activity-test-token",
+    });
+    await new Promise((resolve) => relay.server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${relay.server.address().port}`;
+    try {
+      const login = await loginWithToken(origin, "activity-test-token", "Mobile");
+      NodeAssert.equal(login.status, 200);
+      const token = login.json.accessToken;
+
+      const envId = "env_activity_host";
+      const envKeys = generateEd25519KeyPair();
+      const chalRes = await fetch(`${origin}/v1/client/environment-link-challenges`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: false,
+        }),
+      });
+      const { challenge } = await chalRes.json();
+      const now = Math.floor(Date.now() / 1000);
+      const linkProof = signEd25519Jwt({
+        privateKeyPem: envKeys.privateKeyPem,
+        typ: "t3-env-link+jwt",
+        kid: "env-k1",
+        payload: {
+          iss: `t3-env:${envId}`,
+          aud: origin,
+          sub: envId,
+          jti: NodeCrypto.randomUUID(),
+          iat: now,
+          exp: now + 300,
+          challenge,
+          descriptor: { environmentId: envId, label: "Mac Studio" },
+          environmentId: envId,
+          environmentPublicKey: envKeys.publicKeyPem,
+          endpoint: {
+            httpBaseUrl: "http://127.0.0.1:41234",
+            wsBaseUrl: "ws://127.0.0.1:41234",
+            providerKind: "manual",
+          },
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 41234 },
+          scopes: ["agent_activity_notifications"],
+        },
+      });
+      const linkRes = await fetch(`${origin}/v1/client/environment-links`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          proof: linkProof,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: false,
+        }),
+      });
+      NodeAssert.equal(linkRes.status, 200);
+      const { environmentCredential } = await linkRes.json();
+
+      const dpopSigner = makeDpopSigner();
+      const dpopUrl = `${origin}/v1/client/dpop-token`;
+      const dpopRes = await fetch(dpopUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          DPoP: dpopSigner.sign({ method: "POST", url: dpopUrl }),
+        },
+        body: JSON.stringify({
+          grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+          subject_token: token,
+          subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
+          requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          client_id: "t3-mobile",
+          scope: "mobile:registration",
+        }),
+      });
+      NodeAssert.equal(dpopRes.status, 200);
+      const { access_token: dpopToken } = await dpopRes.json();
+
+      const snapshotUrl = `${origin}/v1/mobile/agent-activity`;
+      const fetchSnapshot = async () => {
+        const res = await fetch(snapshotUrl, {
+          headers: {
+            Authorization: `DPoP ${dpopToken}`,
+            DPoP: dpopSigner.sign({ method: "GET", url: snapshotUrl, accessToken: dpopToken }),
+          },
+        });
+        NodeAssert.equal(res.status, 200);
+        return res.json();
+      };
+
+      NodeAssert.equal((await fetchSnapshot()).aggregate, null);
+
+      const pubRes = await fetch(
+        `${origin}/v1/environments/${envId}/threads/thread_1/agent-activity`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${environmentCredential}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            state: {
+              environmentId: envId,
+              threadId: "thread_1",
+              projectTitle: "t3code",
+              threadTitle: "Fix notifications",
+              phase: "waiting_for_approval",
+              headline: "Approval needed",
+              modelTitle: "gpt-5",
+              updatedAt: new Date().toISOString(),
+              deepLink: `/threads/${envId}/thread_1`,
+            },
+          }),
+        },
+      );
+      NodeAssert.equal(pubRes.status, 200);
+
+      const liveSnapshot = await fetchSnapshot();
+      NodeAssert.equal(liveSnapshot.aggregate.activeCount, 1);
+      NodeAssert.equal(liveSnapshot.aggregate.activities.length, 1);
+      NodeAssert.equal(liveSnapshot.aggregate.activities[0].status, "Approval");
+      NodeAssert.equal(liveSnapshot.aggregate.activities[0].threadTitle, "Fix notifications");
+
+      const clearRes = await fetch(
+        `${origin}/v1/environments/${envId}/threads/thread_1/agent-activity`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${environmentCredential}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ state: null }),
+        },
+      );
+      NodeAssert.equal(clearRes.status, 200);
+      NodeAssert.equal((await fetchSnapshot()).aggregate, null);
+    } finally {
+      await relay.close();
+    }
+  },
+);

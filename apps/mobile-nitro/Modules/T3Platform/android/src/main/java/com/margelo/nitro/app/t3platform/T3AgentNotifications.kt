@@ -143,6 +143,20 @@ object T3AgentNotifications {
     }
   }
 
+  /** Delivers an in-process agent-activity update for self-hosted builds without FCM. */
+  @Synchronized
+  fun receiveLocal(context: Context, data: Map<String, String>) {
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    val updatedAt = data["updated_at"]?.toLongOrNull() ?: System.currentTimeMillis()
+    val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
+    if (fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+      channels(context)
+      val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
+      val alerted = showAlert(context, prefs, scheme, data)
+      updateActivity(context, prefs, data, updatedAt, alerted)
+    }
+  }
+
   private fun userHash(userId: String, deviceId: String): String =
     MessageDigest.getInstance("SHA-256").digest("$userId:$deviceId".toByteArray())
       .joinToString("") { "%02x".format(it) }

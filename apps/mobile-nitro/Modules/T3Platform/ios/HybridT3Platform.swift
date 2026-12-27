@@ -433,6 +433,8 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func clearAndroidAgentNotifications() throws {}
 
+  func deliverAndroidAgentNotification(payloadJson: String) throws {}
+
   func openAndroidLiveUpdateSettings() throws -> Bool { false }
 
   func getIncomingSharePayloads() throws -> [IncomingSharePayload] {

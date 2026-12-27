@@ -12,6 +12,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
+import { IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
@@ -31,11 +32,18 @@ export interface PushRegistrationState {
   readonly status: "unknown" | "pending" | "registered" | "failed";
   /** The relay holds this device's APNs / FCM token, so it can deliver notifications. */
   readonly withPushToken: boolean;
+  /** Self-hosted Android builds deliver agent notifications locally without Firebase/FCM. */
+  readonly localDelivery: boolean;
+}
+
+export function isPushNotificationsReady(state: PushRegistrationState): boolean {
+  return state.status === "registered" && (state.withPushToken || state.localDelivery);
 }
 
 export const pushRegistrationAtom = Atom.make<PushRegistrationState>({
   status: "unknown",
   withPushToken: false,
+  localDelivery: false,
 }).pipe(Atom.keepAlive, Atom.withLabel("nitro:push-registration"));
 
 export interface PushRegistrationSession {
@@ -105,7 +113,13 @@ const registeredActivityPushTokens = new Map<string, number>();
 
 function setState(next: PushRegistrationState): void {
   const current = appAtomRegistry.get(pushRegistrationAtom);
-  if (current.status === next.status && current.withPushToken === next.withPushToken) return;
+  if (
+    current.status === next.status &&
+    current.withPushToken === next.withPushToken &&
+    current.localDelivery === next.localDelivery
+  ) {
+    return;
+  }
   appAtomRegistry.set(pushRegistrationAtom, next);
 }
 
@@ -161,8 +175,12 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   }
 
   const permission = await t3Platform().getNotificationPermission();
-  // Android FCM data delivery is independent of notification permission; iOS requires permission.
-  const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
+  const useLocalAndroidDelivery = IS_SELF_HOSTED_AUTH && isAndroid;
+  // Self-hosted Android builds omit Firebase config and deliver notifications over live connections.
+  const pushToken =
+    !useLocalAndroidDelivery && (permission === "granted" || isAndroid)
+      ? await readPushToken()
+      : null;
   // Read after the waits above so a switch flipped meanwhile is what gets sent.
   const alertKinds = resolveThreadAlertKinds(readPreferences().notificationsOnlyWhenNeeded);
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
@@ -201,7 +219,11 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   const signature = JSON.stringify(payload);
   if (expected !== generation) return true;
   if (signature === acceptedSignature) {
-    setState({ status: "registered", withPushToken: Boolean(pushToken) });
+    setState({
+      status: "registered",
+      withPushToken: Boolean(pushToken),
+      localDelivery: useLocalAndroidDelivery,
+    });
     return true;
   }
   markStartupPhase("Push registration authorization started");
@@ -210,7 +232,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
     .finally(() => markStartupPhase("Push registration authorization finished"));
   if (expected !== generation) return true;
   if (!clerkToken) {
-    setState({ status: "unknown", withPushToken: false });
+    setState({ status: "unknown", withPushToken: false, localDelivery: false });
     return true;
   }
   markStartupPhase("Push registration requested");
@@ -224,11 +246,15 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   if (expected !== generation) return true;
   if (result._tag === "Success") {
     acceptedSignature = signature;
-    setState({ status: "registered", withPushToken: Boolean(pushToken) });
+    setState({
+      status: "registered",
+      withPushToken: Boolean(pushToken),
+      localDelivery: useLocalAndroidDelivery,
+    });
     return true;
   }
   if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
-    setState({ status: "failed", withPushToken: false });
+    setState({ status: "failed", withPushToken: false, localDelivery: false });
   }
   return false;
 }
@@ -457,7 +483,7 @@ export function refreshPushRegistration(): Promise<boolean> {
     return running;
   }
   if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
-    setState({ status: "pending", withPushToken: false });
+    setState({ status: "pending", withPushToken: false, localDelivery: false });
   }
   running = (async () => {
     let accepted: boolean;
@@ -465,7 +491,7 @@ export function refreshPushRegistration(): Promise<boolean> {
       rerun = false;
       accepted = await registerInOrder().catch(() => {
         if (appAtomRegistry.get(pushRegistrationAtom).status !== "registered") {
-          setState({ status: "failed", withPushToken: false });
+          setState({ status: "failed", withPushToken: false, localDelivery: false });
         }
         return false;
       });
@@ -532,7 +558,7 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
         .catch(() => undefined);
     }
     publishAgentActivityWidget({ kind: "signed-out" });
-    setState({ status: "unknown", withPushToken: false });
+    setState({ status: "unknown", withPushToken: false, localDelivery: false });
     return;
   }
   ensureLiveActivityTokenListener();

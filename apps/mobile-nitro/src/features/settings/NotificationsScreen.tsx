@@ -22,6 +22,7 @@ import {
   isLiveActivityEnvironmentUpdateError,
 } from "../notifications/liveActivityPreferences.ts";
 import {
+  isPushNotificationsReady,
   type NotificationPermission,
   pushRegistrationAtom,
   readNotificationPermission,
@@ -135,8 +136,10 @@ export function NotificationsScreen() {
       );
       return;
     }
-    const { status, withPushToken } = appAtomRegistry.get(pushRegistrationAtom);
-    if (next === "granted" && !(status === "registered" && withPushToken)) {
+    if (
+      next === "granted" &&
+      !isPushNotificationsReady(appAtomRegistry.get(pushRegistrationAtom))
+    ) {
       void showAlert(
         mNow(msg("Couldn't finish enabling notifications")),
         mNow(
@@ -272,7 +275,7 @@ export function NotificationsScreen() {
     }
   };
 
-  const notificationsReady = registration.status === "registered" && registration.withPushToken;
+  const notificationsReady = isPushNotificationsReady(registration);
   const deviceRegistered = registration.status === "registered";
   const liveActivityTitle = isAndroid
     ? supportsAndroidLiveUpdateSettings

@@ -33,6 +33,27 @@ const AUTH_COOKIE_NAME = "t3_relay_auth";
 const DPOP_ACCESS_TOKEN_TTL_SECONDS = 3600;
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600;
 const ENDPOINT_TIMEOUT_MS = 10_000;
+const AGENT_ACTIVITY_ACTIVE_TTL_MS = 2 * 60 * 60 * 1000;
+const AGENT_ACTIVITY_TERMINAL_TTL_MS = 10 * 60 * 1000;
+const AGENT_ACTIVITY_MAX_ENTRIES = 200;
+const AGENT_ACTIVITY_PHASE_PRIORITY = {
+  waiting_for_approval: 0,
+  waiting_for_input: 1,
+  running: 2,
+  starting: 3,
+  stale: 4,
+  failed: 5,
+  completed: 6,
+};
+const AGENT_ACTIVITY_STATUS_LABEL = {
+  starting: "Connecting",
+  running: "Working",
+  waiting_for_approval: "Approval",
+  waiting_for_input: "Input",
+  stale: "Waiting",
+  completed: "Done",
+  failed: "Failed",
+};
 
 const DEFAULT_PUBLIC_DIR = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -524,7 +545,108 @@ export function createSelfHostedRelayServer(options = {}) {
   const store = new RelayStore(dbPath, { now: options.now });
   const lockoutConfig = resolveAuthLockoutConfig(options);
   const tunnels = new TunnelRegistry();
+  const agentActivities = new Map();
+  const nowMs = typeof options.now === "function" ? options.now : () => Date.now();
   const mintKeys = store.getOrCreateMintKeyPair();
+
+  function pruneAgentActivities(now = nowMs()) {
+    for (const [key, entry] of agentActivities.entries()) {
+      if (entry.expiresAtMs <= now) {
+        agentActivities.delete(key);
+      }
+    }
+    if (agentActivities.size > AGENT_ACTIVITY_MAX_ENTRIES) {
+      const oldest = [...agentActivities.entries()].sort(
+        (left, right) => left[1].receivedAtMs - right[1].receivedAtMs,
+      );
+      for (const [key] of oldest.slice(0, agentActivities.size - AGENT_ACTIVITY_MAX_ENTRIES)) {
+        agentActivities.delete(key);
+      }
+    }
+  }
+
+  function recordAgentActivity(environmentId, threadId, state) {
+    const key = `${environmentId}:${threadId}`;
+    const now = nowMs();
+    pruneAgentActivities(now);
+    if (!state || typeof state !== "object") {
+      agentActivities.delete(key);
+      return;
+    }
+    const phase =
+      typeof state.phase === "string" && Object.hasOwn(AGENT_ACTIVITY_PHASE_PRIORITY, state.phase)
+        ? state.phase
+        : null;
+    if (!phase) {
+      agentActivities.delete(key);
+      return;
+    }
+    const isTerminal = phase === "completed" || phase === "failed";
+    const ttl = isTerminal ? AGENT_ACTIVITY_TERMINAL_TTL_MS : AGENT_ACTIVITY_ACTIVE_TTL_MS;
+    const strOr = (val, fallback) => {
+      const trimmed = typeof val === "string" ? val.trim() : "";
+      return trimmed || fallback;
+    };
+    agentActivities.set(key, {
+      environmentId,
+      threadId,
+      projectTitle: strOr(state.projectTitle, "Project"),
+      threadTitle: strOr(state.threadTitle, "Thread"),
+      modelTitle: strOr(state.modelTitle, "Agent"),
+      phase,
+      status: AGENT_ACTIVITY_STATUS_LABEL[phase],
+      headline: strOr(state.headline, AGENT_ACTIVITY_STATUS_LABEL[phase]),
+      updatedAt: strOr(state.updatedAt, new Date(now).toISOString()),
+      deepLink: strOr(
+        state.deepLink,
+        `/threads/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`,
+      ),
+      receivedAtMs: now,
+      expiresAtMs: now + ttl,
+    });
+  }
+
+  function buildAgentActivityAggregate() {
+    const now = nowMs();
+    pruneAgentActivities(now);
+    if (agentActivities.size === 0) return null;
+    const sorted = [...agentActivities.values()].sort((left, right) => {
+      const prio =
+        AGENT_ACTIVITY_PHASE_PRIORITY[left.phase] - AGENT_ACTIVITY_PHASE_PRIORITY[right.phase];
+      if (prio !== 0) return prio;
+      return right.updatedAt.localeCompare(left.updatedAt);
+    });
+    const activeCount = sorted.filter(
+      (entry) => entry.phase !== "completed" && entry.phase !== "failed",
+    ).length;
+    const attentionCount = sorted.filter(
+      (entry) => entry.phase === "waiting_for_approval" || entry.phase === "waiting_for_input",
+    ).length;
+    const top = sorted[0];
+    const subtitle =
+      attentionCount > 0
+        ? `${attentionCount} awaiting attention`
+        : activeCount > 0
+          ? `${activeCount} active`
+          : top.headline;
+    return {
+      title: "T3 Code",
+      subtitle,
+      activeCount,
+      updatedAt: top.updatedAt,
+      activities: sorted.slice(0, 5).map((entry) => ({
+        environmentId: entry.environmentId,
+        threadId: entry.threadId,
+        projectTitle: entry.projectTitle,
+        threadTitle: entry.threadTitle,
+        modelTitle: entry.modelTitle,
+        phase: entry.phase,
+        status: entry.status,
+        updatedAt: entry.updatedAt,
+        deepLink: entry.deepLink,
+      })),
+    };
+  }
   const workspaceId = store.getOrCreateWorkspaceId();
   const configuredRelayToken = options.relayToken ?? options.initPassword ?? undefined;
   const tokenInit = store.ensureRelayToken(configuredRelayToken);
@@ -2541,7 +2663,7 @@ export function createSelfHostedRelayServer(options = {}) {
       if (req.method === "GET" && pathname === "/v1/mobile/agent-activity") {
         const principal = requireDpopClient(req, res, "mobile:registration", fullUrl);
         if (!principal) return;
-        sendJson(res, 200, { aggregate: null });
+        sendJson(res, 200, { aggregate: buildAgentActivityAggregate() });
         return;
       }
 
@@ -2590,6 +2712,14 @@ export function createSelfHostedRelayServer(options = {}) {
       if (req.method === "POST" && activityMatch) {
         const env = requireEnvironmentBearer(req, res);
         if (!env) return;
+        const environmentId = decodeURIComponent(activityMatch[1]);
+        const threadId = decodeURIComponent(activityMatch[2]);
+        if (env.environmentId !== environmentId) {
+          sendAuthError(res, "not_authorized");
+          return;
+        }
+        const body = await readParsedBody(req);
+        recordAgentActivity(environmentId, threadId, body?.state ?? null);
         sendJson(res, 200, { ok: true, deliveries: [] });
         return;
       }
