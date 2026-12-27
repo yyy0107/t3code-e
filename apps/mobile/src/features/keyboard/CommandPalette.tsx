@@ -1,8 +1,9 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import {
+  attentionFilter,
   resolveSidebarLayoutMode,
   SIDEBAR_LAYOUT_MODE_LABELS,
   SIDEBAR_LAYOUT_MODES,
@@ -95,6 +96,8 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
+import { useAttentionOnlyOption } from "../home/home-list-options";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { threadOpens } from "../../state/threadOpens";
 
@@ -116,6 +119,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   "sidebarLayout:timeline": "list.bullet.indent",
   "sidebarLayout:projects": "folder",
   "sidebarLayout:sections": "square.grid.2x2",
+  sidebarAttention: "bell.badge",
   environments: "desktopcomputer",
   gitGraph: "arrow.triangle.branch",
   usage: "chart.bar.xaxis",
@@ -262,6 +266,8 @@ export function CommandPalette(props: {
   const gt = useGT();
   const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
+  const { layout: workspaceLayout, revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
+  const { attentionOnly, setAttentionOnly } = useAttentionOnlyOption();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
   const runCommand = props.onCommand;
@@ -440,6 +446,24 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+    actions.push({
+      key: "sidebarAttention",
+      kind: "action",
+      title: m(attentionOnly ? attentionFilter.clear : attentionFilter.show),
+      searchTerms: ["sidebar", "attention", "pending", "unread", m(attentionFilter.label)],
+      run: () => {
+        const next = !attentionOnly;
+        setAttentionOnly(next);
+        if (next) {
+          selectTab("threads");
+          if (workspaceLayout.usesSplitView) {
+            revealPrimarySidebar();
+          } else if (navigation.canGoBack()) {
+            navigation.dispatch(StackActions.popToTop());
+          }
+        }
+      },
+    });
     if (sidebarLayoutMode !== null) {
       for (const mode of SIDEBAR_LAYOUT_MODES) {
         if (mode === sidebarLayoutMode) continue;
@@ -625,6 +649,10 @@ export function CommandPalette(props: {
     return [...actions, ...projectItems, ...threadItems];
   }, [
     selectTab,
+    attentionOnly,
+    setAttentionOnly,
+    workspaceLayout.usesSplitView,
+    revealPrimarySidebar,
     activeThread,
     activeThreadRef,
     sidebarLayoutMode,

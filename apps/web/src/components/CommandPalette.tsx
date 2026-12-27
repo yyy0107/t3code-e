@@ -1,3 +1,4 @@
+import { setSidebarAttention, useSidebarAttention } from "../sidebarAttentionStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -41,6 +42,7 @@ import {
   getFilesystemBrowseTabCompletion,
 } from "@t3tools/client-runtime/state/filesystem";
 import {
+  attentionFilter,
   resolveSidebarLayoutMode,
   SIDEBAR_LAYOUT_MODE_LABELS,
   SIDEBAR_LAYOUT_MODES,
@@ -76,6 +78,7 @@ import {
   ChevronRightIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
+  InboxIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
@@ -500,6 +503,7 @@ function OpenCommandPaletteDialog(props: {
     if (value === "action:open-thread-pull-requests") preloadThreadPullRequestsPanel();
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
+  const attention = useSidebarAttention();
   const sidebarLayoutMode = useClientSettings((settings) => resolveSidebarLayoutMode(settings));
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
@@ -1958,6 +1962,18 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(themeEditorItem);
 
+  if (attention.reveal) {
+    actionItems.push({
+      kind: "action",
+      value: "action:sidebar-attention",
+      title: messages(attention.active ? attentionFilter.clear : attentionFilter.show),
+      searchTerms: ["sidebar", "attention", "pending", "unread", messages(attentionFilter.label)],
+      icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        setSidebarAttention(!attention.active);
+      },
+    });
+  }
   for (const mode of SIDEBAR_LAYOUT_MODES) {
     if (mode === sidebarLayoutMode) continue;
     const modeLabel = messages(SIDEBAR_LAYOUT_MODE_LABELS[mode]);

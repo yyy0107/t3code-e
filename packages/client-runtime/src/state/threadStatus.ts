@@ -1,3 +1,5 @@
+import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { msg } from "gt-i18n";
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -121,6 +123,60 @@ export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): Th
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+export function resolveThreadLastVisitedAt(
+  serverLastVisitedAt: string | null | undefined,
+  localLastVisitedAt: string | undefined,
+): string | undefined {
+  // Server visits override local watermarks, including mark-unread rewinds; use local values only on older
+  // servers.
+  if (serverLastVisitedAt === undefined) return localLastVisitedAt;
+  return serverLastVisitedAt ?? undefined;
+}
+
+export type AttentionReason =
+  | NonNullable<ReturnType<typeof resolveThreadRequest>>
+  | "failed"
+  | "limited"
+  | "denied"
+  | "unread";
+
+export const attentionReasonLabels = {
+  approval: msg({ context: "thread list filter" })`Approval needed`,
+  input: msg({ context: "thread list filter" })`Question for you`,
+  action: msg({ context: "thread list filter" })`Action needed`,
+  request: msg({ context: "thread list filter" })`Guest request`,
+  failed: msg({ context: "thread list filter" })`Run failed`,
+  limited: msg({ context: "thread list filter" })`Usage limit reached`,
+  denied: msg({ context: "thread list filter" })`Permission denied`,
+  unread: msg({ context: "thread list filter" })`Unread result`,
+} as const;
+
+export function resolveThreadAttentionReason(
+  thread: EnvironmentThreadShell,
+  options: { readonly settled: boolean; readonly localVisitedAt?: string | undefined },
+): AttentionReason | null {
+  const request = resolveThreadRequest(thread);
+  if (request !== null || options.settled) return request;
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, options.localVisitedAt);
+  const row =
+    thread.lastVisitedAt === undefined && lastVisitedAt !== undefined
+      ? { ...thread, lastVisitedAt }
+      : thread;
+  const status = resolveThreadListRowStatus(row);
+  if (status !== "ready" && status !== "failed" && status !== "limited" && status !== "action")
+    return null;
+  if (hasUnseenRunFailure(row)) return "failed";
+  if (status === "limited" || status === "failed") return status;
+  if (hasUnseenPermissionDenial(row)) return "denied";
+  return status === "ready" &&
+    row.latestRun?.status === "completed" &&
+    row.source.latestRunStopRequested !== true &&
+    !monitorHoldsWakeCompletion(row.source) &&
+    hasUnseenCompletion(row)
+    ? "unread"
+    : null;
 }
 
 /** Whether a row steps back visually: it is busy, or it is read and has nothing new. */

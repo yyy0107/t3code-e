@@ -44,6 +44,12 @@ export interface OperateScopeState {
   readonly denied: boolean;
 }
 
+/** Session-only "Needs attention" filter for Chats and Command Palette. */
+export const threadAttentionOnlyAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:thread-attention-only"),
+);
+
 export const environmentOperateScopesAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
   const scopes = new Map<EnvironmentId, OperateScopeState>();

@@ -1,7 +1,12 @@
+import {
+  attentionReasonLabels,
+  type AttentionReason,
+} from "@t3tools/client-runtime/state/thread-status";
+import { attentionFilter } from "@t3tools/client-runtime/state/thread-list";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowUpLeftIcon } from "lucide-react";
 import type { ComponentProps, RefObject } from "react";
 import { createStore, useStore } from "zustand";
@@ -102,6 +107,8 @@ export function SidebarThreadSearchResults({
 }: {
   listRef: RefObject<HTMLUListElement | null>;
   results: ReadonlyArray<EnvironmentThreadShell>;
+  attentionReasons: ReadonlyMap<string, AttentionReason> | null;
+  jumpLabels: ReadonlyMap<string, string> | null;
   resultKeys: ReadonlyArray<string>;
   highlight: SearchHighlight;
   /** A highlight that left the results, which scrolls into view if it comes back. */
@@ -123,6 +130,7 @@ export function SidebarThreadSearchResults({
   onFileDropThreads: RowProps["onFileDropThreads"];
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const highlight = useStore(props.highlight);
   const activeIndex = activeSearchResultIndex(props.resultKeys, highlight.key, false);
   const scrollIntoView = highlight.scrollIntoView || highlight.key === props.lostHighlightKey;
@@ -131,11 +139,14 @@ export function SidebarThreadSearchResults({
       ref={listRef}
       id="sidebar-thread-search-results"
       role="listbox"
-      aria-label={gt`Thread search results`}
+      aria-label={
+        props.attentionReasons ? messages(attentionFilter.label) : gt`Thread search results`
+      }
       className="flex flex-col gap-px"
     >
       {props.results.map((thread, index) => {
         const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+        const reason = props.attentionReasons?.get(threadKey);
         const projectKey = `${thread.environmentId}:${thread.projectId}`;
         const isHighlighted = activeIndex === index;
         const searchMatch =
@@ -149,6 +160,8 @@ export function SidebarThreadSearchResults({
         return (
           <SidebarSearchResultRow
             key={threadKey}
+            attentionLabel={reason ? messages(attentionReasonLabels[reason]) : null}
+            jumpLabel={props.jumpLabels?.get(threadKey) ?? null}
             isSettled={props.settledThreadKeys.has(threadKey)}
             thread={thread}
             project={props.projectByKey.get(projectKey) ?? null}

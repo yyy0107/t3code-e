@@ -2148,6 +2148,7 @@ describe("sidebar project folders", () => {
         environmentId: proj.environmentId,
         projectId: proj.id,
         id: ThreadId.make(`p-thread-${index}`),
+        hasPendingApprovals: index === 3,
         title: `${proj.title} thread`,
         updatedAt: `2026-01-01T0${index + 1}:00:00.000Z`,
         latestUserAuthoredMessageAt: `2026-01-01T0${index + 1}:00:00.000Z`,
@@ -2182,6 +2183,17 @@ describe("sidebar project folders", () => {
         'button[data-sidebar-row="section:projects:more"]',
       );
 
+    await expect.poll(folderNames).toEqual(["alpha", "beta", "gamma"]);
+    expect(moreButton()?.textContent).toBe("Show 2 more");
+
+    const filter = screen.getByRole("button", { name: "Show threads needing attention" });
+    await expect.element(filter).toHaveTextContent("1");
+    await userEvent.click(filter);
+    await expect
+      .element(screen.getByRole("option", { name: /delta thread, Approval needed/ }))
+      .toBeVisible();
+    expect(folderNames()).toEqual([]);
+    await userEvent.keyboard("{Escape}");
     await expect.poll(folderNames).toEqual(["alpha", "beta", "gamma"]);
     expect(moreButton()?.textContent).toBe("Show 2 more");
 

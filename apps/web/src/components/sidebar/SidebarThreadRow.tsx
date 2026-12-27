@@ -2403,7 +2403,9 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
 
-export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
+interface SearchRowProps {
+  attentionLabel: string | null;
+  jumpLabel: string | null;
   isSettled: boolean;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
@@ -2430,7 +2432,87 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     source: ContextMenuSource,
   ) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
-}) {
+}
+
+function SearchExcerpt({ row }: { row: SearchRowProps }) {
+  return row.searchMatch ? (
+    <ThreadSearchMatchExcerpt
+      match={{
+        source: row.searchMatch.source,
+        snippet: row.searchMatch.snippet,
+        query: row.searchMatchQuery ?? row.searchQuery,
+      }}
+    />
+  ) : null;
+}
+
+export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: SearchRowProps) {
+  if (!props.attentionLabel) return <LiveSearchResult {...props} />;
+  const { thread, attentionLabel, projectDisplayName, environmentLabel } = props;
+  const accessibility = resolveSidebarRowAccessibility({
+    title: thread.title,
+    statusLabel: attentionLabel,
+    projectDisplayName,
+    isActive: props.isRouteActive,
+  });
+  return (
+    <li
+      role="presentation"
+      ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
+    >
+      <button
+        type="button"
+        id={props.resultId}
+        role="option"
+        tabIndex={-1}
+        aria-selected={props.isHighlighted}
+        aria-current={accessibility.current}
+        aria-label={accessibility.label}
+        aria-describedby={`${props.resultId}-context`}
+        onMouseMove={() => props.onHighlight(props.resultIndex)}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => props.onSelect(thread)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          props.onContextMenu(
+            scopeThreadRef(thread.environmentId, thread.id),
+            { x: event.clientX, y: event.clientY },
+            contextMenuSourceOf(event),
+          );
+        }}
+        className={cn(
+          "flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left text-sm text-sidebar-foreground hover:bg-sidebar-row-hover",
+          (props.isHighlighted || props.isRouteActive) && "bg-sidebar-row-active",
+          props.isKeyboardHighlighted && "ring-2 ring-inset ring-ring",
+        )}
+      >
+        <span className="flex w-full items-center gap-2">
+          <span dir={textDirection(thread.title)} className="min-w-0 flex-1 truncate font-medium">
+            {thread.title}
+          </span>
+          {props.jumpLabel ? (
+            <kbd className="text-xs text-muted-foreground">{props.jumpLabel}</kbd>
+          ) : null}
+        </span>
+        <span className="flex w-full items-center gap-2 text-xs">
+          <span className="shrink-0 text-sidebar-foreground">{attentionLabel}</span>
+          <span
+            id={`${props.resultId}-context`}
+            dir="auto"
+            className="truncate text-sidebar-muted-foreground"
+          >
+            {[projectDisplayName ?? props.project?.title, environmentLabel]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </span>
+        <SearchExcerpt row={props} />
+      </button>
+    </li>
+  );
+});
+
+function LiveSearchResult(props: SearchRowProps) {
   const messages = useMessages();
   const thread =
     useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
@@ -2620,17 +2702,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>
-          {props.searchMatch ? (
-            <ThreadSearchMatchExcerpt
-              match={{
-                source: props.searchMatch.source,
-                snippet: props.searchMatch.snippet,
-                query: props.searchMatchQuery ?? props.searchQuery,
-              }}
-            />
-          ) : null}
+          <SearchExcerpt row={props} />
         </span>
       </ThreadHoverCardTrigger>
     </li>
   );
-});
+}

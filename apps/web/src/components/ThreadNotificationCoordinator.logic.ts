@@ -1,7 +1,4 @@
-import {
-  effectiveSnoozed,
-  type ThreadSnoozeShell,
-} from "@t3tools/client-runtime/state/thread-settled";
+export { isSnoozedForNotification } from "@t3tools/client-runtime/state/thread-settled";
 
 export type ThreadNotificationKind = "input" | "completion";
 
@@ -20,21 +17,6 @@ export interface ThreadNotificationObservation {
 
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
-
-/**
- * Whether completion notifications are suppressed by snooze. A completion that landed
- * during the snooze stays suppressed even when its update is processed after the wake.
- */
-export function isSnoozedForNotification(
-  thread: ThreadSnoozeShell,
-  completedAt: number | null,
-  now: number,
-): boolean {
-  if (effectiveSnoozed(thread, { now: new Date(now).toISOString() })) return true;
-  if (completedAt === null) return false;
-  if (thread.snoozedAt != null && completedAt < Date.parse(thread.snoozedAt)) return false;
-  return effectiveSnoozed(thread, { now: new Date(completedAt).toISOString() });
-}
 
 export function createThreadNotificationGate<Key>(
   notify: (key: Key, kind: ThreadNotificationKind) => void,

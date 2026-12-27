@@ -169,6 +169,7 @@ export function useThreadList(input: {
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
+  readonly attentionOnly?: boolean;
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
   readonly searchMatches: ThreadListMessageMatches;
@@ -287,13 +288,15 @@ export function useThreadList(input: {
   const olderSettledShelf = useOlderSettledShelf({
     scopes,
     expanded: input.settledShelfExpanded,
-    // A search lists only matches, so the shelf would page forever; loaded pages stay.
-    visibleCount: input.searchQuery.trim().length === 0 ? input.settledLimit : 0,
+    // A search or attention filter lists only matches, so the shelf would page forever; loaded pages stay.
+    visibleCount:
+      input.searchQuery.trim().length === 0 && !input.attentionOnly ? input.settledLimit : 0,
   });
   const { isListed, unloadedCount } = olderSettledShelf;
   const layout = useMemo(
     () =>
       buildThreadListItems({
+        attentionOnly: input.attentionOnly,
         pendingOrder: input.pendingOrder,
         threads: threads.filter((thread) => thread.archivedAt === null),
         environmentId: input.environmentId,
@@ -333,6 +336,7 @@ export function useThreadList(input: {
         ),
       }),
     [
+      input.attentionOnly,
       input.pendingOrder,
       threads,
       input.environmentId,
@@ -365,6 +369,7 @@ export function useThreadList(input: {
   );
   const contentOnlyThreadKeys = useKeySet([...layout.contentOnlyThreadKeys].sort().join("\n"));
   const pendingTasks = useMemo(() => {
+    if (input.attentionOnly) return [];
     const scopedProjectKeys =
       input.projectRefs == null
         ? null
@@ -381,13 +386,21 @@ export function useThreadList(input: {
           )) &&
         (searchQuery.length === 0 || foldSearchText(pendingTask.title).includes(searchQuery)),
     );
-  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
-  const visibleReorderMask = visibleReorderSupportMask(
-    layout.items,
-    input.pinReorderEnvironmentIds,
-    input.activeReorderEnvironmentIds,
-    activeReorderDisabled,
-  );
+  }, [
+    input.attentionOnly,
+    input.projectRefs,
+    input.searchQuery,
+    input.pendingTasks,
+    input.environmentId,
+  ]);
+  const visibleReorderMask = input.attentionOnly
+    ? ""
+    : visibleReorderSupportMask(
+        layout.items,
+        input.pinReorderEnvironmentIds,
+        input.activeReorderEnvironmentIds,
+        activeReorderDisabled,
+      );
   const items = useMemo(() => {
     const visibleReorderEnvironmentIds = visibleReorderEnvironmentIdsForMask(
       layout.items,
@@ -410,9 +423,9 @@ export function useThreadList(input: {
       snoozeLabelNow: threadListMinute(input.now),
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
-      workingShelfEnabled: activeReorderDisabled,
+      workingShelfEnabled: activeReorderDisabled || Boolean(input.attentionOnly),
       queuedThreadKeys: input.queuedThreadKeys,
-      moveAvailability,
+      moveAvailability: input.attentionOnly ? undefined : moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       groupHeadings: layout.groupHeadings,
       resolve: messages,
@@ -420,6 +433,7 @@ export function useThreadList(input: {
   }, [
     layout,
     pendingTasks,
+    input.attentionOnly,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,

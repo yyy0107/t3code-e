@@ -45,6 +45,9 @@ import {
   partitionThreadList,
   resolveThreadListSection,
   searchThreadList,
+  selectThreadAttention,
+  selectAttentionResults,
+  type ThreadListSearchOptions,
   type ThreadListMessageMatches,
   type ThreadListSection,
 } from "./threadList.ts";
@@ -75,6 +78,7 @@ import {
   resolveThreadListStatus,
   type ThreadListRowStatusInput,
   type ThreadListStatus,
+  type AttentionReason,
 } from "./threadStatus.ts";
 
 /** A queued or drafted task listed above the threads; each app brings its own shape. */
@@ -880,6 +884,7 @@ function layoutThreadGroupSection(input: {
 }
 
 export interface ThreadListItem {
+  readonly attentionReason?: AttentionReason;
   readonly outline?: ThreadGroupRow | undefined;
   /** The last row its group's heading lists. */
   readonly groupEnd?: boolean;
@@ -919,6 +924,8 @@ export interface ThreadListSectionBlock {
 }
 
 export interface ThreadListLayout {
+  readonly attentionCount: number;
+  readonly attentionByReason: Readonly<Record<AttentionReason, number>>;
   readonly items: ThreadListItem[];
   readonly projectFolders?: ReadonlyArray<ThreadListProjectFolder> | null;
   readonly sectionBlocks?: ReadonlyArray<ThreadListSectionBlock> | null;
@@ -1143,6 +1150,7 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
         previous.type === "list-thread" &&
         previous.key === item.key &&
         previous.item.thread === item.item.thread &&
+        previous.item.attentionReason === item.item.attentionReason &&
         groupRowsEqual(previous.item.outline, item.item.outline) &&
         previous.item.groupEnd === item.item.groupEnd &&
         previous.item.groupActive === item.item.groupActive &&
@@ -1487,6 +1495,7 @@ let sortSettledThreadsReusingLast:
 const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
 
 export function buildThreadListItems(input: {
+  readonly attentionOnly?: boolean;
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
@@ -1555,47 +1564,16 @@ export function buildThreadListItems(input: {
     sortSections: sortSectionsReusingLast,
   });
 
-  if (foldSearchQuery(input.searchQuery).length > 0) {
-    // Searching lists every match across shelves, in the order the palette and
-    // the web sidebar use. Each row keeps its shelf's look.
-    const { projectTitleByKey, environmentLabelById } = input;
-    const { results, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
-      input.searchQuery,
-      input.messageMatches,
-      Date.parse(now),
-      {
-        ...(projectTitleByKey === undefined
-          ? {}
-          : {
-              projectTitleOf: (thread) =>
-                projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-            }),
-        ...(environmentLabelById === undefined
-          ? {}
-          : {
-              environmentLabelOf: (thread) =>
-                environmentLabelById.get(thread.environmentId) ?? null,
-            }),
-      },
-    );
-    const contentOnlyThreadKeys = new Set(
-      contentMatches.map((thread) =>
-        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
-    );
-    const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
-    const snoozedThreads = new Set(partition.snoozedThreads);
-    const pinnedThreads = new Set(partition.pinnedThreads);
-    return {
-      items: results.map((thread, index) => ({
-        thread,
-        variant: slim.has(thread) ? "slim" : "card",
-        snoozed: snoozedThreads.has(thread),
-        pinned: pinnedThreads.has(thread),
-        wokeAt: slim.has(thread) ? null : resolveThreadListWokeAt(thread, { now }),
-        isLast: index === results.length - 1,
-      })),
+  const summary = selectThreadAttention({ partition, now });
+  const attention = { attentionCount: summary.total, attentionByReason: summary.byReason };
+  if (input.attentionOnly || foldSearchQuery(input.searchQuery).length > 0) {
+    const options: ThreadListSearchOptions<EnvironmentThreadShell> = {
+      projectTitleOf: (thread) =>
+        input.projectTitleByKey?.get(`${thread.environmentId}:${thread.projectId}`),
+      environmentLabelOf: (thread) => input.environmentLabelById?.get(thread.environmentId),
+    };
+    const flat = {
+      ...attention,
       hiddenSettledCount: 0,
       listedSettledThreads: [],
       workingCount: 0,
@@ -1605,7 +1583,54 @@ export function buildThreadListItems(input: {
       settledCount: 0,
       settledShelfHeaderIndex: null,
       nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
-      contentOnlyThreadKeys,
+    };
+    if (input.attentionOnly) {
+      const { rows, contentOnlyThreadKeys } = selectAttentionResults({
+        summary,
+        query: input.searchQuery,
+        messageMatches: input.messageMatches,
+        nowMs: Date.parse(now),
+        options,
+      });
+      return {
+        ...flat,
+        contentOnlyThreadKeys,
+        items: rows.map(({ thread, section, reason }, index) => ({
+          thread,
+          attentionReason: reason,
+          variant: section === "settled" ? "slim" : "card",
+          snoozed: false,
+          pinned: section === "pinned",
+          wokeAt: section === "settled" ? null : resolveThreadListWokeAt(thread, { now }),
+          isLast: index === rows.length - 1,
+        })),
+      };
+    }
+    const { results, contentMatches } = searchThreadList(
+      filterSearchableThreads(partition.searchableThreads),
+      input.searchQuery,
+      input.messageMatches,
+      Date.parse(now),
+      options,
+    );
+    const slim = new Set([...partition.snoozedThreads, ...partition.settledThreads]);
+    const snoozedThreads = new Set(partition.snoozedThreads);
+    const pinnedThreads = new Set(partition.pinnedThreads);
+    return {
+      ...flat,
+      contentOnlyThreadKeys: new Set(
+        contentMatches.map((thread) =>
+          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ),
+      ),
+      items: results.map((thread, index) => ({
+        thread,
+        variant: slim.has(thread) ? "slim" : "card",
+        snoozed: snoozedThreads.has(thread),
+        pinned: pinnedThreads.has(thread),
+        wokeAt: slim.has(thread) ? null : resolveThreadListWokeAt(thread, { now }),
+        isLast: index === results.length - 1,
+      })),
     };
   }
 
@@ -1858,6 +1883,7 @@ export function buildThreadListItems(input: {
     items[items.length - 1] = { ...last, isLast: true };
   }
   return {
+    ...attention,
     items,
     projectFolders: folders,
     sectionBlocks,

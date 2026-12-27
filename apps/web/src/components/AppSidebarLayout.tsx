@@ -1,3 +1,5 @@
+import { useSidebarAttention } from "../sidebarAttentionStore";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -329,7 +331,28 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   // Wrapped fills the window under the dialogs, where this control would sit on top of it.
   const wrappedOpen = useLocation({ select: (location) => location.pathname === "/wrapped" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const { toggleSidebar, isMobile, setOpen, setOpenMobile } = useSidebar();
+  const userId = useAtomValue(managedRelaySessionAtom)?.accountId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the palette can be in a pop-out, outside the main sidebar provider
+  useEffect(() => {
+    if (!showSidebar) return;
+    const reveal = () => {
+      if (isMobile) setOpenMobile(true);
+      else setOpen(true);
+      if (!document.hasFocus()) window.focus();
+    };
+    useSidebarAttention.setState({ reveal });
+    return () => useSidebarAttention.setState({ reveal: null });
+  }, [isMobile, setOpen, setOpenMobile, showSidebar]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear the window's transient filter on account change or teardown
+  useEffect(() => {
+    if (userId === undefined) {
+      useSidebarAttention.setState({ active: false });
+    }
+    return () => {
+      useSidebarAttention.setState({ active: false });
+    };
+  }, [userId]);
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();

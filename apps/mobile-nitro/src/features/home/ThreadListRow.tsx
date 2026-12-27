@@ -49,7 +49,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  attentionReasonLabels,
+  shouldRecedeThreadListRow,
+  type AttentionReason,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
@@ -857,6 +861,7 @@ interface ThreadCardLive {
 
 interface ThreadCardProps {
   readonly thread: EnvironmentThreadShell;
+  readonly attentionReason?: AttentionReason | undefined;
   readonly wokeAt: string | null;
   readonly pinned: boolean;
   readonly hasQueuedMessages: boolean;
@@ -1077,15 +1082,28 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       }
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
-        context.searchMatch === undefined ? undefined : (
+        props.attentionReason === undefined && context.searchMatch === undefined ? undefined : (
           <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
-            <SearchMatchExcerpt
-              match={context.searchMatch}
-              query={context.searchQuery}
-              fontSize={13}
-              tone={tone}
-              style={fadeStyle}
-            />
+            {props.attentionReason === undefined ? null : (
+              <Text
+                fontSize={12.5}
+                fontWeight="medium"
+                color={tone.status ?? tone.foreground}
+                numberOfLines={1}
+                iosRenderer="core-text"
+              >
+                {m(attentionReasonLabels[props.attentionReason])}
+              </Text>
+            )}
+            {context.searchMatch === undefined ? null : (
+              <SearchMatchExcerpt
+                match={context.searchMatch}
+                query={context.searchQuery}
+                fontSize={13}
+                tone={tone}
+                style={fadeStyle}
+              />
+            )}
           </View>
         )
       }
@@ -1253,6 +1271,19 @@ function defaultThreadCard(
           })}
         </View>
       </View>
+      {props.attentionReason === undefined ? null : (
+        <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+          <Text
+            fontSize={12.5}
+            fontWeight="medium"
+            color={tone.status ?? tone.foreground}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          >
+            {m(attentionReasonLabels[props.attentionReason])}
+          </Text>
+        </View>
+      )}
       {context.searchMatch === undefined ? null : (
         <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
           <SearchMatchExcerpt
@@ -1908,6 +1939,7 @@ function ThreadListRowView(props: ThreadRowData) {
           {threadCardLines(
             {
               thread,
+              attentionReason: item.item.attentionReason,
               wokeAt: item.item.wokeAt,
               pinned: item.item.pinned,
               hasQueuedMessages: item.hasQueuedMessages,
@@ -1932,6 +1964,7 @@ function ThreadListRowView(props: ThreadRowData) {
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
             thread,
+            attentionReason: item.item.attentionReason,
             wokeAt: item.item.wokeAt,
             pinned: item.item.pinned,
             hasQueuedMessages: item.hasQueuedMessages,
@@ -2195,6 +2228,17 @@ function ThreadListRowView(props: ThreadRowData) {
               color={tone.status ?? tone.muted}
               style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             />
+          )}
+          {item.item.attentionReason === undefined ? null : (
+            <Text
+              fontSize={12.5}
+              fontWeight="medium"
+              color={tone.status ?? tone.foreground}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
+              {m(attentionReasonLabels[item.item.attentionReason])}
+            </Text>
           )}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt

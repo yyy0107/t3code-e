@@ -48,7 +48,11 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { SidebarSectionId, SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  attentionReasonLabels,
+  shouldRecedeThreadListRow,
+  type AttentionReason,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -1662,6 +1666,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** The group holds the selected thread, which brightens its connector. */
   readonly groupActive?: boolean;
   readonly thread: EnvironmentThreadShell;
+  readonly attentionReason?: AttentionReason | undefined;
   readonly variant: ThreadListVariant;
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
@@ -1827,6 +1832,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
   };
+  const attentionLabel = props.attentionReason
+    ? m(attentionReasonLabels[props.attentionReason])
+    : null;
   const recede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -1867,7 +1875,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       title: thread.title,
       variant,
       woke: !pendingSync && showsWoke,
-      statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
+      statusLabel: pendingSync ? undefined : (attentionLabel ?? statusLabel?.label ?? undefined),
       timeLabel,
       snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
       providerNameLabel,
@@ -2725,13 +2733,30 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       status={statusNode}
       belowTitle={
-        props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
+        attentionLabel || props.searchMatch ? (
+          <>
+            {attentionLabel ? (
+              <Text
+                className={cn(
+                  "text-xs font-t3-medium",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.foregroundClassName,
+                )}
+                numberOfLines={1}
+              >
+                {attentionLabel}
+              </Text>
+            ) : null}
+            {props.searchMatch ? (
+              <ThreadSearchMatchExcerpt
+                sidebar={sidebarPane}
+                match={props.searchMatch}
+                query={props.searchQuery ?? ""}
+                selected={selected}
+              />
+            ) : null}
+          </>
         ) : null
       }
     />
@@ -2952,6 +2977,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             >
               {thread.title}
             </Text>
+            {attentionLabel ? (
+              <Text
+                className={cn(
+                  "text-xs font-t3-medium",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.foregroundClassName,
+                )}
+                numberOfLines={1}
+              >
+                {attentionLabel}
+              </Text>
+            ) : null}
             {!inFolder && providerNameLabel ? (
               <Text
                 className={cn(
