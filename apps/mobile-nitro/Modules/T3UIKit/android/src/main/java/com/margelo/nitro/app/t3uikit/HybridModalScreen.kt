@@ -2,14 +2,18 @@ package com.margelo.nitro.app.t3uikit
 
 import android.app.Dialog
 import android.content.DialogInterface
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.activity.ComponentDialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -184,11 +188,80 @@ class SheetModalFragment : BottomSheetDialogFragment() {
       tag = AndroidNavigationChrome.SHEET_CONTENT_TAG
       setBackgroundColor(palette.screenBg)
     }
-    root.addView(
+    // BottomSheetBehavior only tracks its first nested-scrolling child and ignores plain
+    // ScrollViews, so touching another scrollable view lets the sheet steal vertical drags.
+    val contentHost = object : FrameLayout(context) {
+      override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val behavior = (dialog as? BottomSheetDialog)?.behavior
+        if (behavior != null) {
+          when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+              val x = event.rawX.toInt()
+              val y = event.rawY.toInt()
+              val nested = ArrayList<View>()
+              collectNestedScrollingChildren(this, nested)
+              val touchedNested = nested.firstOrNull { isPointInside(it, x, y) }
+              val touchedNonNestedScroller =
+                touchedNested == null && hasScrollableScrollViewAt(this, x, y)
+              behavior.isDraggable =
+                !touchedNonNestedScroller && (touchedNested == null || touchedNested === nested.first())
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+              behavior.isDraggable = true
+            }
+          }
+        }
+        return super.dispatchTouchEvent(event)
+      }
+    }
+    contentHost.addView(
       contentContainer,
+      FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      ),
+    )
+    root.addView(
+      contentHost,
       LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
     )
     return root
+  }
+
+  private fun isPointInside(view: View, rawX: Int, rawY: Int): Boolean {
+    val bounds = Rect()
+    return view.getGlobalVisibleRect(bounds) && bounds.contains(rawX, rawY)
+  }
+
+  private fun collectNestedScrollingChildren(view: View, into: MutableList<View>) {
+    if (view.visibility != View.VISIBLE) return
+    if (view.isNestedScrollingEnabled) {
+      into.add(view)
+      return
+    }
+    if (view is ViewGroup) {
+      for (index in 0 until view.childCount) {
+        collectNestedScrollingChildren(view.getChildAt(index), into)
+      }
+    }
+  }
+
+  private fun hasScrollableScrollViewAt(view: View, rawX: Int, rawY: Int): Boolean {
+    if (view.visibility != View.VISIBLE) return false
+    if (
+      view is ScrollView &&
+      !view.isNestedScrollingEnabled &&
+      (view.canScrollVertically(1) || view.canScrollVertically(-1)) &&
+      isPointInside(view, rawX, rawY)
+    ) {
+      return true
+    }
+    if (view is ViewGroup) {
+      for (index in 0 until view.childCount) {
+        if (hasScrollableScrollViewAt(view.getChildAt(index), rawX, rawY)) return true
+      }
+    }
+    return false
   }
 
   override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -225,10 +298,12 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     sheet.requestLayout()
     sheet.doOnNextLayout(AndroidNavigationChrome::styleSheetSurface)
     sheetDialog.behavior.peekHeight = peekHeight
-    sheetDialog.behavior.state = if (detents.size > 1 && initialFraction < maxFraction) {
-      BottomSheetBehavior.STATE_COLLAPSED
-    } else {
+    val singleDetent = detents.size <= 1 || initialFraction >= maxFraction
+    sheetDialog.behavior.skipCollapsed = singleDetent
+    sheetDialog.behavior.state = if (singleDetent) {
       BottomSheetBehavior.STATE_EXPANDED
+    } else {
+      BottomSheetBehavior.STATE_COLLAPSED
     }
   }
 

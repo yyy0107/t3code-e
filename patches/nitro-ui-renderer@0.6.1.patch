@@ -3196,7 +3196,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..d77391e6a3b54ef482b83ae02cd721f578018c8e 100644
+index 9450810..a6f7b2f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,64 @@
@@ -3586,7 +3586,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..d77391e6a3b54ef482b83ae02cd721f5
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -189,7 +500,12 @@ class HybridListView private constructor(
+@@ -189,17 +500,24 @@ class HybridListView private constructor(
        control.setProgressViewOffset(false, top - diameter, top + target - diameter)
        refreshOffset = top
      }
@@ -3600,7 +3600,11 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..d77391e6a3b54ef482b83ae02cd721f5
      control.setColorSchemeColors(indicatorColor)
      if (control.isRefreshing != refreshing) control.isRefreshing = refreshing
    }
-@@ -200,6 +516,8 @@ class HybridListView private constructor(
+ 
+   private fun attachRefreshLayout(): SwipeRefreshLayout {
+-    val control = SwipeRefreshLayout(shell.context)
++    val control = ListSwipeRefreshLayout(shell.context, recyclerView)
+     shell.removeView(recyclerView)
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -3894,11 +3898,62 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..d77391e6a3b54ef482b83ae02cd721f5
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +1002,12 @@ class HybridListView private constructor(
+@@ -543,9 +1002,63 @@ class HybridListView private constructor(
      }
    }
  
 -  private class ListViewShell(context: Context) : NitroViewGroup(context) {
++  // SwipeRefreshLayout does not override canScrollVertically, so BottomSheetBehavior always reads
++  // false and steals downward drags instead of scrolling the list back up or triggering refresh.
++  private class ListSwipeRefreshLayout(
++    context: Context,
++    private val list: RecyclerView,
++  ) : SwipeRefreshLayout(context) {
++    private var parentConsumedUpwardScroll = false
++
++    override fun canScrollVertically(direction: Int): Boolean =
++      list.canScrollVertically(direction)
++
++    override fun onStartNestedScroll(child: View, target: View, nestedScrollAxes: Int): Boolean {
++      parentConsumedUpwardScroll = false
++      return super.onStartNestedScroll(child, target, nestedScrollAxes)
++    }
++
++    override fun onStopNestedScroll(target: View) {
++      parentConsumedUpwardScroll = false
++      super.onStopNestedScroll(target)
++    }
++
++    override fun dispatchNestedPreScroll(
++      dx: Int,
++      dy: Int,
++      consumed: IntArray?,
++      offsetInWindow: IntArray?,
++    ): Boolean {
++      if (dy < 0 && isEnabled && !parentConsumedUpwardScroll) return false
++      val handled = super.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow)
++      if (dy > 0 && consumed != null && consumed[1] > 0) {
++        parentConsumedUpwardScroll = true
++      }
++      return handled
++    }
++
++    override fun dispatchNestedPreScroll(
++      dx: Int,
++      dy: Int,
++      consumed: IntArray?,
++      offsetInWindow: IntArray?,
++      type: Int,
++    ): Boolean {
++      if (dy < 0 && isEnabled && !parentConsumedUpwardScroll) return false
++      val handled = super.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
++      if (dy > 0 && consumed != null && consumed[1] > 0) {
++        parentConsumedUpwardScroll = true
++      }
++      return handled
++    }
++  }
++
 +  class ListViewShell(context: Context) : NitroViewGroup(context) {
      override var hasPendingLayout = false
      var onLayoutRequested: (() -> Unit)? = null
@@ -3908,7 +3963,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..d77391e6a3b54ef482b83ae02cd721f5
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +1016,23 @@ class HybridListView private constructor(
+@@ -554,12 +1067,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
