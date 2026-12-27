@@ -1,4 +1,12 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import {
+  missingSourceLine,
+  checkSourceLine,
+  sourceChanged,
+  searchLineAtom,
+} from "@t3tools/client-runtime/project-content-search";
+import { FileLinkOpenerContext } from "./fileLinkOpener";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
   DownloadIcon,
@@ -207,6 +215,7 @@ interface FilePreviewPanelProps {
   threadRef: ScopedThreadRef;
   /** Shown over the chat to read one file: Markdown opens rendered and the explorer closed. */
   dialog?: boolean;
+  visible?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
@@ -1605,6 +1614,7 @@ function FilePreviewPanelContent({
   onAttachFile,
   threadRef,
   dialog = false,
+  visible = true,
   composerDraftTarget,
   keybindings,
   availableEditors,
@@ -1619,6 +1629,7 @@ function FilePreviewPanelContent({
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
+  const openLink = useContext(FileLinkOpenerContext);
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
     onPendingChange(path, pending);
@@ -1665,10 +1676,15 @@ function FilePreviewPanelContent({
     reportFailure: false,
   });
   const isVideo = relativePath !== null && isWorkspaceVideoPreviewPath(relativePath);
+  const expected = useAtomValue(searchLineAtom(environmentId, cwd, relativePath, revealLine));
   const isAudioPath =
     relativePath !== null && !isVideo && isWorkspaceAudioPreviewPath(relativePath);
   const isAudio = isAudioPath && browserCanPlayAudio({ name: relativePath });
-  const isImage = relativePath !== null && !isVideo && isWorkspaceImagePreviewPath(relativePath);
+  const isImage =
+    relativePath !== null &&
+    !isVideo &&
+    !(expected && /\.svg$/i.test(relativePath)) &&
+    isWorkspaceImagePreviewPath(relativePath);
   const isMedia = isImage || isVideo || isAudio;
   const isPdf = relativePath !== null && isPdfPreviewFile(relativePath);
   const isDocument =
@@ -1917,7 +1933,17 @@ function FilePreviewPanelContent({
       ? () => downloadFile(cwd, absolutePath)
       : null;
   const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  const lineCheck =
+    expected && revealLine !== null && file.data && !showsLargeText
+      ? checkSourceLine(file.data.contents, revealLine, file.data.truncated, expected)
+      : null;
+  const unavailableLine = lineCheck === "missing" ? revealLine : null;
+  const fileLineReveal = useFileLineReveal(
+    relativePath,
+    positionKey,
+    unavailableLine === null ? revealLine : null,
+    revealRequestId,
+  );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -2202,6 +2228,15 @@ function FilePreviewPanelContent({
           </Button>
         </div>
       ) : null}
+      {unavailableLine !== null || lineCheck === "changed" || (selectedFilePending && expected) ? (
+        <div role="status" className="px-3 py-1.5 text-xs text-muted-foreground">
+          {unavailableLine !== null
+            ? missingSourceLine(unavailableLine, m)
+            : !selectedFilePending
+              ? m(sourceChanged)
+              : gt`Search results reflect the file on disk. Your draft may differ.`}
+        </div>
+      ) : null}
       {previewPath &&
       attachment === undefined &&
       !isMedia &&
@@ -2354,6 +2389,7 @@ function FilePreviewPanelContent({
               onPostRender={(complete) => fileLineReveal("codeView", complete)}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
+              searchLine={expected}
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
@@ -2486,7 +2522,7 @@ function FilePreviewPanelContent({
               }}
             >
               <FileBrowserPanel
-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
+                key={JSON.stringify([environmentId, threadRef.threadId, hostFolderPath ?? cwd])}
                 environmentId={environmentId}
                 cwd={hostFolderPath ?? cwd}
                 projectName={hostFolderPath ?? projectName}
@@ -2497,6 +2533,13 @@ function FilePreviewPanelContent({
                     : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
                 }
                 selectedPathRevealId={revealRequestId}
+                visible={visible}
+                searchScope={JSON.stringify([threadRef.threadId, dialog])}
+                onOpenMatch={(path, line, mode) => {
+                  const target = projectPanelPath(path);
+                  if (dialog) openLink(threadRef, target, line);
+                  else useRightPanelStore.getState().openFile(threadRef, target, line, mode);
+                }}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {
                   setRenderMarkdownPreferred(true);
@@ -2614,6 +2657,7 @@ export function WorkspaceLargeTextPreview(props: {
   /** The first megabyte already read, shown until the whole file arrives. */
   preview: string;
   sizeBytes: number;
+  searchLine?: ComponentProps<typeof LargeFilePreview>["searchLine"];
   onPostRender?: ComponentProps<typeof LargeFilePreview>["onPostRender"];
   workspaceMutationId: string | null;
   refreshRevision?: number;
@@ -2697,6 +2741,7 @@ export function WorkspaceLargeTextPreview(props: {
       copyContents={props.copyContents}
       onRetry={retry}
       onPostRender={props.onPostRender}
+      searchLine={props.searchLine}
       revealLine={props.revealLine}
       revealRequestId={props.revealRequestId}
       wordWrap={props.wordWrap}

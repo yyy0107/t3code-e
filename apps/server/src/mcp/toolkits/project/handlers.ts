@@ -57,6 +57,7 @@ import {
   newCommandId,
   readCaller,
   resolveProjectId,
+  searchCallerContents,
   unavailable,
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
@@ -846,6 +847,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           : { ...listed, projects: listed.projects.map(agentProjectRow) },
       ),
   ),
+  t3_project_search_contents: McpToolAccess.readsAsCaller(searchCallerContents),
   t3_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const projects = yield* access;

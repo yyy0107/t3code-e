@@ -207,7 +207,7 @@ import {
 } from "./ThreadListParts.tsx";
 import type { CardPosition } from "./threadListCard.ts";
 import {
-  rememberActiveThreadSearch,
+  selectThreadSearchResult,
   rememberThreadSearch,
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
@@ -2203,7 +2203,7 @@ function ChatsContent() {
       );
       return true;
     }
-    rememberActiveThreadSearch();
+    selectThreadSearchResult(contextFor(entry).searchMatch);
     openAppLink({
       kind: "thread",
       environmentId: entry.item.thread.environmentId,

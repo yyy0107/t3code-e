@@ -73,6 +73,7 @@ import * as VcsProjectConfig from "../src/vcs/VcsProjectConfig.ts";
 import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
+import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { makeProviderSession, makeProviderThread } from "./PersistenceFixtures.ts";
@@ -139,6 +140,7 @@ const layerProjectAndGit = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerVcsDerived));
 
 const layerWorkspaceServices = Layer.mergeAll(
+  WorkspaceEntries.layer,
   ProjectService.layer,
   SourceControlRepositoryService.layer,
   TextGeneration.layer,

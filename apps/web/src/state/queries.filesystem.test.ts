@@ -45,10 +45,10 @@ vi.mock("./projects", () => ({
       state.searchRequests(target);
       return state.searchAtom;
     },
-  },
-  projectContentSearch: (target: unknown) => {
-    state.contentRequests(target);
-    return state.contentAtom;
+    searchContents: (target: unknown) => {
+      state.contentRequests(target);
+      return state.contentAtom;
+    },
   },
 }));
 vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));

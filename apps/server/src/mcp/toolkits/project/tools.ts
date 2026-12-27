@@ -3,6 +3,7 @@ import {
   GitRefName,
   NonBlankString,
   NonNegativeInt,
+  PositiveInt,
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
@@ -24,6 +25,9 @@ import {
   OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import {
+  PROJECT_CONTENT_COMPACT_MAX_ROWS,
+  ProjectSearchContentsInput,
+  ProjectSearchContentsResult,
   PROJECT_TRACKED_FOLDERS_MAX,
   Project,
   ProjectCreatePayload,
@@ -55,6 +59,7 @@ import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
+import * as WorkspaceEntries from "../../../workspace/WorkspaceEntries.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -117,6 +122,26 @@ const ProjectReadTool = Tool.make("t3_project_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const ProjectSearchContentsTool = Tool.make("t3_project_search_contents", {
+  ...shared,
+  description:
+    "Search saved file contents in this thread's worktree. Returns matching lines with 1-based line numbers. Requires a local full-access thread. Use t3_thread_search for conversations.",
+  parameters: Schema.Struct({
+    query: ProjectSearchContentsInput.fields.query.check(Schema.isPattern(/\S/)),
+    caseSensitive: Schema.optionalKey(Schema.Boolean),
+    wholeWord: Schema.optionalKey(Schema.Boolean),
+    useRegex: Schema.optionalKey(Schema.Boolean),
+    limit: Schema.optionalKey(
+      PositiveInt.check(Schema.isLessThanOrEqualTo(PROJECT_CONTENT_COMPACT_MAX_ROWS)),
+    ),
+  }),
+  success: ProjectSearchContentsResult,
+  dependencies: [...shared.dependencies, WorkspaceEntries.WorkspaceEntries],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const ProjectCreateTool = Tool.make("t3_project_create", {
   ...shared,
   description:
@@ -297,6 +322,7 @@ export const ProjectToolkit = Toolkit.make(
   ThreadImportTool,
   ProjectListTool,
   ProjectReadTool,
+  ProjectSearchContentsTool,
   ProjectCreateTool,
   ProjectUpdateTool,
   ProjectDeleteTool,

@@ -1,3 +1,10 @@
+import {
+  missingSourceLine,
+  checkSourceLine,
+  sourceChanged,
+  searchLineAtom,
+} from "@t3tools/client-runtime/project-content-search";
+import { FilesContentSearch, useFilesContentSearch } from "./FilesContentSearch";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -6,6 +13,7 @@ import { environmentSession } from "../../state/session";
 import {
   StackActions,
   useNavigation,
+  useRoute,
   usePreventRemove,
   type StaticScreenProps,
 } from "@react-navigation/native";
@@ -96,6 +104,7 @@ import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
+  readonly contentMode: boolean;
   readonly searchQuery: string;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onRefresh: () => void;
@@ -109,14 +118,22 @@ function FilesBrowserHeader(props: {
       onBack={props.onBack}
       hideBottomBorder
       matchSearchSurface
-      search={{
-        value: props.searchQuery,
-        onChangeText: props.onSearchQueryChange,
-        placeholder: gt`Search files`,
-        closeAccessibilityLabel: gt`Close file search`,
-        clearAccessibilityLabel: gt`Clear file search`,
-      }}
-      refresh={{ accessibilityLabel: gt`Refresh files`, onPress: props.onRefresh }}
+      search={
+        props.contentMode
+          ? null
+          : {
+              value: props.searchQuery,
+              onChangeText: props.onSearchQueryChange,
+              placeholder: gt`Search files`,
+              closeAccessibilityLabel: gt`Close file search`,
+              clearAccessibilityLabel: gt`Clear file search`,
+            }
+      }
+      refresh={
+        props.contentMode
+          ? undefined
+          : { accessibilityLabel: gt`Refresh files`, onPress: props.onRefresh }
+      }
     />
   );
 }
@@ -259,6 +276,10 @@ function FileContent(props: {
 }) {
   const gt = useGT();
   // The parent remounts this for another file, Refresh and Retry.
+  const m = useMessages();
+  const expected = useAtomValue(
+    searchLineAtom(props.environmentId, props.cwd, props.relativePath, props.initialLine),
+  );
   const file = useUnloadedAssetUrl(props.previewUri);
   const loadEvents = {
     onLoad: () => file.setLoaded(true),
@@ -355,8 +376,19 @@ function FileContent(props: {
     return <FilePreviewLoading message={gt`Loading file...`} />;
   }
 
+  const check =
+    props.initialLine !== null && expected
+      ? checkSourceLine(props.fileContents, props.initialLine, props.truncated, expected)
+      : null;
   return (
     <View className="flex-1 bg-sheet" style={{ paddingTop: reservedHeaderInset }}>
+      {check === "changed" ? (
+        <FilePreviewNotice>{m(sourceChanged)}</FilePreviewNotice>
+      ) : check === "missing" && props.initialLine !== null ? (
+        <FilePreviewNotice title={gt`File unavailable`}>
+          {missingSourceLine(props.initialLine, m)}
+        </FilePreviewNotice>
+      ) : null}
       {props.truncated ? (
         <FilePreviewNotice title={gt`Partial file`}>
           {gt`Preview limited to the first 1 MB of a truncated file.`}
@@ -382,7 +414,7 @@ function FileContent(props: {
           key={props.initialLine}
           contents={props.fileContents}
           path={props.relativePath}
-          initialLine={props.initialLine}
+          initialLine={check === "missing" ? null : props.initialLine}
           headerInsetTop={props.truncated ? 0 : undefined}
           selectable={props.selectable}
           selectedRowIds={props.selectedRowIds}
@@ -395,6 +427,7 @@ function FileContent(props: {
 }
 
 type ThreadFilesRouteScreenProps = StaticScreenProps<{
+  readonly searchContents?: boolean;
   readonly environmentId: string;
   readonly threadId?: string;
   readonly cwd?: string;
@@ -406,6 +439,7 @@ type ThreadFileRouteScreenProps = StaticScreenProps<{
   readonly threadId?: string;
   readonly path: string[];
   readonly line?: string;
+  readonly revealId?: number;
   readonly cwd?: string;
   readonly projectName?: string;
 }>;
@@ -527,10 +561,17 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     messages,
   );
   const { canReadFiles } = fileAccess;
+  const routeKey = useRoute().key;
+  const content = useFilesContentSearch(
+    environmentId,
+    canReadFiles && !hasFileInspector ? cwd : null,
+    "files:" + (threadId ?? routeKey),
+    props.route.params.searchContents,
+  );
   const entriesQuery = useFileTreeEntries({
     environmentId,
     cwd: canReadFiles && !hasFileInspector ? cwd : null,
-    searchQuery,
+    searchQuery: content.active ? "" : searchQuery,
   });
   const handleReturnToThread = () => {
     if (navigation.canGoBack()) {
@@ -547,7 +588,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     }
   };
 
-  const handleSelectFile = (path: string) => {
+  const handleSelectFile = (path: string, line?: number) => {
     if (environmentId === null || cwd === null) {
       return;
     }
@@ -555,21 +596,24 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       environmentId: String(environmentId),
       ...(threadId === null ? { cwd, projectName } : { threadId: String(threadId) }),
       path: fileRoutePathSegments(projectPanelPath(path)),
+      ...(line === undefined ? {} : { line: String(line) }),
     };
     if (threadId === null) {
-      navigation.navigate("NewTaskFile", params);
+      navigation.dispatch(StackActions.push("NewTaskFile", params));
       return;
     }
     if (hasFileInspector) {
       navigation.dispatch(StackActions.replace("ThreadFile", params));
       return;
     }
-    navigation.navigate("ThreadFile", params);
+    navigation.dispatch(StackActions.push("ThreadFile", params));
   };
   const renderInspector = () =>
     environmentId !== null && cwd !== null ? (
       <ThreadFileNavigatorPane
         cwd={cwd}
+        threadId={threadId}
+        searchContents={props.route.params.searchContents}
         environmentId={environmentId}
         projectName={projectName}
         selectedPath={null}
@@ -630,36 +674,42 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   return (
     <View className="flex-1">
       <FilesBrowserHeader
+        contentMode={content.active}
         projectName={projectName}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         onRefresh={entriesQuery.refresh}
-        onBack={handleReturnToThread}
+        onBack={content.active ? content.close : handleReturnToThread}
       />
       <ScreenContent avoidsKeyboard>
-        <FileTreeBrowser
-          key={JSON.stringify([environmentId, cwd])}
-          revealSelection={entriesQuery.revealSelection}
-          expandedPaths={entriesQuery.expandedPaths}
-          setExpandedPaths={entriesQuery.setExpandedPaths}
-          entries={entriesQuery.entries}
-          loadingDirectories={entriesQuery.loadingDirectories}
-          onLoadDirectory={entriesQuery.loadDirectory}
-          error={entriesQuery.error}
-          isPending={entriesQuery.isPending}
-          isRefreshing={entriesQuery.isRefreshing}
-          searchQuery={searchQuery}
-          searchResultPaths={entriesQuery.searchResultPaths}
-          searchTruncated={entriesQuery.searchTruncated}
-          selectedPath={entriesQuery.selectedPath}
-          onPreviewFile={handlePreviewFile}
-          onRefresh={entriesQuery.refresh}
-          onSelectFile={(path) => {
-            entriesQuery.selectPath(path);
-            handleSelectFile(path);
-          }}
-          bottomPadding={bottomInset}
-        />
+        {content.active ? (
+          <FilesContentSearch controls={content} cwd={cwd} onSelectFile={handleSelectFile} />
+        ) : (
+          <FileTreeBrowser
+            onSearchContents={content.open}
+            key={JSON.stringify([environmentId, cwd])}
+            revealSelection={entriesQuery.revealSelection}
+            expandedPaths={entriesQuery.expandedPaths}
+            setExpandedPaths={entriesQuery.setExpandedPaths}
+            entries={entriesQuery.entries}
+            loadingDirectories={entriesQuery.loadingDirectories}
+            onLoadDirectory={entriesQuery.loadDirectory}
+            error={entriesQuery.error}
+            isPending={entriesQuery.isPending}
+            isRefreshing={entriesQuery.isRefreshing}
+            searchQuery={searchQuery}
+            searchResultPaths={entriesQuery.searchResultPaths}
+            searchTruncated={entriesQuery.searchTruncated}
+            selectedPath={entriesQuery.selectedPath}
+            onPreviewFile={handlePreviewFile}
+            onRefresh={entriesQuery.refresh}
+            onSelectFile={(path) => {
+              entriesQuery.selectPath(path);
+              handleSelectFile(path);
+            }}
+            bottomPadding={bottomInset}
+          />
+        )}
         <FilesToolbarBottomFade />
       </ScreenContent>
     </View>
@@ -702,11 +752,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   );
   const metadataPending = !metadata.isSuccess && metadata.error === null;
   const directoryPath = metadata.data?.kind === "directory" ? targetPath : null;
+  const content = useFilesContentSearch(
+    environmentId,
+    canReadFiles && directoryPath !== null ? cwd : null,
+    useRoute().key,
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const entriesQuery = useFileTreeEntries({
     environmentId,
     cwd: canReadFiles ? directoryPath : null,
-    searchQuery,
+    searchQuery: content.active ? "" : searchQuery,
   });
   const [modeOverride, setModeOverride] = useState<{
     readonly path: string;
@@ -714,7 +769,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   } | null>(null);
   const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
-  const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
+  const previewKey = JSON.stringify([
+    environmentId,
+    cwd,
+    relativePath,
+    previewRevision,
+    params.revealId,
+  ]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
   const isVideoFile = relativePath !== null && isVideoPreviewFile(relativePath);
   const isAudioFile = relativePath !== null && !isVideoFile && isAudioPreviewFile(relativePath);
@@ -735,7 +796,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const activeMode =
     relativePath !== null && modeOverride?.path === relativePath
       ? modeOverride.mode
-      : targetLine !== null && filePreviewDelimiter({ name: relativePath ?? "" }) !== null
+      : targetLine !== null
         ? "source"
         : defaultViewMode(relativePath);
   const resolvedActiveMode =
@@ -930,8 +991,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     onQuoted: () => setQuotedToastCount((count) => count + 1),
   });
 
-  const handleSelectFile = (path: string) => {
-    const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
+  const handleSelectFile = (path: string, line?: number) => {
+    const hostPath =
+      directoryPath === null || line !== undefined
+        ? null
+        : resolveWorkspaceFilePath(directoryPath, path);
+    const reveal =
+      line === undefined ? {} : { line: String(line), revealId: (params.revealId ?? 0) + 1 };
+    if (line !== undefined) setModeOverride(null);
     // A tree entry is already workspace-relative; resolving `~/` here would read it as home.
     const segments = fileRoutePathSegments(
       projectPanelPath(
@@ -947,6 +1014,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           ...(cwd === null ? {} : { cwd }),
           projectName,
           path: segments,
+          ...reveal,
         }),
       );
       return;
@@ -955,6 +1023,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       environmentId: String(environmentId),
       threadId: String(threadId),
       path: segments,
+      ...reveal,
     };
     if (directoryPath !== null) navigation.dispatch(StackActions.push("ThreadFile", destination));
     else navigation.navigate("ThreadFile", destination);
@@ -963,14 +1032,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     fileInspector.supported && environmentId !== null && cwd !== null ? (
       <ThreadFileNavigatorPane
         cwd={directoryPath ?? cwd}
+        workspaceCwd={cwd}
+        threadId={threadId}
         environmentId={environmentId}
         projectName={directoryPath ?? projectName}
         selectedPath={
           directoryPath === null && relativePath !== null ? projectEntryPath(relativePath) : null
         }
-        onSelectFile={(path) => {
-          if (directoryPath !== null) entriesQuery.selectPath(path);
-          handleSelectFile(path);
+        onSelectFile={(path, line) => {
+          if (directoryPath !== null && line === undefined) entriesQuery.selectPath(path);
+          handleSelectFile(path, line);
         }}
       />
     ) : undefined;
@@ -1182,35 +1253,41 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     return withInspector(
       <View className="flex-1 bg-sheet">
         <FilesBrowserHeader
+          contentMode={content.active}
           projectName={directoryPath}
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
           onRefresh={entriesQuery.refresh}
-          onBack={handleBack}
+          onBack={content.active ? content.close : handleBack}
         />
         <ScreenContent avoidsKeyboard>
-          <FileTreeBrowser
-            key={JSON.stringify([environmentId, directoryPath])}
-            revealSelection={entriesQuery.revealSelection}
-            expandedPaths={entriesQuery.expandedPaths}
-            setExpandedPaths={entriesQuery.setExpandedPaths}
-            entries={entriesQuery.entries}
-            loadingDirectories={entriesQuery.loadingDirectories}
-            onLoadDirectory={entriesQuery.loadDirectory}
-            error={entriesQuery.error}
-            isPending={entriesQuery.isPending}
-            isRefreshing={entriesQuery.isRefreshing}
-            searchQuery={searchQuery}
-            searchResultPaths={entriesQuery.searchResultPaths}
-            searchTruncated={entriesQuery.searchTruncated}
-            selectedPath={entriesQuery.selectedPath}
-            onRefresh={entriesQuery.refresh}
-            onSelectFile={(path) => {
-              entriesQuery.selectPath(path);
-              handleSelectFile(path);
-            }}
-            bottomPadding={bottomInset}
-          />
+          {content.active && cwd ? (
+            <FilesContentSearch controls={content} cwd={cwd} onSelectFile={handleSelectFile} />
+          ) : (
+            <FileTreeBrowser
+              onSearchContents={content.open}
+              key={JSON.stringify([environmentId, directoryPath])}
+              revealSelection={entriesQuery.revealSelection}
+              expandedPaths={entriesQuery.expandedPaths}
+              setExpandedPaths={entriesQuery.setExpandedPaths}
+              entries={entriesQuery.entries}
+              loadingDirectories={entriesQuery.loadingDirectories}
+              onLoadDirectory={entriesQuery.loadDirectory}
+              error={entriesQuery.error}
+              isPending={entriesQuery.isPending}
+              isRefreshing={entriesQuery.isRefreshing}
+              searchQuery={searchQuery}
+              searchResultPaths={entriesQuery.searchResultPaths}
+              searchTruncated={entriesQuery.searchTruncated}
+              selectedPath={entriesQuery.selectedPath}
+              onRefresh={entriesQuery.refresh}
+              onSelectFile={(path) => {
+                entriesQuery.selectPath(path);
+                handleSelectFile(path);
+              }}
+              bottomPadding={bottomInset}
+            />
+          )}
           <FilesToolbarBottomFade />
         </ScreenContent>
       </View>,

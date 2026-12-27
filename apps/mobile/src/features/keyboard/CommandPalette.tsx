@@ -122,6 +122,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   wrapped: "star",
   archive: "archivebox",
   files: "doc.text",
+  searchFileContents: "magnifyingglass",
   agents: "person.2",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
@@ -507,6 +508,7 @@ export function CommandPalette(props: {
     }
     if (activeThreadRef) {
       const threadActions = [
+        ["searchFileContents", gt`Search file contents`, ["search", "contents", "grep", "text"]],
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
         ["agents", gt`Agents`, ["subagents", "agents", "workers"]],
         ["terminal", gt`Open terminal`, ["shell", "console"]],

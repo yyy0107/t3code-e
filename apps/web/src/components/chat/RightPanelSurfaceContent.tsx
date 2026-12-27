@@ -227,6 +227,7 @@ function FilePanel(
       composerDraftTarget={props.composerDraftTarget}
       keybindings={props.keybindings}
       availableEditors={files.availableEditors}
+      visible={props.visible && shown}
       openInShortcutEnabled={props.visible && shown}
       relativePath={surface.kind === "file" ? surface.relativePath : null}
       {...(attachment ? { attachment } : {})}

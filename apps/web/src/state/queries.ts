@@ -47,7 +47,7 @@ import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
-import { projectContentSearch, projectEnvironment } from "./projects";
+import { projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { vcsEnvironment } from "./vcs";
 
@@ -507,7 +507,7 @@ export function useProjectContentSearch(
       !queryTooLong &&
       debouncedQuery.trim().length > 0 &&
       debouncedQuery.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
-      ? projectContentSearch({
+      ? projectEnvironment.searchContents({
           environmentId: target.environmentId,
           input: {
             cwd: target.cwd,

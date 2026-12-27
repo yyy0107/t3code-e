@@ -42,6 +42,52 @@ const pathSearch = {
   refresh: () => {},
 };
 
+const searchRead = vi.hoisted(() => vi.fn());
+vi.mock(import("./FilesContentSearch"), async (original) => {
+  const { createFilesSearch } = await import("@t3tools/client-runtime/project-content-search");
+  const Atom = await import("effect/reactivity/Atom");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  const config = Atom.make({
+    environment: { capabilities: { compactProjectContentSearch: true as const } },
+  });
+  const connection = Atom.make({ phase: "connected" });
+  const session = Atom.make(
+    AsyncResult.success({
+      authenticated: true,
+      auth: {
+        policy: "remote-reachable" as const,
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "t3_session",
+      },
+      scopes: ["filesystem:read" as const],
+    }),
+  );
+  return {
+    ...(await original()),
+    fileSearch: createFilesSearch({
+      environmentSession: { sessionStateAtom: () => session },
+      serverEnvironment: { configValueAtom: () => config },
+      environmentPresentations: { connectionAtom: () => connection },
+      projectEnvironment: {
+        searchContents: ({ input }) => {
+          searchRead(input);
+          return Atom.make(
+            AsyncResult.success({
+              truncated: false,
+              matches: [73, 90].map((lineNumber) => ({
+                path: "src/auth.ts",
+                lineNumber,
+                lineContent: input.query,
+                matchRanges: [{ start: 0, end: input.query.length }],
+              })),
+            }),
+          );
+        },
+      },
+    }),
+  };
+});
 vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
 vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
 vi.mock("~/fileContextMenu", () => ({
@@ -98,6 +144,46 @@ function openContextMenu(row: HTMLElement) {
 }
 
 describe("FileBrowserPanel", () => {
+  it("opens only a current content match and restores the file name filter on Escape", async () => {
+    const onOpenMatch = vi.fn();
+    await using screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-worktree"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        onOpenMatch={onOpenMatch}
+        workspaceMutationId={null}
+      />,
+    );
+    const names = screen.getByRole("searchbox", { name: "Search repo files" });
+    await userEvent.fill(names, "README");
+    await userEvent.click(screen.getByRole("button", { name: "Search file contents" }));
+    expect(searchRead).not.toHaveBeenCalled();
+    const contents = screen.getByRole("searchbox", { name: "Search file contents" });
+    await userEvent.fill(contents, " needle ");
+    const first = screen.getByRole("button", { name: /src\/auth.ts, line 73/ });
+    await expect.element(first).toBeVisible();
+    expect(searchRead).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        cwd: "/repo-worktree",
+        query: " needle ",
+        limit: 40,
+        compact: true,
+      }),
+    );
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(onOpenMatch).toHaveBeenCalledExactlyOnceWith("src/auth.ts", 90, "kept");
+    await userEvent.click(first);
+    expect(onOpenMatch).toHaveBeenLastCalledWith("src/auth.ts", 73, "preview");
+    await userEvent.clear(contents);
+    await userEvent.keyboard("{Enter}{Escape}");
+    expect(onOpenMatch).toHaveBeenCalledTimes(2);
+    await expect.element(names).toHaveValue("README");
+  });
+
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
     const onOpenFile = vi.fn();
     await using _screen = await render(

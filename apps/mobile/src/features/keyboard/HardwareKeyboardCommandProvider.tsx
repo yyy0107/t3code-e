@@ -124,6 +124,7 @@ export function HardwareKeyboardCommandProvider({
     if (pathname !== "/" || navigation.canGoBack()) commands.add("back");
     if (activeThreadRef !== null) {
       commands.add("files");
+      commands.add("searchFileContents");
       commands.add("agents");
       commands.add("terminal");
       commands.add("review");
@@ -184,6 +185,10 @@ export function HardwareKeyboardCommandProvider({
 
       const thread = parseActiveThreadPath(pathname);
       if (!thread) return;
+      if (command === "searchFileContents") {
+        navigation.navigate("ThreadFiles", { ...thread, searchContents: true });
+        return;
+      }
       if (command === "files" && !/\/files(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadFiles", thread);
       }

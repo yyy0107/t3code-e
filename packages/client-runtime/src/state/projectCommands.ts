@@ -2,7 +2,7 @@ import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import type { ProjectReadFileResult, ProjectSearchContentsInput } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -108,6 +108,16 @@ export function createProjectEnvironmentAtoms<R, E>(
   },
 ) {
   const fileMetadata = createFileMetadataAtoms(runtime);
+  const makeSearch = (idleTtlMs: number) =>
+    createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:projects:search-contents",
+      tag: WS_METHODS.projectsSearchContents,
+      staleTimeMs: 5_000,
+      idleTtlMs,
+    });
+  const legacySearch = makeSearch(60_000);
+  // Compact results live only while visible. A different grant can't reuse a previous session's snippets.
+  const compactSearch = new WeakMap<object, ReturnType<typeof makeSearch>>();
   const projectScheduler = createAtomCommandScheduler();
   const fileScheduler = createAtomCommandScheduler();
   const optimisticFileFamily = Atom.family((key: string) =>
@@ -161,6 +171,18 @@ export function createProjectEnvironmentAtoms<R, E>(
             ),
         ),
     }),
+    searchContents(
+      target: { readonly environmentId: EnvironmentId; readonly input: ProjectSearchContentsInput },
+      grant?: object,
+    ) {
+      if (!grant) return legacySearch(target);
+      let search = compactSearch.get(grant);
+      if (!search) {
+        search = makeSearch(0);
+        compactSearch.set(grant, search);
+      }
+      return search(target);
+    },
     searchEntries: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:projects:search-entries",
       tag: WS_METHODS.projectsSearchEntries,

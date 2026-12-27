@@ -1,7 +1,13 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import {
+  checkSourceLine,
+  missingSourceLine,
+  sourceChanged,
+  type SearchLine,
+} from "@t3tools/client-runtime/project-content-search";
 import { useEffect, useEffectEvent, useImperativeHandle, type RefObject } from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
@@ -32,6 +38,7 @@ export default function LargeFilePreview(props: {
   readonly onPostRender?:
     | ((complete: boolean) => FileOptions<unknown, undefined>["onPostRender"])
     | undefined;
+  readonly searchLine?: SearchLine | null | undefined;
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;
@@ -51,6 +58,7 @@ function estimatedLines(preview: string, sizeBytes: number): number {
 }
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
+  const m = useMessages();
   const file = useFullFileText(props.src, props.preview);
   const isDone = typeof file === "object" && file.done;
   const handleLoad = useEffectEvent(props.onLoad);
@@ -61,8 +69,19 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
   const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
+  const lineCheck =
+    props.searchLine && props.revealLine !== null
+      ? checkSourceLine(file.text, props.revealLine, !file.done, props.searchLine)
+      : null;
   return (
     <>
+      {file.done &&
+      props.revealLine !== null &&
+      (lineCheck === "missing" || lineCheck === "changed") ? (
+        <div role="status" className="px-3 py-1.5 text-xs text-muted-foreground">
+          {lineCheck === "missing" ? missingSourceLine(props.revealLine, m) : m(sourceChanged)}
+        </div>
+      ) : null}
       <CopyText copyContents={props.copyContents} text={file.done ? file.text : null} />
       {props.markdownCwd !== null ? (
         <MarkdownText {...props} markdownCwd={props.markdownCwd} file={file} />
@@ -70,7 +89,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
         <SourceFilePreview
           name={props.name}
           text={file.text}
-          onPostRender={props.onPostRender?.(file.done)}
+          onPostRender={lineCheck === "missing" ? undefined : props.onPostRender?.(file.done)}
           wordWrap={props.wordWrap}
           tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
           {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
@@ -127,6 +146,7 @@ function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
       onRetry={props.onRetry}
       onLoad={props.onLoad}
       delimiter={props.delimiter}
+      searchResult={!!props.searchLine}
       revealLine={props.revealLine}
       revealRequestId={props.revealRequestId}
       wordWrap={props.wordWrap}

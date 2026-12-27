@@ -669,6 +669,52 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   });
 
   describe("searchContents", () => {
+    it.effect(
+      "bounds compact results by encoded bytes and complete rows without shrinking legacy searches",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir({ git: true });
+          yield* writeTextFile(cwd, "src/正文.ts", ('中"\\' + "x ".repeat(240) + "\n").repeat(60));
+          const workspace = yield* WorkspaceEntries.WorkspaceEntries;
+          const input = {
+            cwd,
+            query: "x",
+            limit: 500,
+            caseSensitive: true,
+            wholeWord: false,
+            useRegex: false,
+          };
+          const compact = yield* workspace.searchContents({ ...input, compact: true });
+          const full = yield* workspace.searchContents(input);
+          expect(full.matches).toHaveLength(60);
+          expect(full.truncated).toBe(false);
+          expect(compact.truncated).toBe(true);
+          expect(compact.matches.length).toBeGreaterThan(0);
+          expect(compact.matches.length).toBeLessThan(40);
+          expect(compact.matches).toEqual(full.matches.slice(0, compact.matches.length));
+          expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThanOrEqual(65_536);
+          expect(
+            Buffer.byteLength(
+              JSON.stringify({
+                ...compact,
+                matches: full.matches.slice(0, compact.matches.length + 1),
+              }),
+            ),
+          ).toBeGreaterThan(65_536);
+          const sparse = { ...input, query: "中", compact: true as const };
+          expect((yield* workspace.searchContents(sparse)).matches).toHaveLength(40);
+          expect((yield* workspace.searchContents({ ...sparse, limit: 1 })).matches).toHaveLength(
+            1,
+          );
+          const invalid = yield* workspace.searchContents({
+            ...sparse,
+            query: "[",
+            useRegex: true,
+          });
+          expect(invalid).toMatchObject({ matches: [], regexFallbackError: "invalid_regex" });
+        }),
+    );
+
     it.effect("returns content matches with file paths, line numbers, and ranges", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-content-search-" });

@@ -78,10 +78,20 @@ class T3KeyboardCommandsView(
   }
 
   private fun commandFor(event: KeyEvent): String? {
-    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !event.isCtrlPressed) {
-      return null
+    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return null
+    if (event.hasNoModifiers()) {
+      return when (event.keyCode) {
+        KeyEvent.KEYCODE_DPAD_DOWN -> "paletteNext"
+        KeyEvent.KEYCODE_DPAD_UP -> "palettePrevious"
+        KeyEvent.KEYCODE_ESCAPE -> "paletteDismiss"
+        else -> null
+      }
     }
+    if (!event.isCtrlPressed) return null
     return when {
+      event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed && event.isAltPressed ->
+        "searchFileContents"
+      event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed -> "files"
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
         "copyThreadReference"
       event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
