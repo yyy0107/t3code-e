@@ -152,6 +152,15 @@ export const primaryServerProvidersAtom = Atom.make(
     get(primaryServerConfigAtom)?.providers ?? EMPTY_SERVER_PROVIDERS,
 ).pipe(Atom.withLabel("web-primary-server-providers"));
 
+// Older hosts reject edits to unknown commands. Only offer the new shortcut when the
+// host supplied a rule (including an explicit disabled rule).
+export function clientKeybindings(bindings: ServerConfig["keybindings"] | null | undefined) {
+  const merged = mergeWithDefaultKeybindings(bindings ?? []);
+  return bindings?.some((rule) => rule.command === "project.switchBack")
+    ? merged
+    : merged.filter((rule) => rule.command !== "project.switchBack");
+}
+
 /** Without a primary, global shortcuts follow unscoped Settings. */
 export function createShortcutKeybindingsAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
@@ -176,9 +185,7 @@ export function createShortcutKeybindingsAtom(input: {
         : [...environments.values()].find(isConnectedWithConfig);
     return source?.serverConfig?.keybindings ?? null;
   });
-  return Atom.make((get): ServerConfig["keybindings"] =>
-    mergeWithDefaultKeybindings(get(customAtom) ?? []),
-  );
+  return Atom.make((get): ServerConfig["keybindings"] => clientKeybindings(get(customAtom)));
 }
 
 // Settings' presentations import this module; mirror their catalog order and

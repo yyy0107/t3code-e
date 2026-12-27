@@ -1,3 +1,4 @@
+import { clientKeybindings } from "../../state/server";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useEnvironmentScope } from "../../state/session";
@@ -36,10 +37,7 @@ import type {
   ServerRemoveKeybindingInput,
   ServerUpsertKeybindingInput,
 } from "@t3tools/contracts/server";
-import {
-  mergeWithDefaultKeybindings,
-  parseKeybindingWhenExpression,
-} from "@t3tools/shared/keybindings";
+import { parseKeybindingWhenExpression } from "@t3tools/shared/keybindings";
 import {
   omitUnsetWhenConditions,
   unsetWhenCondition,
@@ -1519,7 +1517,7 @@ function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
   const m = useMessages();
-  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
+  const merged = clientKeybindings(serverKeybindings);
   return {
     commandOptions: buildKeybindingCommandOptions(merged, m),
     allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),

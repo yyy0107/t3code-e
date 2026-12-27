@@ -137,6 +137,11 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
+import {
+  projectReturnLabel,
+  sameProjectReturnThread,
+} from "@t3tools/client-runtime/state/project-return";
+import { projectReturn } from "../state/projectReturn";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -537,6 +542,7 @@ function OpenCommandPaletteDialog(props: {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
+  const switchBack = useAtomValue(projectReturn.actionAtom);
   const projects = useProjects();
   const issuesPanelEnvironmentId =
     environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
@@ -1583,6 +1589,24 @@ function OpenCommandPaletteDialog(props: {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],
+    });
+  }
+
+  if (
+    switchBack &&
+    paletteRouteTarget?.kind === "server" &&
+    sameProjectReturnThread(switchBack.source, paletteRouteTarget.threadRef)
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:project-switch-back",
+      searchTerms: ["previous project", "switch back", "last project"],
+      title: messages(projectReturnLabel),
+      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "project.switchBack",
+      run: async () => {
+        switchBack.run();
+      },
     });
   }
 

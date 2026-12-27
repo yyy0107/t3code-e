@@ -26,6 +26,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
@@ -1364,6 +1365,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (enabledHardwareCommands.isEmpty()) return false
       val command = hardwareCommandFor(event) ?: return false
       if (!enabledHardwareCommands.contains(command)) return false
+      if (command == "project.switchBack") {
+        val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return false
+        if (!activity.hasWindowFocus()) return false
+        val text = (activity.currentFocus as? EditText)?.text
+        if (text != null && BaseInputConnection.getComposingSpanStart(text) >= 0) return false
+      }
       callback.callAndForget(command)
       return true
     }
@@ -1434,6 +1441,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           KeyEvent.KEYCODE_R -> "review"
           KeyEvent.KEYCODE_C -> "copyThreadReference"
           KeyEvent.KEYCODE_H -> "cycleHost"
+          KeyEvent.KEYCODE_Y -> "project.switchBack"
           else -> null
         }
       }

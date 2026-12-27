@@ -1,3 +1,4 @@
+import { sameProjectReturnThread } from "@t3tools/client-runtime/state/project-return";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -7,10 +8,21 @@ import { msg, mSource, type M } from "gt-react";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
+import { useThreadFindStore } from "../components/chat/threadFindStore";
+import { isContextMenuOpen } from "../contextMenuFallback";
+import { isEditableFocused } from "../lib/editableFocus";
+import { isInSideChatPane } from "../lib/sideChatPane";
+import { isTerminalFocused } from "../lib/terminalFocus";
+import { isModelPickerOpen } from "../modelPickerVisibility";
+import { projectReturn } from "../state/projectReturn";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
+import {
+  isBrowserSurfaceFocused,
+  isPanelFindAvailable,
+  isPreviewFocused,
+} from "../lib/previewFocus";
 import {
   resolveScopedNewThreadProjectRef,
   shouldCreateNewThreadInCurrentProject,
@@ -150,7 +162,12 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
 
-  return registerCommands(
+  const onChatRoute = () =>
+    router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
+    !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
+    !isCommandPaletteOpen();
+
+  const disposeChat = registerCommands(
     {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
@@ -236,10 +253,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       },
     },
     {
-      when: () =>
-        router.state.matches.some((match) => match.routeId === CHAT_ROUTE_ID) &&
-        !router.state.matches.some((match) => isAppModalPage(match.pathname)) &&
-        !isCommandPaletteOpen(),
+      when: onChatRoute,
       context: () => {
         const threadRef = readRouteThreadRef();
         return {
@@ -265,4 +279,43 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       },
     },
   );
+
+  const mainComposerFocused = () =>
+    document.activeElement?.getAttribute("data-testid") === "composer-editor" &&
+    !isInSideChatPane(document.activeElement);
+  const disposeSwitch = registerCommands(
+    {
+      "project.switchBack": (event) => {
+        const action = appAtomRegistry.get(projectReturn.actionAtom);
+        if (
+          !action ||
+          !sameProjectReturnThread(action.source, readRouteThreadRef()) ||
+          (isEditableFocused(event.target) && !mainComposerFocused()) ||
+          isInSideChatPane(event.target) ||
+          isTerminalFocused() ||
+          isPreviewFocused() ||
+          isModelPickerOpen(document) ||
+          isContextMenuOpen() ||
+          useThreadFindStore.getState().threadKey ||
+          document.querySelector(
+            '[role="menu"]:not([hidden]), [role="dialog"][data-open], [role="alertdialog"], dialog[open]',
+          )
+        ) {
+          return false;
+        }
+        claim(event);
+        if (!event.repeat) action.run();
+      },
+    },
+    {
+      when: onChatRoute,
+      context: () => ({ composerFocus: mainComposerFocused() }),
+    },
+  );
+
+  return () => {
+    disposeSwitch();
+    disposeChat();
+    projectReturn.reset();
+  };
 }

@@ -113,6 +113,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "composer.previousWorktree",
   "composer.branch",
   "chat.new",
+  "project.switchBack",
   "chat.newLocal",
   "chat.newWithoutProject",
   "chat.find",

@@ -1,3 +1,4 @@
+import { projectReturn } from "../../state/projectReturn.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
@@ -44,6 +45,7 @@ const NO_THREAD = Atom.make(null);
  * Command Palette on Cmd+K / Ctrl+K, and dispatches global & screen-level keyboard shortcuts.
  */
 export function HardwareKeyboardCommandProvider() {
+  useEffect(() => projectReturn.reset, []);
   const m = useMessages();
   const paletteOpen = useAtomValue(commandPaletteOpenAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);

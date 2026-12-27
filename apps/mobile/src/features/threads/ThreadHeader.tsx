@@ -1,3 +1,5 @@
+import { projectReturnLabel } from "@t3tools/client-runtime/state/project-return";
+import { useProjectReturn } from "./useProjectReturn";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -75,6 +77,15 @@ export function ThreadHeader(props: {
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
+  const switchBack = useProjectReturn(props.draft ? undefined : props.thread);
+  if (switchBack) {
+    titleMenu.push({
+      id: "project.switchBack",
+      title: m(projectReturnLabel),
+      icon: "folder",
+      onPress: switchBack.run,
+    });
+  }
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({

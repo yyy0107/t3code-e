@@ -1,3 +1,6 @@
+import { sameProjectReturnThread } from "@t3tools/client-runtime/state/project-return";
+import { projectReturn } from "../../state/projectReturn";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -238,7 +241,15 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const ownerWindow = useOwnerWindow();
+  const switchBack = useAtomValue(projectReturn.actionAtom);
   const { openMenu, closeMenu } = useThreadActionMenu({
+    onSwitchBack:
+      ownerWindow === window &&
+      switchBack &&
+      sameProjectReturnThread(switchBack.source, activeThreadRef)
+        ? switchBack.run
+        : undefined,
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,

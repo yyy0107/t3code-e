@@ -177,6 +177,7 @@ import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Comp
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { useProjectReturn } from "./useProjectReturn.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
@@ -509,7 +510,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -622,6 +622,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     }
     return cwd === null ? "git" : "files";
   })();
+
+  const switchBack = useProjectReturn(
+    inspectorPreview || !thread ? null : threadRef,
+    split?.isInspectorVisible === true && activeInspectorMode === "terminal",
+  );
+  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell, switchBack);
 
   const openInspectorMode = useCallback(
     (mode: ThreadInspectorMode) => {
@@ -1386,6 +1392,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const { top: topSafeInset } = useSafeArea("top");
   const minimalOverflowItems = minimalAndroidHeader
     ? [
+        ...(switchBack ? [{ ...switchBack, icon: "folder" }] : []),
         ...(cwd === null
           ? []
           : [

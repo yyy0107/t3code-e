@@ -7,6 +7,7 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
+  | "switch-back"
   | "find"
   | "popout"
   | "new-thread-on-branch"
@@ -107,6 +108,7 @@ export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
+  readonly canSwitchBack?: boolean;
   readonly canFind?: boolean;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
@@ -165,6 +167,7 @@ export type SidebarThreadMenuState = Omit<
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
+    "switch-back",
     "find",
     "organize",
     "hand-off",
@@ -255,6 +258,7 @@ export function buildGroupMenuItems(
 
 /** Thread actions whose keyboard shortcut runs the same action on the open thread. */
 export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
+  "switch-back": "project.switchBack",
   popout: "thread.popout",
   settle: "thread.settle",
   unsettle: "thread.settle",
@@ -547,6 +551,15 @@ export function buildThreadActionMenuItems(
             id: "popout" as const,
             label: resolve(msg("Return to main window")),
             icon: "square-arrow-down-left",
+          },
+        ]
+      : []),
+    ...(state.canSwitchBack
+      ? [
+          {
+            id: "switch-back" as const,
+            label: resolve(msg("Switch back to previous project")),
+            icon: "folder",
           },
         ]
       : []),

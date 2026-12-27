@@ -66,6 +66,7 @@ public final class T3HardwareKeyboardManager {
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("gitGraph.open", "g", [.command, .alternate], "Git Graph")
+    add("project.switchBack", "y", [.command, .shift], "Switch back to previous project")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
@@ -79,7 +80,9 @@ public final class T3HardwareKeyboardManager {
     guard listener != nil, let command = sender as? UIKeyCommand,
       let id = command.propertyList as? String, enabledCommands.contains(id)
     else { return false }
-    if id == "searchFileContents" || id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
+    if id == "project.switchBack",
+      activeWindow()?.rootViewController?.presentedViewController != nil { return false }
+    if id == "searchFileContents" || id == "project.switchBack" || id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
       || id == "paletteSubmit" || id == "paletteDismiss",
       let input = activeFirstResponder() as? UITextInput,
       input.markedTextRange != nil
@@ -91,6 +94,9 @@ public final class T3HardwareKeyboardManager {
 
   public func handle(_ command: UIKeyCommand) {
     guard let id = command.propertyList as? String, enabledCommands.contains(id) else { return }
+    if id == "project.switchBack" {
+      guard canPerform(sender: command), jumpModifierMonitor?.claimProjectSwitch() == true else { return }
+    }
     listener?.callAndForget(id)
   }
 
@@ -101,12 +107,15 @@ public final class T3HardwareKeyboardManager {
     listener?.callAndForget(held ? "threadJumpHold" : "threadJumpRelease")
   }
 
-  private func activeFirstResponder() -> UIResponder? {
-    let window = UIApplication.shared.connectedScenes
+  private func activeWindow() -> UIWindow? {
+    UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .flatMap(\.windows)
       .first(where: \.isKeyWindow)
-    return window?.t3FirstResponder
+  }
+
+  private func activeFirstResponder() -> UIResponder? {
+    activeWindow()?.t3FirstResponder
   }
 }
 
@@ -140,6 +149,15 @@ final class T3JumpModifierMonitor {
 
   private let onChange: (Bool) -> Void
   private var held = false
+  private var switchClaimed = false
+
+  // UIKeyCommand can repeat after the new chat has already become active.
+  func claimProjectSwitch() -> Bool {
+    guard !switchClaimed else { return false }
+    switchClaimed = true
+    return true
+  }
+
   private var observer: NSObjectProtocol?
 
   init(onChange: @escaping (Bool) -> Void) {
@@ -151,6 +169,7 @@ final class T3JumpModifierMonitor {
       forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
     ) { [weak self] _ in
       self?.set(false)
+      self?.switchClaimed = false
     }
   }
 
@@ -175,6 +194,7 @@ final class T3JumpModifierMonitor {
           set(false)
         }
       case .ended, .cancelled:
+        if key.keyCode == .keyboardY || isCommand { switchClaimed = false }
         if isCommand { set(false) }
       default:
         break
