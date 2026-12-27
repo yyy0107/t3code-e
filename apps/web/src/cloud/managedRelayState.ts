@@ -21,7 +21,6 @@ import {
 import {
   DEFAULT_MANAGED_TUNNEL_LIMIT,
   T3CHAT_PLAN_TUNNEL_LIMITS,
-  type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
   type RelayHostRequest,
   type RelayT3ChatLinkResponse,
@@ -43,6 +42,7 @@ import { useWorkingThreadPopout } from "../threadPopoutStore";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { relayEnvironmentDiscovery } from "../state/relay";
+import { useAtomCommand } from "../state/use-atom-command";
 
 const managedRelayAtomRuntime = Atom.runtime(
   Layer.effect(
@@ -211,10 +211,6 @@ const EMPTY_ENVIRONMENTS_ATOM = Atom.make(
   AsyncResult.success<ReadonlyArray<RelayClientEnvironmentRecord>>([]),
 ).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:environments:null"));
 
-const EMPTY_DEVICES_ATOM = Atom.make(
-  AsyncResult.success<ReadonlyArray<RelayClientDeviceRecord>>([]),
-).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:devices:null"));
-
 export function useManagedRelayEnvironments() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
@@ -236,21 +232,28 @@ export function useManagedRelayEnvironments() {
   };
 }
 
-export function useManagedRelayDevices() {
-  const session = useAtomValue(managedRelaySessionAtom);
-  const accountId = session?.accountId ?? null;
-  const atom = accountId ? managedRelayQueryManager.devicesAtom(accountId) : EMPTY_DEVICES_ATOM;
-  const result = useAtomValue(atom);
-  const snapshot = readManagedRelaySnapshotState(result);
-  const refresh = () => {
-    if (accountId) {
-      managedRelayQueryManager.refreshDevices(appAtomRegistry, accountId);
-    }
-  };
+export const removeManagedRelayDeviceCommand = managedRelayQueryManager.removeDevice;
 
+export function useManagedRelayAccount() {
+  const environments = useManagedRelayEnvironments();
+  const devices = useAtomValue(managedRelayQueryManager.deviceListAtom);
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const refreshMetrics = useAtomCommand(relayEnvironmentDiscovery.refreshWithMetrics, {
+    reportFailure: false,
+  });
+  const refresh = () => {
+    refreshManagedRelayAccountState();
+    void refreshMetrics();
+  };
   return {
-    ...snapshot,
-    accountId,
+    environments,
+    devices,
+    discovery,
+    isPending:
+      environments.isPending ||
+      devices.isPending ||
+      devices.removingId !== null ||
+      discovery.refreshing,
     refresh,
   };
 }

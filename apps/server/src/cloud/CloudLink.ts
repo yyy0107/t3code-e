@@ -1861,7 +1861,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
               }),
           ),
         );
-      const metrics = yield* readHostRelayMetrics(hostResources);
+      const metrics = yield* readHostRelayMetrics(hostResources, proof.refreshMetrics);
       return {
         environmentId,
         status: "online",

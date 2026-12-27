@@ -61,6 +61,7 @@ export function buildHostRelayMetrics(
 
 export const readHostRelayMetrics = (
   hostResources: Context.Service.Shape<typeof HostResources.HostResources> | null,
+  refresh = false,
 ): Effect.Effect<RelayEnvironmentMetrics | null> => {
   if (hostResources === null) return Effect.succeed(null);
   return Effect.gen(function* () {
@@ -68,12 +69,12 @@ export const readHostRelayMetrics = (
     const env = yield* HostProcess.Environment;
     const [snapshot, cpuTemperatureC] = yield* Effect.all(
       [
-        hostResources.read.pipe(
+        (refresh ? hostResources.refresh : hostResources.read).pipe(
           Effect.timeoutOption("2 seconds"),
           Effect.map((result) => (result._tag === "Some" ? result.value : null)),
           Effect.catchCause(() => Effect.succeed(null)),
         ),
-        Effect.promise(() => readHostCpuTemperatureCelsius({ platform, env })).pipe(
+        Effect.promise(() => readHostCpuTemperatureCelsius({ platform, env, refresh })).pipe(
           Effect.timeoutOption("2 seconds"),
           Effect.map((result) => (result._tag === "Some" ? result.value : null)),
           Effect.catchCause(() => Effect.succeed(null)),

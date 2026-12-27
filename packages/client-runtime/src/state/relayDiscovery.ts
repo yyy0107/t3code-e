@@ -42,10 +42,20 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
       ),
   });
 
+  const refreshWithMetrics = createRuntimeCommand(runtime, {
+    label: "relay-environment-discovery:refresh-with-metrics",
+    concurrency: { mode: "singleFlight", key: () => "refresh-with-metrics" },
+    execute: (_input: void) =>
+      RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.pipe(
+        Effect.flatMap((discovery) => discovery.refreshWithMetrics),
+      ),
+  });
+
   return {
     stateAtom,
     stateValueAtom,
     refresh,
+    refreshWithMetrics,
     refreshAfterMutation,
   };
 }

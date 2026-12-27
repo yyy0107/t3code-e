@@ -59,6 +59,22 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               .toSorted(),
           ).toEqual(["android-1", "ios-1"]);
         }),
+        Story.User.removeDevice(Story.User.ref("user_other"), pixel),
+        Story.ok(),
+        Story.User.listDevices(alice),
+        Story.response("another account cannot remove the device", (res) => {
+          expect(res.body).toMatchObject({
+            devices: expect.arrayContaining([
+              expect.objectContaining({ deviceId: pixel.deviceId }),
+            ]),
+          });
+        }),
+        Story.User.removeDevice(alice, pixel),
+        Story.ok(),
+        Story.User.listDevices(alice),
+        Story.response("only the selected device is removed", (res) => {
+          expect(res.body).toMatchObject({ devices: [{ deviceId: iphone.deviceId }] });
+        }),
 
         // Live Activity registration for a missing/pruned device returns 404.
         Story.User.registerLiveActivity(alice, "pruned-device", "la-token-orphan"),

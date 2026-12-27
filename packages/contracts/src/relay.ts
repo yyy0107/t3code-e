@@ -968,6 +968,7 @@ export const RelayCloudEnvironmentHealthProofPayload = Schema.Struct({
   environmentId: EnvironmentId,
   nonce: TrimmedNonEmptyString,
   scope: Schema.Array(Schema.Literal("environment:status")),
+  refreshMetrics: Schema.optionalKey(Schema.Boolean),
 });
 export type RelayCloudEnvironmentHealthProofPayload =
   typeof RelayCloudEnvironmentHealthProofPayload.Type;
@@ -1231,6 +1232,12 @@ const RelayClientGroup = HttpApiGroup.make("client")
       success: RelayListDevicesResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "List registered mobile devices"),
+    HttpApiEndpoint.delete("removeDevice", "/v2/client/devices/:deviceId", {
+      headers: RelayBearerRequestHeaders,
+      params: RelayDeviceUnregistrationParams,
+      success: RelayOkResponse,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(OpenApi.Summary, "Remove a mobile notification registration from this account"),
     HttpApiEndpoint.post("linkEnvironment", "/v1/client/environment-links", {
       headers: RelayBearerRequestHeaders,
       payload: RelayEnvironmentLinkRequest,
@@ -1347,6 +1354,7 @@ export const RelayGetEnvironmentStatusEndpoint = HttpApiEndpoint.post(
   "/v1/environments/:environmentId/status",
   {
     headers: RelayDpopRequestHeaders,
+    query: Schema.Struct({ refreshMetrics: Schema.optionalKey(Schema.Literal("1")) }),
     params: Schema.Struct({
       environmentId: EnvironmentId,
     }),

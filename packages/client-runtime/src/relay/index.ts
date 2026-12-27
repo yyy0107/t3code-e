@@ -7,5 +7,6 @@ export * from "./managedRelayState.ts";
 export * from "./hostRequestNotice.ts";
 export * from "./failureReason.ts";
 export * from "./environmentHealth.ts";
+export * from "./mobileClient.ts";
 export * from "./selfHostedAuth.ts";
 export * from "./selfHostedRelease.ts";

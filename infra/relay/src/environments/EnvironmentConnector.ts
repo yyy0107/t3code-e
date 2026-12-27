@@ -147,6 +147,7 @@ export class EnvironmentConnector extends Context.Service<
     readonly status: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly refreshMetrics?: boolean;
     }) => Effect.Effect<RelayEnvironmentStatusResponse, EnvironmentConnectorError>;
   }
 >()("t3code-relay/environments/EnvironmentConnector") {}
@@ -456,6 +457,7 @@ const make = Effect.gen(function* () {
         environmentId: link.environmentId,
         nonce,
         scope: ["environment:status"],
+        ...(input.refreshMetrics ? { refreshMetrics: true } : {}),
       } satisfies RelayCloudEnvironmentHealthProofPayload;
       const proof = yield* mint
         .sign({
@@ -559,6 +561,7 @@ const make = Effect.gen(function* () {
         status: "online" as const,
         checkedAt: decoded.checkedAt,
         descriptor: decoded.descriptor,
+        ...(decoded.metrics ? { metrics: decoded.metrics } : {}),
       };
     }),
     connect: Effect.fn("relay.environment_connector.connect")(function* (input) {

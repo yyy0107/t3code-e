@@ -53,6 +53,7 @@ export class RelayEnvironmentDiscovery extends Context.Service<
   {
     readonly state: SubscriptionRef.SubscriptionRef<RelayEnvironmentDiscoveryState>;
     readonly refresh: Effect.Effect<void>;
+    readonly refreshWithMetrics: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/relay/discovery/RelayEnvironmentDiscovery") {}
 
@@ -183,6 +184,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     generation: number,
     clerkToken: string,
     environment: RelayClientEnvironmentRecord,
+    refreshMetrics = false,
   ) {
     const startedAtMs = yield* Clock.currentTimeMillis;
     const result = yield* relay
@@ -190,6 +192,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         clerkToken,
         scopes: [RelayEnvironmentStatusScope, RelayEnvironmentConnectScope],
         environmentId: environment.environmentId,
+        ...(refreshMetrics ? { refreshMetrics: true } : {}),
       })
       .pipe(
         Effect.mapError(mapManagedRelayError),
@@ -266,8 +269,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     );
   });
 
-  const refresh = refreshLock.withPermits(1)(
-    Effect.gen(function* () {
+  const refreshEnvironments = Effect.fn("RelayEnvironmentDiscovery.refresh")(
+    function* (refreshMetrics: boolean) {
       yield* Ref.set(hasRefreshed, true);
       if ((yield* connectivity.status) === "offline") {
         yield* SubscriptionRef.update(state, (current) => ({
@@ -350,7 +353,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
 
       yield* Effect.forEach(
         environments,
-        (environment) => refreshStatus(generation, clerkToken, environment),
+        (environment) => refreshStatus(generation, clerkToken, environment, refreshMetrics),
         {
           concurrency: "unbounded",
           discard: true,
@@ -364,22 +367,23 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         ...current,
         refreshing: false,
       }));
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          const generation = yield* Ref.get(refreshGeneration);
-          if ((yield* Ref.get(accountGeneration)) !== generation) {
-            return;
-          }
-          yield* SubscriptionRef.update(state, (current) => ({
-            ...current,
-            refreshing: false,
-            error: Option.some(error),
-          }));
-        }),
-      ),
+    },
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        const generation = yield* Ref.get(refreshGeneration);
+        if ((yield* Ref.get(accountGeneration)) !== generation) {
+          return;
+        }
+        yield* SubscriptionRef.update(state, (current) => ({
+          ...current,
+          refreshing: false,
+          error: Option.some(error),
+        }));
+      }),
     ),
+    refreshLock.withPermits(1),
   );
+  const refresh = refreshEnvironments(false);
 
   // Relists only when the account's registrations changed, so foregrounding keeps unchanged rows;
   // their statuses are rechecked in place because a host may have been updated meanwhile.
@@ -495,7 +499,11 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     Effect.forkScoped,
   );
 
-  return RelayEnvironmentDiscovery.of({ state, refresh });
+  return RelayEnvironmentDiscovery.of({
+    state,
+    refresh,
+    refreshWithMetrics: refreshEnvironments(true),
+  });
 });
 
 export const layer = Layer.effect(RelayEnvironmentDiscovery, make());

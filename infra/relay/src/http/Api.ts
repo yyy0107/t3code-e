@@ -1156,6 +1156,15 @@ export const layerClientApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
+        "removeDevice",
+        Effect.fn("relay.api.client.removeDevice")(function* ({ params }) {
+          yield* appendRelayCredentialResponseHeaders;
+          const { userId } = yield* RelayClientPrincipal;
+          yield* devices.unregister({ userId, deviceId: params.deviceId });
+          return { ok: true as const };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
         "linkEnvironment",
         Effect.fn("relay.api.client.linkEnvironment")(
           function* (args) {
@@ -1413,6 +1422,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             return yield* connector.status({
               userId,
               environmentId: params.environmentId,
+              refreshMetrics: args.query.refreshMetrics === "1",
             });
           },
           mapRelayCommonApiErrors("invalid_dpop"),

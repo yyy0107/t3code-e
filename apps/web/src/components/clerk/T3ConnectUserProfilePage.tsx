@@ -12,7 +12,8 @@ import { useEffect, useRef, useState } from "react";
 import { hasSelfHostedCloudConfig } from "../../cloud/publicConfig";
 import {
   deregisterManagedRelayEnvironmentCommand,
-  useManagedRelayEnvironments,
+  useManagedRelayAccount,
+  useManagedRelayT3ChatLink,
   useManagedRelayHostRequests,
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
@@ -29,7 +30,6 @@ import {
   type RelayEnvironmentHealthInfo,
 } from "@t3tools/client-runtime/relay";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { useRelayEnvironmentDiscovery } from "../../state/environments";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { T3ConnectHostRequests } from "../cloud/HostRequests";
@@ -310,8 +310,12 @@ function ManagedT3ConnectTunnelUsage() {
 
 export function T3ConnectUserProfilePage() {
   const m = useMessages();
-  const environmentsState = useManagedRelayEnvironments();
-  const discovery = useRelayEnvironmentDiscovery();
+  const {
+    environments: environmentsState,
+    discovery,
+    isPending,
+    refresh,
+  } = useManagedRelayAccount();
   const nowMs = Date.parse(`${useNowMinute()}:00.000Z`);
   const gt = useGT();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
@@ -411,12 +415,12 @@ export function T3ConnectUserProfilePage() {
     (environment) =>
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
-  const usage = useManagedTunnelUsage();
+  const t3ChatLink = useManagedRelayT3ChatLink();
   const hostRequests = useManagedRelayHostRequests();
   const refreshAll = () => {
-    usage.refresh();
+    refresh();
+    t3ChatLink.refresh();
     hostRequests.refresh();
-    void refreshRelayStatus();
   };
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
@@ -428,7 +432,7 @@ export function T3ConnectUserProfilePage() {
       action={
         <ClerkUserProfileRefreshButton
           disabled={deregisteringEnvironmentId !== null}
-          isPending={environmentsState.isPending || discovery.refreshing}
+          isPending={isPending}
           onClick={refreshAll}
         />
       }

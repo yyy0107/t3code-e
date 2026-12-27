@@ -115,7 +115,12 @@ NodeTest.test("token-only auth, rotation, logout, and shared pool across two cli
         },
       });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ environmentId, status: "online", descriptor, checkedAt, proof }));
+      const metrics = verified.payload.refreshMetrics
+        ? { sampledAt: checkedAt, cpuPercent: 42, memoryUsedBytes: 1024, memoryTotalBytes: 4096 }
+        : null;
+      res.end(
+        JSON.stringify({ environmentId, status: "online", descriptor, checkedAt, proof, metrics }),
+      );
       return;
     }
 
@@ -330,6 +335,15 @@ NodeTest.test("token-only auth, rotation, logout, and shared pool across two cli
     ).json();
     NodeAssert.equal(listDevsB.devices.length, 1);
     NodeAssert.equal(listDevsB.devices[0].deviceId, "dev_shared_pixel");
+    const removeUrl = `${relayOrigin}/v2/client/devices/dev_shared_pixel`;
+    NodeAssert.equal((await fetch(removeUrl, { method: "DELETE" })).status, 401);
+    NodeAssert.equal(relay.store.listMobileDevices().length, 1);
+    const removed = await fetch(removeUrl, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${bearerB}` },
+    });
+    NodeAssert.equal(removed.status, 200);
+    NodeAssert.deepEqual(relay.store.listMobileDevices(), []);
 
     const sessionsB = await (
       await fetch(`${relayOrigin}/admin/api/sessions`, {
@@ -371,6 +385,15 @@ NodeTest.test("token-only auth, rotation, logout, and shared pool across two cli
     const statusBody = await statusRes.json();
     NodeAssert.equal(statusBody.status, "online");
     NodeAssert.equal(statusBody.descriptor.label, "Studio Mac");
+    NodeAssert.equal(statusBody.metrics, null);
+    const freshStatus = await fetch(`${statusUrl}?refreshMetrics=1`, {
+      method: "POST",
+      headers: {
+        Authorization: `DPoP ${dpopBToken.access_token}`,
+        DPoP: dpopB.sign({ method: "POST", url: statusUrl, accessToken: dpopBToken.access_token }),
+      },
+    });
+    NodeAssert.equal((await freshStatus.json()).metrics.cpuPercent, 42);
 
     const connectUrl = `${relayOrigin}/v1/environments/${environmentId}/connect`;
     const connectRes = await fetch(connectUrl, {

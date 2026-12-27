@@ -250,6 +250,21 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup, makeHostProbes({ busy: 0.25 })))),
   );
 
+  it.effect("refreshes the shared snapshot within its TTL and coalesces concurrent refreshes", () =>
+    Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      const initial = yield* read;
+      yield* TestClock.adjust("1 second");
+      expect(yield* host.read).toBe(initial);
+      const [fresh, concurrent] = yield* Effect.all([host.refresh, host.refresh], {
+        concurrency: "unbounded",
+      });
+      expect(fresh.sampledAt).toBeGreaterThan(initial.sampledAt);
+      expect(concurrent).toBe(fresh);
+      expect(yield* host.read).toBe(fresh);
+    }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
+  );
+
   it.effect("reports deduplicated local storage disks sorted with symlinked T3 storage first", () =>
     Effect.gen(function* () {
       const config = yield* Config.ServerConfig;

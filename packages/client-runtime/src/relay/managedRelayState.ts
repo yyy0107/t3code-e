@@ -15,6 +15,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { findErrorTraceId } from "../errors/errorTrace.ts";
+import { createRuntimeCommand } from "../state/runtime.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import { relayProtectedErrorText } from "./errorPresentation.ts";
 
@@ -210,6 +211,7 @@ function readSessionClerkToken(
 
 const SIGN_IN_BEFORE = {
   deregister: msg("Sign in to T3 Connect before deregistering an environment."),
+  "remove-device": msg("Sign in to T3 Connect before removing a mobile client."),
   "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
   "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
   "decide-host-request": msg("Sign in to T3 Connect before adding or rejecting a machine."),
@@ -414,6 +416,45 @@ export function createManagedRelayQueryManager(
       ),
   );
 
+  const removingDeviceId = Atom.family((_accountId: string) => Atom.make<string | null>(null));
+  const deviceListAtom = Atom.make((get) => {
+    const accountId = get(managedRelaySessionAtom)?.accountId ?? null;
+    const result = accountId ? get(devicesAtom(accountId)) : AsyncResult.initial<never, never>();
+    return {
+      ...readManagedRelaySnapshotState(result),
+      accountId,
+      removingId: accountId ? get(removingDeviceId(accountId)) : null,
+    };
+  });
+
+  type RemoveDeviceInput = { readonly accountId: string; readonly deviceId: string };
+  const removeDevice = createRuntimeCommand(runtime, {
+    label: "managed-relay:remove-device",
+    concurrency: {
+      mode: "serial",
+      key: (input: RemoveDeviceInput) => input.accountId,
+    },
+    execute: Effect.fn("clientRuntime.managedRelaySession.removeDevice")(
+      function* ({ accountId, deviceId }: RemoveDeviceInput, registry: AtomRegistry.AtomRegistry) {
+        registry.set(removingDeviceId(accountId), deviceId);
+        const clerkToken = yield* requireSessionClerkToken(registry, accountId, "remove-device");
+        const relay = yield* ManagedRelay.ManagedRelayClient;
+        yield* relay.unregisterDevice({ clerkToken, deviceId });
+      },
+      (effect, { accountId }, registry) =>
+        Effect.ensuring(
+          effect,
+          Effect.sync(() => {
+            registry.set(removingDeviceId(accountId), null);
+            // A lost response can still mean the relay deleted the registration.
+            if (registry.get(managedRelaySessionAtom)?.accountId === accountId) {
+              registry.refresh(devicesAtom(accountId));
+            }
+          }),
+        ),
+    ),
+  });
+
   const t3ChatLinkAtom = Atom.family((accountId: string) =>
     runtime
       .atom((get) =>
@@ -520,6 +561,8 @@ export function createManagedRelayQueryManager(
   return {
     environmentsAtom,
     devicesAtom,
+    deviceListAtom,
+    removeDevice,
     t3ChatLinkAtom,
     hostRequestListAtom,
     hostRequestsAtom: Atom.family((accountId: string) =>

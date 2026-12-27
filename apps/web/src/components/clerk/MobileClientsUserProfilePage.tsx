@@ -1,19 +1,34 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  mobileClientPlatformLabel,
+  mobileClientRemovalQuestion,
+  mobileClientUpdatedAtLabel,
+  relayFailureReason,
+} from "@t3tools/client-runtime/relay";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
 import { T, useGT, useMessages } from "gt-react";
 import { SmartphoneIcon } from "lucide-react";
+import { useId } from "react";
 
-import { useManagedRelayDevices } from "../../cloud/managedRelayState";
+import {
+  removeManagedRelayDeviceCommand,
+  useManagedRelayAccount,
+} from "../../cloud/managedRelayState";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { resolveHour12 } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
-import {
-  mobileClientNotificationDetail,
-  mobileClientPlatformLabel,
-  mobileClientUpdatedAtLabel,
-} from "./MobileClientsUserProfilePage.logic";
+import { toastManager } from "../ui/toast";
+import { mobileClientNotificationDetail } from "./MobileClientsUserProfilePage.logic";
 import {
   ClerkUserProfilePage,
   ClerkUserProfileRefreshButton,
@@ -39,25 +54,54 @@ function MobileClientStatusBadge({
   );
 }
 
-function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord }) {
+function MobileClientRow({
+  device,
+  disabled,
+  removing,
+  onRemove,
+}: {
+  readonly device: RelayClientDeviceRecord;
+  readonly disabled: boolean;
+  readonly removing: boolean;
+  readonly onRemove: () => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const hour12 = useClientSettings((settings) => resolveHour12(settings.timestampFormat));
+  const detailsId = useId();
+  const confirmRemoval = async () => {
+    const question = mobileClientRemovalQuestion(device, locale, m, hour12);
+    const confirmed = await requestConfirmDialog(`${question.title}\n${question.message}`, {
+      variant: "destructive",
+    });
+    if (confirmed) onRemove();
+  };
   return (
     <ClerkUserProfileRow icon={<SmartphoneIcon className="size-4" />}>
       <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-        <div className="min-w-0">
+        <div id={detailsId} className="min-w-0">
           <h3 dir="auto" className="truncate text-sm leading-4.5 font-medium text-foreground">
             {device.label}
           </h3>
-          <p className="text-xs leading-4.5 text-muted-foreground">
+          <p className="text-xs leading-4.5 wrap-anywhere text-muted-foreground">
             {mobileClientPlatformLabel(device)}
           </p>
         </div>
-        <p className="shrink-0 text-2xs leading-4 text-muted-foreground/75">
-          {mobileClientUpdatedAtLabel(device.updatedAt, locale, timestampFormat, m)}
-        </p>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <p className="text-2xs leading-4 text-muted-foreground/75">
+            {mobileClientUpdatedAtLabel(device.updatedAt, locale, m, hour12)}
+          </p>
+          <Button
+            size="sm"
+            variant="destructive-outline"
+            aria-describedby={detailsId}
+            disabled={disabled}
+            onClick={() => void confirmRemoval()}
+          >
+            {removing ? gt`Removing…` : gt`Remove`}
+          </Button>
+        </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         <MobileClientStatusBadge
@@ -121,23 +165,36 @@ function EmptyMobileClients() {
 }
 
 export function MobileClientsUserProfilePage() {
-  const devicesState = useManagedRelayDevices();
+  const { devices: devicesState, refresh, isPending } = useManagedRelayAccount();
+  const removeDevice = useAtomCommand(removeManagedRelayDeviceCommand, { reportFailure: false });
   const gt = useGT();
+  const m = useMessages();
   const devices = devicesState.data ?? [];
   const isInitialLoad =
     !devicesState.accountId || (devicesState.data === null && !devicesState.error);
   const hasErrorWithoutData = devicesState.error !== null && devicesState.data === null;
 
+  const handleRemove = async (device: RelayClientDeviceRecord) => {
+    const { accountId } = devicesState;
+    if (!accountId || devicesState.removingId !== null) return;
+    const result = await removeDevice({ accountId, deviceId: device.deviceId });
+    if (result._tag === "Success") {
+      toastManager.add({ type: "success", title: gt`Mobile client removed` });
+    } else if (!isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not remove mobile client`,
+        description: relayFailureReason(cause, m) ?? errorDisplayMessage(cause, m) ?? undefined,
+      });
+    }
+  };
+
   return (
     <ClerkUserProfilePage
       title={gt`Mobile clients`}
       description={gt`Mobile devices that get notifications from your environments.`}
-      action={
-        <ClerkUserProfileRefreshButton
-          isPending={devicesState.isPending}
-          onClick={devicesState.refresh}
-        />
-      }
+      action={<ClerkUserProfileRefreshButton isPending={isPending} onClick={refresh} />}
     >
       <div>
         {devicesState.error ? (
@@ -151,7 +208,7 @@ export function MobileClientsUserProfilePage() {
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">{devicesState.error}</p>
             </div>
-            <Button size="xs" variant="outline" onClick={devicesState.refresh}>
+            <Button size="xs" variant="outline" disabled={isPending} onClick={refresh}>
               <T>Try again</T>
             </Button>
           </div>
@@ -162,7 +219,13 @@ export function MobileClientsUserProfilePage() {
         ) : hasErrorWithoutData ? null : devices.length > 0 ? (
           <ul className="border-t">
             {devices.map((device) => (
-              <MobileClientRow key={device.deviceId} device={device} />
+              <MobileClientRow
+                key={device.deviceId}
+                device={device}
+                disabled={devicesState.removingId !== null || devicesState.isPending}
+                removing={devicesState.removingId === device.deviceId}
+                onRemove={() => void handleRemove(device)}
+              />
             ))}
           </ul>
         ) : (

@@ -436,9 +436,10 @@ let inFlightTemperature: Promise<number | null> | null = null;
 export async function readHostCpuTemperatureCelsius(options: {
   readonly platform: NodeJS.Platform;
   readonly env: NodeJS.ProcessEnv;
+  readonly refresh?: boolean;
 }): Promise<number | null> {
   const now = Date.now();
-  if (cachedTemperature !== null && now < cachedTemperature.expiresAtMs) {
+  if (!options.refresh && cachedTemperature !== null && now < cachedTemperature.expiresAtMs) {
     return cachedTemperature.value;
   }
   if (inFlightTemperature !== null) {

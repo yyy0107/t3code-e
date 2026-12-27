@@ -448,6 +448,7 @@ const makeLayerConfigSources = () => {
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({
+        refresh: Effect.die("Unexpected host metrics refresh"),
         read: Effect.succeed({
           sampledAt: 0,
           cpuUtilization: null,

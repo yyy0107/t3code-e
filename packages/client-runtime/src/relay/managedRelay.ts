@@ -31,6 +31,7 @@ import {
   RelayMobileDeviceNotRegisteredError,
   type RelayProtectedError as RelayProtectedErrorType,
   RelayUnregisterDeviceEndpoint,
+  RelayWebClientId,
   type RelayHostRequest,
   type RelayHostRequestId,
 } from "@t3tools/contracts/relay";
@@ -398,6 +399,7 @@ export interface ManagedRelayAuthorization {
 export interface ManagedRelayClientLayerOptions {
   readonly relayUrl: string;
   readonly resolveRelayUrl?: () => string | null | undefined;
+  readonly isSelfHosted?: () => boolean;
   readonly clientId: RelayPublicClientId;
   readonly accessTokenStore?: ManagedRelayAccessTokenStore;
 }
@@ -451,6 +453,7 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly refreshMetrics?: boolean;
     }) => Effect.Effect<RelayEnvironmentStatusResponse, ManagedRelayClientError>;
     readonly connectEnvironment: (input: {
       readonly clerkToken: string;
@@ -662,7 +665,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       environmentId: RelayClientEnvironmentRecord["environmentId"],
     ): DpopProofTarget => ({
       method: RelayGetEnvironmentStatusEndpoint.method,
-      url: urlBuilder.dpopClient.getEnvironmentStatus({ params: { environmentId } }),
+      url: urlBuilder.dpopClient.getEnvironmentStatus({ params: { environmentId }, query: {} }),
     }),
     connectEnvironment: (
       environmentId: RelayClientEnvironmentRecord["environmentId"],
@@ -1183,6 +1186,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
               .getEnvironmentStatus({
                 headers: dpopHeaders(authorization),
                 params: { environmentId: input.environmentId },
+                query: input.refreshMetrics ? { refreshMetrics: "1" } : {},
               })
               .pipe(
                 Effect.mapError(relayRequestError("get relay environment status")),
@@ -1254,6 +1258,27 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     unregisterDevice: Effect.fnUntraced(
       function* (input) {
         const active = yield* resolveActiveClient();
+        // Managed web clients cannot obtain mobile:registration. Older self-hosted relays
+        // only expose the DPoP route, so use it there if the account route is absent.
+        if (options.clientId === RelayWebClientId) {
+          const removed = yield* active.client.client
+            .removeDevice({
+              headers: bearerHeaders(input.clerkToken),
+              params: { deviceId: input.deviceId },
+            })
+            .pipe(
+              Effect.mapError(relayRequestError("unregister relay mobile device")),
+              timeoutRelayRequest("Relay mobile device unregistration"),
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "ManagedRelayRequestFailedError" &&
+                  error.status === 404 &&
+                  options.isSelfHosted?.() === true,
+                () => Effect.succeed(null),
+              ),
+            );
+          if (removed !== null) return removed;
+        }
         return yield* mobileRegistrationRequest(
           {
             active,

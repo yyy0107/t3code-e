@@ -620,6 +620,16 @@ export const User = {
       }),
     ),
 
+  removeDevice: (user: Runner.UserRef, device: Runner.DeviceRef): Runner.StoryStep =>
+    step("user", `${user.userId} removes ${device.deviceId}`, (state) =>
+      Effect.gen(function* () {
+        const identity = state.ensureUser(user);
+        yield* state.http("DELETE", `/v2/client/devices/${encodeURIComponent(device.deviceId)}`, {
+          headers: { authorization: `Bearer ${identity.sessionToken}` },
+        });
+      }),
+    ),
+
   listHostRequests: (user: Runner.UserRef): Runner.StoryStep =>
     step("user", `${user.userId} lists host requests`, (state) =>
       Effect.gen(function* () {

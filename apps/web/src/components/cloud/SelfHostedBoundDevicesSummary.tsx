@@ -4,26 +4,19 @@ import { T, useGT } from "gt-react";
 import { RefreshCwIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useManagedRelayDevices, useManagedRelayEnvironments } from "../../cloud/managedRelayState";
+import { useManagedRelayAccount } from "../../cloud/managedRelayState";
 import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
 import { useCloudLinkController } from "../../cloud/useCloudLinkController";
-import { usePrimaryEnvironmentId, useRelayEnvironmentDiscovery } from "../../state/environments";
-import { relayEnvironmentDiscovery } from "../../state/relay";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentCanConfigureRelay, useEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
 export function useSelfHostedBoundCounts() {
-  const environments = useManagedRelayEnvironments();
-  const devices = useManagedRelayDevices();
-  const discovery = useRelayEnvironmentDiscovery();
-  const refreshRelayDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
-    reportFailure: false,
-  });
+  const { environments, devices, isPending, refresh } = useManagedRelayAccount();
   const hostList = environments.data ?? [];
   const mobileList = devices.data ?? [];
   const hostCount = environments.data?.length ?? null;
@@ -33,14 +26,7 @@ export function useSelfHostedBoundCounts() {
     (environments.accountId === null && devices.accountId === null) ||
     (environments.data === null && !environments.error) ||
     (devices.data === null && !devices.error);
-  const isPending = environments.isPending || devices.isPending || discovery.refreshing;
   const error = environments.error ?? devices.error;
-
-  const refresh = () => {
-    environments.refresh();
-    devices.refresh();
-    void refreshRelayDiscovery();
-  };
 
   return {
     environments,

@@ -2,6 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   formatRelayEnvironmentHealthLines,
+  mobileClientRemovalQuestion,
+  mobileClientSummary,
+  relayFailureReason,
   resolveRelayEnvironmentHealth,
   type RelayEnvironmentHealthState,
 } from "@t3tools/client-runtime/relay";
@@ -13,7 +16,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
+import type {
+  RelayClientDeviceRecord,
+  RelayClientEnvironmentRecord,
+} from "@t3tools/contracts/relay";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -26,6 +32,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { useNowMinuteMs } from "../../lib/clock";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -35,6 +42,7 @@ import {
 import { HostRequestsSection } from "./HostRequestsSection";
 import {
   deregisterManagedRelayEnvironmentCommand,
+  managedRelayQueryManager,
   useManagedRelayEnvironments,
   useManagedRelayHostRequests,
 } from "./managedRelayState";
@@ -98,6 +106,10 @@ export function T3ConnectProfilePage() {
   const locale = useFormattingLocale();
   const nowMs = useNowMinuteMs();
   const environmentsState = useManagedRelayEnvironments();
+  const devices = useAtomValue(managedRelayQueryManager.deviceListAtom);
+  const removeDevice = useAtomCommand(managedRelayQueryManager.removeDevice, {
+    reportFailure: false,
+  });
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const hostRequests = useManagedRelayHostRequests();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
@@ -106,7 +118,7 @@ export function T3ConnectProfilePage() {
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
-  const refreshRelayStatus = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+  const refreshRelayStatus = useAtomCommand(relayEnvironmentDiscovery.refreshWithMetrics, {
     reportFailure: false,
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
@@ -117,6 +129,25 @@ export function T3ConnectProfilePage() {
     readonly accountId: string | null;
     readonly linkedAtById: ReadonlyMap<EnvironmentId, string>;
   }>({ accountId: null, linkedAtById: new Map() });
+
+  const confirmRemoveDevice = (device: RelayClientDeviceRecord) => {
+    const { accountId } = devices;
+    if (!accountId || devices.removingId !== null) return;
+    void Dialog.confirm({
+      ...mobileClientRemovalQuestion(device, locale, m),
+      confirmText: gt`Remove`,
+      destructive: true,
+      onConfirm: async () => {
+        const result = await removeDevice({ accountId, deviceId: device.deviceId });
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+        const cause = squashAtomCommandFailure(result);
+        Dialog.alert(
+          gt`Could not remove mobile client`,
+          relayFailureReason(cause, m) ?? errorDisplayMessage(cause, m) ?? undefined,
+        );
+      },
+    });
+  };
 
   const handleDeregister = async (environment: RelayClientEnvironmentRecord) => {
     const accountId = environmentsState.accountId;
@@ -202,10 +233,13 @@ Trace ID: ${{ traceId }}`
       refreshControl={
         <RefreshControl
           refreshing={
-            (environmentsState.isPending || discovery.refreshing) && environmentsState.data !== null
+            (environmentsState.isPending || devices.isPending || discovery.refreshing) &&
+            environmentsState.data !== null
           }
           onRefresh={() => {
             environmentsState.refresh();
+            if (devices.accountId)
+              managedRelayQueryManager.refreshDevices(appAtomRegistry, devices.accountId);
             hostRequests.refresh();
             void refreshRelayStatus();
           }}
@@ -310,6 +344,35 @@ Trace ID: ${{ traceId }}`
       <Text className="px-6 pt-6 text-xs leading-normal text-clerk-foreground-muted">
         <T>Connections on this device are managed in Settings.</T>
       </Text>
+      <ClerkSectionHeader>{gt`Mobile clients`}</ClerkSectionHeader>
+      {devices.error ? (
+        <ClerkRow title={gt`Could not load mobile clients`} subtitle={devices.error} />
+      ) : null}
+      {devices.data?.length ? (
+        devices.data.map((device) => (
+          <ClerkRow
+            key={device.deviceId}
+            title={device.label}
+            subtitle={mobileClientSummary(device, locale, m)}
+            accessory={
+              <Pressable
+                accessibilityRole="button"
+                disabled={devices.removingId !== null || devices.isPending}
+                className="min-h-11 min-w-11 items-center justify-center active:opacity-60 disabled:opacity-50"
+                onPress={() => confirmRemoveDevice(device)}
+              >
+                <Text className="text-sm text-danger">
+                  {devices.removingId === device.deviceId ? gt`Removing…` : gt`Remove`}
+                </Text>
+              </Pressable>
+            }
+          />
+        ))
+      ) : devices.error ? null : (
+        <Text className="px-6 py-4 text-sm text-clerk-foreground-muted">
+          {devices.data === null ? gt`Loading mobile clients` : gt`No mobile clients`}
+        </Text>
+      )}
     </ScrollView>
   );
 }

@@ -1296,6 +1296,7 @@ export function createSelfHostedRelayServer(options = {}) {
             environmentId,
             nonce,
             scope: ["environment:status"],
+            refreshMetrics: true,
           },
         });
         const startedAt = Date.now();
@@ -2481,6 +2482,9 @@ export function createSelfHostedRelayServer(options = {}) {
             environmentId,
             nonce,
             scope: ["environment:status"],
+            ...(parsedUrl.searchParams.get("refreshMetrics") === "1"
+              ? { refreshMetrics: true }
+              : {}),
           },
         });
         const startedAt = Date.now();
@@ -2767,10 +2771,13 @@ export function createSelfHostedRelayServer(options = {}) {
       }
 
       const unregisterDeviceMatch = /^\/v1\/mobile\/devices\/([^/]+)$/.exec(pathname);
-      if (req.method === "DELETE" && unregisterDeviceMatch) {
-        const principal = requireDpopClient(req, res, "mobile:registration", fullUrl);
+      const removeDeviceMatch = /^\/v2\/client\/devices\/([^/]+)$/.exec(pathname);
+      if (req.method === "DELETE" && (unregisterDeviceMatch || removeDeviceMatch)) {
+        const principal = removeDeviceMatch
+          ? requireBearer(req, res)
+          : requireDpopClient(req, res, "mobile:registration", fullUrl);
         if (!principal) return;
-        const deviceId = decodeURIComponent(unregisterDeviceMatch[1]);
+        const deviceId = decodeURIComponent((removeDeviceMatch ?? unregisterDeviceMatch)[1]);
         store.deleteMobileDeviceById(deviceId);
         recordAudit({
           category: "device",

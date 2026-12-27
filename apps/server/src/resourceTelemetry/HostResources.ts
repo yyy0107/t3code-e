@@ -42,6 +42,7 @@ export class HostResources extends Context.Service<
   HostResources,
   {
     readonly read: Effect.Effect<HostResourcesSnapshot>;
+    readonly refresh: Effect.Effect<HostResourcesSnapshot>;
     /** Changes only; samples while someone listens. */
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
@@ -1415,7 +1416,14 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  const read = Cache.get(cache, "host");
+  const refresh = Effect.gen(function* () {
+    const requestedAt = yield* Clock.currentTimeMillis;
+    // Join a sample already in progress instead of starting overlapping disk and CPU probes.
+    yield* Cache.invalidateWhen(cache, "host", (snapshot) => snapshot.sampledAt < requestedAt);
+    return yield* read;
+  });
+  return HostResources.of({ read, refresh, pressure, readPressure });
 });
 
 export const layer = Layer.effect(HostResources, make());

@@ -47,6 +47,7 @@ import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
 import { FieldRow, Note } from "./controls.tsx";
 import { phaseColor } from "./environmentStatus.ts";
+import { MobileClientsSection } from "./MobileClientsSection.tsx";
 import { accountSheetOpenAtom } from "./T3ConnectProfilePage.tsx";
 
 type AccountModalRoutes = { SelfHostedAccount: undefined };
@@ -87,6 +88,7 @@ function SelfHostedAccountContent() {
     accountId === null ? EMPTY_ENVS_ATOM : managedRelayQueries.environmentsAtom(accountId),
   );
   const envsState = readManagedRelaySnapshotState(envsResult);
+  const devices = useAtomValue(managedRelayQueries.deviceListAtom);
 
   const [serverUrl, setServerUrl] = useState(activeRelayUrl);
   const [token, setToken] = useState("");
@@ -267,12 +269,14 @@ function SelfHostedAccountContent() {
           accountId !== null
             ? {
                 refreshing:
-                  (envsState.isPending || discovery.refreshing) && envsState.data !== null,
+                  (envsState.isPending || devices.isPending || discovery.refreshing) &&
+                  envsState.data !== null,
                 onRefresh: () => {
                   managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+                  managedRelayQueries.refreshDevices(appAtomRegistry, accountId);
                   void runAtomCommand(
                     appAtomRegistry,
-                    relayEnvironmentDiscovery.refresh,
+                    relayEnvironmentDiscovery.refreshWithMetrics,
                     undefined,
                   );
                 },
@@ -462,6 +466,8 @@ function SelfHostedAccountContent() {
                 })
               )}
             </GroupedSection>
+
+            <MobileClientsSection key="mobile-clients" />
 
             <Button
               key="sign-out"

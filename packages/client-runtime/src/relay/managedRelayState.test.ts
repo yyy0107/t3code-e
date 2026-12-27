@@ -7,6 +7,8 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Atom from "effect/reactivity/Atom";
 import * as TestClock from "effect/testing/TestClock";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, vi } from "vite-plus/test";
@@ -14,6 +16,7 @@ import { afterEach, vi } from "vite-plus/test";
 import { hostRequestNotice, hostRequestPollMs } from "./hostRequestNotice.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import {
+  createManagedRelayQueryManager,
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
   ManagedRelaySessionError,
@@ -158,6 +161,48 @@ describe("hostRequestNotice", () => {
 
 describe("createManagedRelayQueryManager", () => {
   afterEach(resetRegistry);
+
+  it.effect("removes only the selected registration and reloads same-name devices", () =>
+    Effect.gen(function* () {
+      setSession();
+      const replacement = { ...device, deviceId: "device-2" };
+      let devices = [device, replacement];
+      const client = createClient({
+        listDevices: () => Effect.succeed(devices),
+        unregisterDevice: ({ deviceId }) =>
+          Effect.sync(() => {
+            devices = devices.filter((item) => item.deviceId !== deviceId);
+            return { ok: true as const };
+          }),
+      });
+      const queries = createManagedRelayQueryManager(
+        Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, client)),
+      );
+      registry.mount(queries.deviceListAtom);
+      const listed = AtomRegistry.getResult(registry, queries.devicesAtom("account-1"), {
+        suspendOnWaiting: true,
+      });
+      expect(yield* listed).toEqual([device, replacement]);
+      const remove = queries.removeDevice.run(registry, {
+        accountId: "account-1",
+        deviceId: device.deviceId,
+      });
+      yield* remove;
+      expect(yield* listed).toEqual([replacement]);
+      expect(registry.get(queries.deviceListAtom).removingId).toBeNull();
+
+      setManagedRelaySession(registry, null);
+      expect(
+        yield* queries.removeDevice
+          .run(registry, {
+            accountId: "account-1",
+            deviceId: replacement.deviceId,
+          })
+          .pipe(Effect.flip),
+      ).toBeInstanceOf(ManagedRelaySessionError);
+      expect(devices).toEqual([replacement]);
+    }),
+  );
 
   it.effect("rejects deregistration after the account changes", () =>
     Effect.gen(function* () {

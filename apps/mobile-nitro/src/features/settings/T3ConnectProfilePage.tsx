@@ -48,6 +48,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
+import { MobileClientsSection } from "./MobileClientsSection.tsx";
 import { phaseColor } from "./environmentStatus.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
@@ -265,6 +266,7 @@ function T3ConnectProfilePage() {
   const locale = useFormattingLocale();
   const nowMs = useNowMinuteMs();
   const environmentsState = useManagedRelayEnvironments();
+  const devices = useAtomValue(managedRelayQueries.deviceListAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
@@ -434,12 +436,18 @@ Trace ID: ${{ traceId }}`)
       background={theme.clerkPage}
       refreshControl={{
         refreshing:
-          (environmentsState.isPending || discovery.refreshing) && environmentsState.data !== null,
+          (environmentsState.isPending || devices.isPending || discovery.refreshing) &&
+          environmentsState.data !== null,
         onRefresh: () => {
           environmentsState.refresh();
-          void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
+          void runAtomCommand(
+            appAtomRegistry,
+            relayEnvironmentDiscovery.refreshWithMetrics,
+            undefined,
+          );
           if (environmentsState.accountId !== null) {
             managedRelayQueries.refreshHostRequests(appAtomRegistry, environmentsState.accountId);
+            managedRelayQueries.refreshDevices(appAtomRegistry, environmentsState.accountId);
           }
         },
       }}
@@ -467,6 +475,9 @@ Trace ID: ${{ traceId }}`)
       >
         {m(msg("Connections on this device are managed in Settings."))}
       </Text>
+      <View key="mobile-clients" layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 24 }}>
+        <MobileClientsSection />
+      </View>
     </ScrollPage>
   );
 }
@@ -536,6 +547,7 @@ export function openAccount(): void {
   const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null;
   if (accountId !== null) {
     managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
+    managedRelayQueries.refreshDevices(appAtomRegistry, accountId);
     managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
     void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined);
   }

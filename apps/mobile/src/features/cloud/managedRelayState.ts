@@ -21,7 +21,7 @@ import { relayEnvironmentDiscovery } from "../../state/relay";
 
 const managedRelayAtomRuntime = Atom.runtime(Runtime.layer);
 
-const managedRelayQueryManager = createManagedRelayQueryManager(managedRelayAtomRuntime, {
+export const managedRelayQueryManager = createManagedRelayQueryManager(managedRelayAtomRuntime, {
   onHostLinked: (registry) =>
     void runAtomCommand(registry, relayEnvironmentDiscovery.refreshAfterMutation, undefined),
 });
