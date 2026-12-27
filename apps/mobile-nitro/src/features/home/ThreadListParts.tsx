@@ -41,6 +41,53 @@ import {
   ungroupThreadGroup,
 } from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
+import {
+  cardWrapperLayout,
+  hasCardTrailingSeparator,
+  themeCardStyles,
+  type CardPosition,
+} from "./threadListCard.ts";
+
+const CARD_SEPARATOR_FULL_LAYOUT = { height: 1, marginLeft: 16, marginRight: 16 } as const;
+const CARD_SEPARATOR_INSET_LAYOUT = { height: 1, marginLeft: 48 } as const;
+
+/** Apple iOS grouped section title rendered on the grouped canvas above the Pinned card. */
+export function PinnedSectionHeader(props: {
+  readonly count: number;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 22,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 22,
+        paddingTop: 4,
+        paddingBottom: 6,
+      }}
+    >
+      <Icon name="pin" size={11} color={color} />
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={color}
+        numberOfLines={1}
+        iosRenderer="core-text"
+      >
+        {m(msg({ context: "thread list section" })`Pinned`)}
+      </Text>
+      <Text fontSize={12} color={color}>
+        {String(props.count)}
+      </Text>
+    </View>
+  );
+}
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -60,25 +107,30 @@ export function ShelfHeader(props: {
   readonly onToggle: () => void;
   /** On the split view's drawer surface, where apps/mobile uses the drawer's own roles. */
   readonly sidebarPane?: boolean;
+  readonly cardPosition?: CardPosition | undefined;
+  readonly cardTopGap?: boolean | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
-  return (
+  const sidebarPane = props.sidebarPane === true;
+  const cardPosition = sidebarPane ? undefined : props.cardPosition;
+  const cardStyles = themeCardStyles(theme);
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const content = (
     <Pressable
       onPress={props.onToggle}
       layout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: SHELF_MIN_HEIGHT,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        minHeight: cardPosition !== undefined ? 42 : SHELF_MIN_HEIGHT,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
       }}
     >
       <Text
         fontSize={13}
-        fontWeight="medium"
+        fontWeight="semibold"
         color={color}
         numberOfLines={1}
         iosRenderer="core-text"
@@ -86,11 +138,20 @@ export function ShelfHeader(props: {
       >
         {m(SHELF_LABELS[props.kind])}
       </Text>
-      <Text fontSize={13} color={color}>
+      <Text fontSize={12} fontWeight="medium" color={color}>
         {String(props.count)}
       </Text>
       <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
     </Pressable>
+  );
+  if (cardPosition === undefined) return content;
+  return (
+    <View layout={clippedCardWrapperLayout(props.cardTopGap)} style={cardStyles.card[cardPosition]}>
+      {content}
+      {hasCardTrailingSeparator(cardPosition) ? (
+        <View layout={CARD_SEPARATOR_FULL_LAYOUT} style={cardStyles.separatorBg} />
+      ) : null}
+    </View>
   );
 }
 
@@ -124,13 +185,29 @@ const GROUP_OVERFLOW_LAYOUT = {
   alignItems: "center" as const,
   justifyContent: "center" as const,
 };
-const GROUP_PRESSABLE_LAYOUT = {
+const GROUP_PRESSABLE_CARD_LAYOUT = {
   minHeight: GROUP_HEADER_MIN_HEIGHT,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 8,
+  paddingLeft: 16,
   paddingRight: 4,
 };
+const GROUP_PRESSABLE_SCREEN_LAYOUT = {
+  ...GROUP_PRESSABLE_CARD_LAYOUT,
+  paddingLeft: 20,
+};
+const CARD_CLIPPED_WRAPPER_LAYOUT = {
+  ...cardWrapperLayout(false),
+  overflow: "hidden" as const,
+};
+const CARD_CLIPPED_WRAPPER_TOP_GAP_LAYOUT = {
+  ...cardWrapperLayout(true),
+  overflow: "hidden" as const,
+};
+function clippedCardWrapperLayout(topGap?: boolean) {
+  return topGap === true ? CARD_CLIPPED_WRAPPER_TOP_GAP_LAYOUT : CARD_CLIPPED_WRAPPER_LAYOUT;
+}
 
 /**
  * apps/mobile's ThreadListGroupHeader: toggles a group's rows, and long press or ⋯ pins, settles,
@@ -153,11 +230,15 @@ export function ThreadGroupHeader(props: {
   readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
   readonly onToggle: () => void;
   readonly sidebarPane?: boolean;
+  readonly cardPosition?: CardPosition | undefined;
+  readonly cardTopGap?: boolean | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { heading } = props;
   const sidebarPane = props.sidebarPane === true;
+  const cardPosition = sidebarPane ? undefined : props.cardPosition;
+  const cardStyles = themeCardStyles(theme);
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
   const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
   const inactiveNameColor = flattenThemeColor(themeColorWithAlpha(titleColor, 0.25), mutedColor);
@@ -339,13 +420,12 @@ export function ThreadGroupHeader(props: {
       );
     }
   };
-  return (
+  const row = (
     <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        marginTop: 4,
-        paddingLeft: 20,
+        marginTop: cardPosition !== undefined ? 0 : 4,
         paddingRight: sidebarPane ? 12 : 4,
       }}
     >
@@ -357,7 +437,12 @@ export function ThreadGroupHeader(props: {
         />
       ) : null}
       <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
-        <Pressable onPress={props.onToggle} layout={GROUP_PRESSABLE_LAYOUT}>
+        <Pressable
+          onPress={props.onToggle}
+          layout={
+            cardPosition !== undefined ? GROUP_PRESSABLE_CARD_LAYOUT : GROUP_PRESSABLE_SCREEN_LAYOUT
+          }
+        >
           {/* As wide as a row's project icon, so the name starts where row titles do. */}
           <View layout={GROUP_CHEVRON_LAYOUT}>
             <Icon
@@ -421,80 +506,185 @@ export function ThreadGroupHeader(props: {
       </View>
     </View>
   );
+  if (cardPosition === undefined) return row;
+  return (
+    <View layout={clippedCardWrapperLayout(props.cardTopGap)} style={cardStyles.card[cardPosition]}>
+      {row}
+      {hasCardTrailingSeparator(cardPosition) ? (
+        <View layout={CARD_SEPARATOR_INSET_LAYOUT} style={cardStyles.separatorBg} />
+      ) : null}
+    </View>
+  );
 }
+
+const FOLDER_MENU_ACTION_IDS = {
+  newThread: "folder:new-thread",
+  filterProject: "folder:filter-project",
+  collapseAll: "folder:collapse-all",
+  expandAll: "folder:expand-all",
+} as const;
 
 export function ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
+  readonly totalCount: number;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
   readonly onToggle: () => void;
   readonly onNewThread?: (() => void) | undefined;
+  readonly isFilteredToProject?: boolean;
+  readonly canCollapseAll?: boolean;
+  readonly canExpandAll?: boolean;
+  readonly onFilterProject?: (() => void) | undefined;
+  readonly onCollapseAll?: (() => void) | undefined;
+  readonly onExpandAll?: (() => void) | undefined;
   readonly sidebarPane?: boolean;
+  readonly cardPosition?: CardPosition | undefined;
+  readonly cardTopGap?: boolean | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const project = props.scope.representative;
   const sidebarPane = props.sidebarPane === true;
+  const cardPosition = sidebarPane ? undefined : props.cardPosition;
+  const cardStyles = themeCardStyles(theme);
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
   const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
-  return (
+
+  const menuItems = (): ReadonlyArray<MenuEntry> => [
+    ...(props.onNewThread === undefined
+      ? []
+      : [
+          {
+            id: FOLDER_MENU_ACTION_IDS.newThread,
+            title: m(msg("New thread")),
+            systemImage: "square.and.pencil",
+          },
+        ]),
+    ...(props.onFilterProject === undefined
+      ? []
+      : [
+          {
+            id: FOLDER_MENU_ACTION_IDS.filterProject,
+            title:
+              props.isFilteredToProject === true
+                ? m(msg("Show all projects"))
+                : m(msg("Only show this project")),
+            systemImage: "line.3.horizontal.decrease",
+          },
+        ]),
+    ...(props.canCollapseAll === true && props.onCollapseAll !== undefined
+      ? [
+          {
+            id: FOLDER_MENU_ACTION_IDS.collapseAll,
+            title: m(msg("Collapse all projects")),
+            systemImage: "chevron.right",
+          },
+        ]
+      : []),
+    ...(props.canExpandAll === true && props.onExpandAll !== undefined
+      ? [
+          {
+            id: FOLDER_MENU_ACTION_IDS.expandAll,
+            title: m(msg("Expand all projects")),
+            systemImage: "chevron.down",
+          },
+        ]
+      : []),
+  ];
+
+  const handleMenuSelect = (id: string) => {
+    switch (id) {
+      case FOLDER_MENU_ACTION_IDS.newThread:
+        props.onNewThread?.();
+        return;
+      case FOLDER_MENU_ACTION_IDS.filterProject:
+        props.onFilterProject?.();
+        return;
+      case FOLDER_MENU_ACTION_IDS.collapseAll:
+        props.onCollapseAll?.();
+        return;
+      case FOLDER_MENU_ACTION_IDS.expandAll:
+        props.onExpandAll?.();
+        return;
+    }
+  };
+
+  const countLabel = props.totalCount > 0 ? String(props.totalCount) : null;
+  const headerContent = (
     <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        marginTop: 8,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: sidebarPane ? 10 : 12,
+        marginTop: cardPosition !== undefined ? 0 : 8,
+        paddingRight: sidebarPane ? 10 : cardPosition !== undefined ? 10 : 12,
       }}
     >
-      <Pressable
-        onPress={props.onToggle}
-        layout={{
-          flex: 1,
-          minHeight: 40,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingRight: 8,
-        }}
-      >
-        <ProjectFavicon
-          environmentId={project.environmentId}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
-          size={20}
-          fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
-        />
-        <Text
-          fontSize={16}
-          fontWeight="medium"
-          color={titleColor}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={{ flex: 1 }}
+      <ContextMenu items={menuItems} onSelect={handleMenuSelect} layout={{ flex: 1 }}>
+        <Pressable
+          onPress={props.onToggle}
+          layout={{
+            flex: 1,
+            minHeight: cardPosition !== undefined ? 46 : 40,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
+            paddingRight: 8,
+          }}
         >
-          {props.scope.title}
-        </Text>
-        {props.dot !== null ? (
-          <View
-            layout={{ width: 6, height: 6 }}
-            style={{ background: FOLDER_DOT_COLOR[props.dot](theme), cornerRadius: 3 }}
+          <ProjectFavicon
+            environmentId={project.environmentId}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={22}
+            fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
           />
-        ) : null}
-        {props.collapsed && props.hiddenCount > 0 ? (
-          <Text fontSize={12} color={mutedColor}>
-            {String(props.hiddenCount)}
+          <Text
+            fontSize={15.5}
+            fontWeight="semibold"
+            color={titleColor}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flexShrink: 1 }}
+          >
+            {props.scope.title}
           </Text>
-        ) : null}
-      </Pressable>
+          {countLabel === null ? null : (
+            <View
+              layout={{
+                paddingLeft: 7,
+                paddingRight: 7,
+                height: 20,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+              style={{
+                background: sidebarPane ? theme.subtleStrong : theme.subtle,
+                cornerRadius: 10,
+              }}
+            >
+              <Text fontSize={12} fontWeight="medium" color={mutedColor}>
+                {countLabel}
+              </Text>
+            </View>
+          )}
+          <View layout={{ flex: 1 }} />
+          {props.dot !== null ? (
+            <View
+              layout={{ width: 7, height: 7 }}
+              style={{ background: FOLDER_DOT_COLOR[props.dot](theme), cornerRadius: 3.5 }}
+            />
+          ) : null}
+        </Pressable>
+      </ContextMenu>
       {props.onNewThread === undefined ? null : (
         <Pressable
           onPress={props.onNewThread}
           accessibilityTitle={m(msg`New thread in ${{ project: props.scope.title }}`)}
-          layout={{ width: 32, height: 40, alignItems: "center", justifyContent: "center" }}
+          layout={{ width: 32, height: 42, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name="plus" size={14} color={mutedColor} />
         </Pressable>
@@ -506,7 +696,7 @@ export function ProjectFolderHeader(props: {
             ? m(msg`Open ${{ title: props.scope.title }}`)
             : m(msg`Close ${{ title: props.scope.title }}`)
         }
-        layout={{ width: 28, height: 40, alignItems: "center", justifyContent: "center" }}
+        layout={{ width: 28, height: 42, alignItems: "center", justifyContent: "center" }}
       >
         <Icon
           name={props.collapsed ? "chevron.right" : "chevron.down"}
@@ -516,32 +706,49 @@ export function ProjectFolderHeader(props: {
       </Pressable>
     </View>
   );
+
+  if (cardPosition === undefined) return headerContent;
+  return (
+    <View layout={clippedCardWrapperLayout(props.cardTopGap)} style={cardStyles.card[cardPosition]}>
+      {headerContent}
+      {hasCardTrailingSeparator(cardPosition) ? (
+        <View layout={CARD_SEPARATOR_FULL_LAYOUT} style={cardStyles.separatorBg} />
+      ) : null}
+    </View>
+  );
 }
 
 export function ProjectFolderMoreRow(props: {
   readonly hiddenCount: number;
   readonly onPress: () => void;
   readonly sidebarPane?: boolean;
+  readonly cardPosition?: CardPosition | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const sidebarPane = props.sidebarPane === true;
-  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+  const cardPosition = sidebarPane ? undefined : props.cardPosition;
+  const cardStyles = themeCardStyles(theme);
+  const color = sidebarPane
+    ? theme.drawerForegroundMuted
+    : cardPosition !== undefined
+      ? theme.primaryText
+      : theme.muted;
   const count = projectFolderMoreCount(props.hiddenCount);
-  return (
+  const content = (
     <Pressable
       onPress={props.onPress}
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
-        minHeight: 36,
+        gap: 6,
+        minHeight: cardPosition !== undefined ? 40 : 36,
         paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
-        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
       }}
     >
-      <Icon name={count === 0 ? "chevron.up" : "chevron.down"} size={13} color={color} />
-      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
+      <Icon name={count === 0 ? "chevron.up" : "chevron.down"} size={12} color={color} />
+      <Text fontSize={13.5} fontWeight="medium" color={color} layout={{ flex: 1 }}>
         {count > 0
           ? m(
               msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
@@ -549,6 +756,12 @@ export function ProjectFolderMoreRow(props: {
           : m(msg("Show less"))}
       </Text>
     </Pressable>
+  );
+  if (cardPosition === undefined) return content;
+  return (
+    <View layout={clippedCardWrapperLayout(false)} style={cardStyles.card[cardPosition]}>
+      {content}
+    </View>
   );
 }
 
@@ -559,12 +772,20 @@ export function ShowMoreRow(props: {
   readonly state?: "loading" | "failed" | undefined;
   readonly onPress: () => void;
   readonly sidebarPane?: boolean;
+  readonly cardPosition?: CardPosition | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
+  const sidebarPane = props.sidebarPane === true;
+  const cardPosition = sidebarPane ? undefined : props.cardPosition;
+  const cardStyles = themeCardStyles(theme);
+  const color = sidebarPane
+    ? theme.drawerForegroundMuted
+    : cardPosition !== undefined
+      ? theme.primaryText
+      : theme.muted;
   const count = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
-  return (
+  const content = (
     <Pressable
       onPress={() => {
         if (props.state !== "loading") props.onPress();
@@ -572,14 +793,14 @@ export function ShowMoreRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 10,
-        minHeight: 36,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        gap: 8,
+        minHeight: cardPosition !== undefined ? 40 : 36,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : cardPosition !== undefined ? 16 : 20,
       }}
     >
-      <Icon name="chevron.down" size={14} color={color} />
-      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
+      <Icon name="chevron.down" size={13} color={color} />
+      <Text fontSize={13.5} fontWeight="medium" color={color} layout={{ flex: 1 }}>
         {props.state === "loading"
           ? m(msg({ context: "older threads are loading" })`Loading`)
           : props.state === "failed"
@@ -590,6 +811,12 @@ export function ShowMoreRow(props: {
       </Text>
     </Pressable>
   );
+  if (cardPosition === undefined) return content;
+  return (
+    <View layout={clippedCardWrapperLayout(false)} style={cardStyles.card[cardPosition]}>
+      {content}
+    </View>
+  );
 }
 
 /** apps/mobile's EmptyState card, under the filters when the list has nothing to show. */
@@ -599,7 +826,11 @@ export function ListEmptyCard(props: { readonly title: string; readonly detail: 
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
       <View
         layout={{ padding: 20 }}
-        style={{ background: theme.card, borderColor: theme.border, cornerRadius: 22 }}
+        style={{
+          background: theme.listCard,
+          cornerRadius: 18,
+          cornerCurve: "continuous",
+        }}
       >
         <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
           {props.title}
@@ -641,7 +872,7 @@ export function HomeEmptyState(props: {
         paddingLeft: insets.left + 32,
         paddingRight: insets.right + 32,
       }}
-      style={{ background: props.sidebarPane === true ? theme.drawer : theme.screen }}
+      style={{ background: props.sidebarPane === true ? theme.drawer : theme.listCanvas }}
     >
       <View layout={{ alignSelf: "stretch", maxWidth: 430, alignItems: "center", padding: 32 }}>
         <Text

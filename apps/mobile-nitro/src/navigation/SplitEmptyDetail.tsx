@@ -74,6 +74,9 @@ function ForgeEmptyDetail() {
   if (list === "issues") {
     return <SimpleEmptyDetail kind="issues" />;
   }
+  if (list === "gitGraph") {
+    return <SimpleEmptyDetail kind="gitGraph" />;
+  }
   return (
     <EmptyDetailFrame
       headerTitle={m(msg("Pull requests"))}

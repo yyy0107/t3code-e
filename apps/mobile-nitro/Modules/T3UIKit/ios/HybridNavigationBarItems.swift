@@ -338,11 +338,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   private var materialAppearance: UINavigationBarAppearance?
 
   private var baseMinimization: String {
-    minimization.hasSuffix(":standard") ? String(minimization.dropLast(":standard".count)) : minimization
+    String(minimization.split(separator: ":", maxSplits: 1).first ?? Substring(minimization))
   }
 
   private var prefersStandardItemStyle: Bool {
-    minimization.hasSuffix(":standard")
+    minimization.split(separator: ":").dropFirst().contains("standard")
   }
 
   /// UIKit minimizes the bar and shapes iOS 26 scroll-edge blur against the controller's content

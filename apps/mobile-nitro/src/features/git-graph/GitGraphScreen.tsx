@@ -29,7 +29,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
   List,
   ListDataSource,
@@ -80,6 +80,7 @@ import {
   showToast,
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
+import { useForgeListTitle } from "../forge/forgeList.tsx";
 import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
@@ -450,10 +451,13 @@ const renderers: ListRenderers<Rows> = {
 };
 
 /** Main Git Graph screen: project & worktree pickers, filters, swimlane commit graph, and pagination. */
-export function GitGraphScreen() {
+export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const route = useRoute();
+  const inForgeList = props?.inForgeList === true;
+  const forgeTitle = useForgeListTitle("gitGraph");
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
@@ -909,7 +913,13 @@ export function GitGraphScreen() {
     };
   });
 
-  const selectedSplitDetail = useSelectedSplitDetail("GitGraphTab");
+  const selectedSplitDetail = useSelectedSplitDetail(
+    route.name === "GitGraphList"
+      ? "GitGraphTab"
+      : route.name === "PullRequestList"
+        ? "PullRequests"
+        : "SettingsTab",
+  );
   const selectedCommitSha =
     splitRole === "sidebar" &&
     selectedSplitDetail?.name === "GitGraphCommitDetail" &&
@@ -1345,10 +1355,14 @@ export function GitGraphScreen() {
       <FiltersBarContext.Provider value={filtersNode}>
         <View layout={{ flex: 1 }} style={{ background: surfaceColor }}>
           <NavigationBar
-            title={{
-              text: m(msg("Git graph")),
-              ...(subtitle === undefined ? {} : { subtitle }),
-            }}
+            title={
+              inForgeList
+                ? forgeTitle
+                : {
+                    text: m(msg("Git graph")),
+                    ...(subtitle === undefined ? {} : { subtitle }),
+                  }
+            }
             railCompose
             search={{
               debounceMs: 300,

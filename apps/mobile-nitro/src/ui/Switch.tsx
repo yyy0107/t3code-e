@@ -54,8 +54,8 @@ const NativeSwitch = registerView("SwitchView", () => new SwitchView(), {
   },
 });
 
-// iOS 26's switch, and Material's to the height the rows were built for.
-const LAYOUT = Platform.OS === "ios" ? { width: 63, height: 28 } : { width: 52, height: 31 };
+// Apple iOS 26 switch proportions on both platforms.
+const LAYOUT = Platform.OS === "ios" ? { width: 63, height: 28 } : { width: 54, height: 30 };
 /** By then the switch has finished moving to what the user picked. */
 const SETTLE_MS = 300;
 /** A row that stays disabled for longer is not saving, so the switch tells how it stands. */

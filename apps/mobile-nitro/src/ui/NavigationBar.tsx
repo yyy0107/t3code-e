@@ -6,7 +6,6 @@ import {
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { useMessages } from "../i18n/messages.ts";
@@ -259,6 +258,8 @@ export function NavigationBar(props: {
   readonly minimization?: "automatic" | "scrollUp" | "never";
   /** iOS 26 navigation item style: "editor" (leading title, default) or "standard" (centered, Settings/Usage). */
   readonly itemStyle?: "editor" | "standard";
+  /** Matches an iOS Inset Grouped canvas (e.g. Chats) seamlessly across Android toolbar and bottom fade. */
+  readonly groupedSurface?: boolean;
   /** Omit the automatic Close button when rendered inside the native Inspector column. */
   readonly hideInspectorClose?: boolean;
 }) {
@@ -275,8 +276,7 @@ export function NavigationBar(props: {
     [],
   );
   const visibleMenus = (menus ?? []).filter((entry) => entry.items.length > 0);
-  const encodeInlineMenus =
-    (Platform.OS === "ios" || props.androidMenuButtons === true) && visibleMenus.length > 0;
+  const encodeInlineMenus = visibleMenus.length > 0;
   const inlineMenuActions: NavigationAction[] = encodeInlineMenus
     ? visibleMenus.map((entry) => ({
         id: `__menu__:${entry.id}`,
@@ -350,10 +350,12 @@ export function NavigationBar(props: {
           timer.current = setTimeout(() => search.onChange(text), search.debounceMs);
         };
   const baseMinimization = props.minimization ?? "never";
+  const modifiers = [
+    ...(props.itemStyle === "standard" ? ["standard"] : []),
+    ...(props.groupedSurface === true ? ["grouped"] : []),
+  ];
   const nativeMinimization =
-    Platform.OS === "ios" && props.itemStyle === "standard"
-      ? `${baseMinimization}:standard`
-      : baseMinimization;
+    modifiers.length > 0 ? `${baseMinimization}:${modifiers.join(":")}` : baseMinimization;
   const hasSearch = search !== undefined;
   const hasSearchActive = search?.onActiveChange !== undefined;
   const hasSearchSubmit = search?.onSubmit !== undefined;

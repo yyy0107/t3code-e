@@ -4,15 +4,15 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -20,9 +20,9 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.view.animation.PathInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -30,18 +30,15 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toolbar
 import com.margelo.nitro.navigation.AndroidNavigationChrome
+import com.margelo.nitro.navigation.LiquidGlassSurface
 import kotlin.math.roundToInt
 
 private fun Context.dp(value: Float): Int = (value * resources.displayMetrics.density).roundToInt()
 
-private val emphasized = PathInterpolator(0.2f, 0f, 0f, 1f)
+private val appleSpringEase = PathInterpolator(0.32f, 0.72f, 0f, 1f)
 
-/**
- * The fill Claude gives header buttons: the screen color on light. On dark the surfaces sit too
- * close to the header, so it is the header lifted toward the foreground.
- */
 internal fun splitSegmentColor(palette: AndroidNavigationChrome.Palette): Int =
-  if (palette.dark) liftColor(palette.headerBg, palette.headerFg, 0.09f) else palette.screenBg
+  if (palette.dark) liftColor(palette.screenBg, palette.headerFg, 0.12f) else palette.subtleBg
 
 internal fun liftColor(base: Int, toward: Int, amount: Float): Int {
   fun channel(shift: Int) =
@@ -50,28 +47,53 @@ internal fun liftColor(base: Int, toward: Int, amount: Float): Int {
 }
 
 /**
- * Material 3 Expressive's split button, as Claude's header uses it: adjoining segments with fully
- * round outer corners and tight inner ones. A pressed segment rounds its inner corners too.
+ * Apple iOS 26 unified Liquid Glass header action capsule:
+ * adjoining bar buttons sit inside one continuous frosted glass pill with specular rim highlight
+ * and subtle spring press response (no Material split-button rectangles or ink ripples).
  */
 internal class SplitButtonGroup(context: Context, private val palette: AndroidNavigationChrome.Palette) :
   LinearLayout(context) {
-  private val segments = mutableListOf<FrameLayout>()
+  private val density = context.resources.displayMetrics.density
+  private val pill = LinearLayout(context).apply {
+    orientation = HORIZONTAL
+    gravity = Gravity.CENTER_VERTICAL
+    clipChildren = false
+    clipToPadding = false
+  }
+  private val glassDrawable = LiquidGlassSurface.GlassDrawable(
+    dark = palette.dark,
+    density = density,
+    cornerRadiusPx = context.dp(19f).toFloat(),
+  )
 
   init {
     orientation = HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
     clipChildren = false
-    // With the toolbar's 4dp end inset, the group ends 16dp from the edge, like Claude's.
+    clipToPadding = false
     setPadding(0, 0, context.dp(12f), 0)
+    pill.background = glassDrawable
+    pill.elevation = 4f * density
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val shadowColor = if (palette.dark) 0x66000000 else 0x22000000
+      pill.outlineAmbientShadowColor = shadowColor
+      pill.outlineSpotShadowColor = shadowColor
+    }
+    addView(pill, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(38f)))
   }
+
+  val actionCount: Int
+    get() = pill.childCount
 
   fun addIcon(icon: Drawable, label: String, onClick: (View) -> Unit): View {
     val image = ImageView(context).apply {
       setImageDrawable(icon)
       scaleType = ImageView.ScaleType.FIT_CENTER
     }
-    val size = context.dp(20f)
-    return addSegment(label, onClick) { it.addView(image, FrameLayout.LayoutParams(size, size, Gravity.CENTER)) }
+    val size = context.dp(19f)
+    return addSegment(label, onClick, image) {
+      it.addView(image, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+    }
   }
 
   fun addText(text: String, onClick: (View) -> Unit): View {
@@ -79,70 +101,54 @@ internal class SplitButtonGroup(context: Context, private val palette: AndroidNa
       this.text = text
       setTextColor(palette.headerFg)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-      setPadding(context.dp(14f), 0, context.dp(14f), 0)
+      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      setPadding(context.dp(13f), 0, context.dp(13f), 0)
       gravity = Gravity.CENTER
     }
-    return addSegment(text, onClick) {
+    return addSegment(text, onClick, label) {
       it.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
   }
 
-  private fun addSegment(label: String, onClick: (View) -> Unit, content: (FrameLayout) -> Unit): View {
+  private fun addSegment(
+    label: String,
+    onClick: (View) -> Unit,
+    target: View,
+    content: (FrameLayout) -> Unit,
+  ): View {
+    val highlight = GradientDrawable().apply {
+      cornerRadius = context.dp(16f).toFloat()
+      setColor(Color.TRANSPARENT)
+    }
+    val pressedTint = if (palette.dark) 0x22FFFFFF else 0x12000000
     val segment = FrameLayout(context).apply {
       contentDescription = label
       isClickable = true
       isFocusable = true
-      minimumWidth = context.dp(44f)
+      minimumWidth = context.dp(38f)
+      background = highlight
       setOnClickListener { onClick(it) }
-    }
-    content(segment)
-    val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(40f))
-    if (segments.isNotEmpty()) params.marginStart = context.dp(2f)
-    addView(segment, params)
-    segments.add(segment)
-    reshape()
-    return segment
-  }
-
-  private fun reshape() {
-    val outer = context.dp(20f).toFloat()
-    val inner = context.dp(5f).toFloat()
-    segments.forEachIndexed { index, segment ->
-      val first = index == 0
-      val last = index == segments.lastIndex
-      val shape = GradientDrawable().apply { setColor(splitSegmentColor(palette)) }
-      fun corners(innerRadius: Float) {
-        val start = if (first) outer else innerRadius
-        val end = if (last) outer else innerRadius
-        shape.cornerRadii = floatArrayOf(start, start, end, end, end, end, start, start)
-      }
-      corners(inner)
-      val mask = GradientDrawable().apply {
-        setColor(Color.WHITE)
-        cornerRadius = outer
-      }
-      val pressed = (palette.headerFg and 0x00FFFFFF) or 0x1F000000
-      segment.background = RippleDrawable(ColorStateList.valueOf(pressed), shape, mask)
-      var morph: ValueAnimator? = null
-      segment.setOnTouchListener { _, event ->
-        val target = when (event.actionMasked) {
-          MotionEvent.ACTION_DOWN -> outer
-          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> inner
-          else -> null
-        }
-        if (target != null && !(first && last)) {
-          val from = (shape.cornerRadii?.let { if (first) it[2] else it[0] }) ?: inner
-          morph?.cancel()
-          morph = ValueAnimator.ofFloat(from, target).apply {
-            duration = 180L
-            interpolator = emphasized
-            addUpdateListener { corners(it.animatedValue as Float) }
-            start()
+      setOnTouchListener { _, event ->
+        when (event.actionMasked) {
+          MotionEvent.ACTION_DOWN -> {
+            highlight.setColor(pressedTint)
+            target.animate().scaleX(0.86f).scaleY(0.86f).alpha(0.65f).setDuration(90L).start()
+          }
+          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            highlight.setColor(Color.TRANSPARENT)
+            target.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180L).start()
           }
         }
         false
       }
     }
+    content(segment)
+    val params = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+      val inset = context.dp(2f)
+      setMargins(inset, inset, inset, inset)
+    }
+    pill.addView(segment, params)
+    return segment
   }
 }
 
@@ -156,9 +162,9 @@ internal fun navigationButton(toolbar: Toolbar): View? {
   return null
 }
 
-/** Draws its pill between [setSpan]'s edges and clips its children to it, so it can grow out of a segment. */
+/** Draws its Liquid Glass pill between [setSpan]'s edges and clips its children to it. */
 internal class PillLayout(context: Context) : FrameLayout(context) {
-  var shape: GradientDrawable? = null
+  var shape: Drawable? = null
   private var spanLeft = -1
   private var spanRight = -1
 
@@ -181,8 +187,9 @@ internal class PillLayout(context: Context) : FrameLayout(context) {
 }
 
 /**
- * Claude's search: the search segment stretches into a full-width field while the rest of the
- * header fades away, and shrinks back into its segment on close.
+ * Apple iOS 26 Liquid Glass toolbar search:
+ * expands cleanly out of the header's search button into a frosted specular capsule with an iOS
+ * chevron dismiss circle and circular tinted clear glyph.
  */
 internal class ToolbarSearch(
   private val toolbar: Toolbar,
@@ -193,18 +200,23 @@ internal class ToolbarSearch(
   private val onClosed: () -> Unit,
 ) {
   private val context = toolbar.context
+  private val density = context.resources.displayMetrics.density
   private val container = FrameLayout(context)
   private val back = ImageView(context)
   private val pill = PillLayout(context)
   private val glyph = ImageView(context)
   private val field = EditText(context)
-  private val clear = ImageView(context)
-  private val pillShape = GradientDrawable()
+  private val clearWrap = FrameLayout(context)
+  private val clearBadge = ImageView(context)
+  private val pillGlass = LiquidGlassSurface.GlassDrawable(
+    dark = palette.dark,
+    density = density,
+    cornerRadiusPx = context.dp(19f).toFloat(),
+  )
   private var hidden: List<Pair<View, Int>> = emptyList()
   private var toolbarClippedChildren = true
   private var segmentBounds = Rect()
   private var header: BitmapDrawable? = null
-  // Where the header's own leading button sat, so the back arrow takes its place; null when none.
   private var leadingCenter: Float? = null
   private var animator: ValueAnimator? = null
   var isOpen = false
@@ -212,21 +224,39 @@ internal class ToolbarSearch(
 
   init {
     val muted = palette.headerMuted
+    val backGlass = LiquidGlassSurface.GlassDrawable(
+      dark = palette.dark,
+      density = density,
+      cornerRadiusPx = context.dp(19f).toFloat(),
+    )
     back.apply {
-      setImageDrawable(icon("ic_t3_arrow_back", palette.headerFg))
+      setImageDrawable(icon("ic_t3_chevron_left", palette.headerFg) ?: icon("ic_t3_arrow_back", palette.headerFg))
       scaleType = ImageView.ScaleType.CENTER
       contentDescription = "Close search"
-      // Claude's back button keeps the leading button's circle.
-      background = RippleDrawable(
-        ColorStateList.valueOf((palette.headerFg and 0x00FFFFFF) or 0x1F000000),
-        GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(splitSegmentColor(palette)) },
-        GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) },
-      )
+      background = backGlass
+      elevation = 4f * density
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val shadow = if (palette.dark) 0x66000000 else 0x22000000
+        outlineAmbientShadowColor = shadow
+        outlineSpotShadowColor = shadow
+      }
+      setOnTouchListener { v, event ->
+        when (event.actionMasked) {
+          MotionEvent.ACTION_DOWN -> {
+            backGlass.pressedFraction = 1f
+            v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(90L).start()
+          }
+          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            backGlass.pressedFraction = 0f
+            v.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+          }
+        }
+        false
+      }
       setOnClickListener { close() }
     }
-    pillShape.setColor(splitSegmentColor(palette))
-    pillShape.cornerRadius = context.dp(20f).toFloat()
-    pill.shape = pillShape
+    pill.shape = pillGlass
+    pill.elevation = 4f * density
     glyph.setImageDrawable(icon("ic_t3_search", muted))
     field.apply {
       background = null
@@ -254,26 +284,39 @@ internal class ToolbarSearch(
         true
       }
     }
-    clear.apply {
-      setImageDrawable(icon("ic_t3_close", muted))
-      scaleType = ImageView.ScaleType.CENTER
+    // iOS UISearchBar circular tinted clear button.
+    clearBadge.apply {
+      setImageDrawable(icon("ic_t3_close", if (palette.dark) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()))
+      scaleType = ImageView.ScaleType.FIT_CENTER
+      val p = context.dp(3.5f)
+      setPadding(p, p, p, p)
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(if (palette.dark) 0xFF8E8E93.toInt() else 0xFFAEAEB2.toInt())
+      }
+    }
+    clearWrap.apply {
       contentDescription = "Clear search"
       alpha = 0f
       visibility = View.INVISIBLE
+      addView(
+        clearBadge,
+        FrameLayout.LayoutParams(context.dp(18f), context.dp(18f), Gravity.CENTER),
+      )
       setOnClickListener { field.setText("") }
     }
-    val glyphSize = context.dp(20f)
+    val glyphSize = context.dp(18f)
     pill.addView(glyph, FrameLayout.LayoutParams(glyphSize, glyphSize, Gravity.CENTER_VERTICAL or Gravity.START).apply {
-      marginStart = context.dp(14f)
+      marginStart = context.dp(13f)
     })
     pill.addView(field, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-      marginStart = context.dp(46f)
-      marginEnd = context.dp(44f)
+      marginStart = context.dp(40f)
+      marginEnd = context.dp(38f)
     })
-    pill.addView(clear, FrameLayout.LayoutParams(context.dp(40f), context.dp(40f), Gravity.CENTER_VERTICAL or Gravity.END))
-    container.addView(back, FrameLayout.LayoutParams(context.dp(40f), context.dp(40f), Gravity.CENTER_VERTICAL or Gravity.START))
-    container.addView(pill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(40f), Gravity.CENTER_VERTICAL).apply {
-      marginStart = context.dp(48f)
+    pill.addView(clearWrap, FrameLayout.LayoutParams(context.dp(38f), context.dp(38f), Gravity.CENTER_VERTICAL or Gravity.END))
+    container.addView(back, FrameLayout.LayoutParams(context.dp(38f), context.dp(38f), Gravity.CENTER_VERTICAL or Gravity.START))
+    container.addView(pill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(38f), Gravity.CENTER_VERTICAL).apply {
+      marginStart = context.dp(46f)
       marginEnd = context.dp(12f)
     })
   }
@@ -285,16 +328,16 @@ internal class ToolbarSearch(
   }
 
   private fun fadeClear(show: Boolean) {
-    val shown = clear.visibility == View.VISIBLE && clear.alpha > 0f
+    val shown = clearWrap.visibility == View.VISIBLE && clearWrap.alpha > 0f
     if (show == shown) return
-    clear.animate().cancel()
+    clearWrap.animate().cancel()
     if (show) {
-      clear.visibility = View.VISIBLE
-      clear.scaleX = 0.6f
-      clear.scaleY = 0.6f
-      clear.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(emphasized).start()
+      clearWrap.visibility = View.VISIBLE
+      clearWrap.scaleX = 0.6f
+      clearWrap.scaleY = 0.6f
+      clearWrap.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(appleSpringEase).start()
     } else {
-      clear.animate().alpha(0f).setDuration(100L).withEndAction { clear.visibility = View.INVISIBLE }.start()
+      clearWrap.animate().alpha(0f).setDuration(100L).withEndAction { clearWrap.visibility = View.INVISIBLE }.start()
     }
   }
 
@@ -313,7 +356,6 @@ internal class ToolbarSearch(
     return BitmapDrawable(context.resources, bitmap).apply { setBounds(0, 0, toolbar.width, toolbar.height) }
   }
 
-  /** Opens from [segment], the search button the field grows out of. */
   fun open(segment: View) {
     if (isOpen) return
     isOpen = true
@@ -322,7 +364,6 @@ internal class ToolbarSearch(
     leadingCenter = navigationButton(toolbar)?.takeIf { it.visibility == View.VISIBLE }?.let {
       boundsIn(it, toolbar).exactCenterX()
     }
-    // The header as it was, kept to fade out now and back in when the field shrinks away.
     header?.bitmap?.recycle()
     header = snapshot()
     hidden = (0 until toolbar.childCount).map { toolbar.getChildAt(it) }.filter { it !== container }.map { it to it.visibility }
@@ -330,8 +371,6 @@ internal class ToolbarSearch(
     if (container.parent == null) {
       toolbar.addView(container, Toolbar.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
-    // The back button lines up with the header's own leading button, which sits left of the
-    // container's start inset, so neither may clip it.
     container.clipChildren = false
     toolbarClippedChildren = toolbar.clipChildren
     toolbar.clipChildren = false
@@ -341,11 +380,11 @@ internal class ToolbarSearch(
       toolbar.overlay.add(it)
     }
     field.setText("")
-    clear.visibility = View.INVISIBLE
-    clear.alpha = 0f
+    clearWrap.visibility = View.INVISIBLE
+    clearWrap.alpha = 0f
     setProgress(0f)
     container.post {
-      animate(0f, 1f, 260L) { done -> if (done) header?.let { toolbar.overlay.remove(it) } }
+      animate(0f, 1f, 280L) { done -> if (done) header?.let { toolbar.overlay.remove(it) } }
       field.requestFocus()
       (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(field, 0)
     }
@@ -360,25 +399,18 @@ internal class ToolbarSearch(
       toolbar.overlay.remove(it)
       toolbar.overlay.add(it)
     }
-    // The field shrinks back into the search segment over the header snapshot; the live header
-    // returns only at the end, since laying it out again would squeeze the field.
-    animate(1f, 0f, 220L) { done ->
+    animate(1f, 0f, 240L) { done ->
       if (done) restore()
       onClosed()
     }
   }
 
-  /** Fills the field as if typed, keeping the keyboard where it is. */
   fun setText(text: String) {
     if (!isOpen) return
     field.setText(text)
     field.setSelection(field.text.length)
   }
 
-  /**
-   * Drops the search at once, for a screen that goes away while it is open. The text goes with
-   * the field, as it does in `close`: a list left filtered by a search nobody can see has no way out.
-   */
   fun dismissNow() {
     if (!isOpen) return
     isOpen = false
@@ -411,7 +443,7 @@ internal class ToolbarSearch(
     var cancelled = false
     return ValueAnimator.ofFloat(from, to).apply {
       this.duration = duration
-      interpolator = emphasized
+      interpolator = appleSpringEase
       addUpdateListener { setProgress(it.animatedValue as Float) }
       addListener(
         object : AnimatorListenerAdapter() {
@@ -430,7 +462,6 @@ internal class ToolbarSearch(
     }
   }
 
-  // 0 is the search segment, 1 the open field.
   private fun setProgress(t: Float) {
     if (pill.width <= 0) return
     val pillInToolbar = boundsIn(pill, toolbar)
@@ -439,29 +470,24 @@ internal class ToolbarSearch(
     val left = (startLeft * (1f - t)).roundToInt()
     val right = (startRight + (pill.width - startRight) * t).roundToInt()
     pill.setSpan(left, right)
-    // The glyph keeps to the pill's leading edge: centered in the segment, then inset in the field.
-    val glyphSize = context.dp(20f)
+    val glyphSize = context.dp(18f)
     val startInset = ((startRight - startLeft) - glyphSize) / 2f
-    val inset = startInset + (context.dp(14f) - startInset) * t
-    glyph.translationX = left + inset - context.dp(14f)
+    val inset = startInset + (context.dp(13f) - startInset) * t
+    glyph.translationX = left + inset - context.dp(13f)
     field.translationX = glyph.translationX
     glyph.setColorFilter(blend(palette.headerFg, palette.headerMuted, t))
-    field.alpha = ((t - 0.6f) / 0.4f).coerceIn(0f, 1f)
-    // With a leading button, the arrow appears in its place as the snapshot's button fades;
-    // without one, it grows in.
+    field.alpha = ((t - 0.55f) / 0.45f).coerceIn(0f, 1f)
     val leading = leadingCenter
     if (leading != null) {
       back.translationX = 0f
       back.translationX = leading - boundsIn(back, toolbar).exactCenterX()
       back.alpha = ((t - 0.15f) / 0.6f).coerceIn(0f, 1f)
-      back.rotation = 0f
       back.scaleX = 1f
       back.scaleY = 1f
     } else {
       back.translationX = 0f
-      back.rotation = 0f
       back.alpha = ((t - 0.2f) / 0.8f).coerceIn(0f, 1f)
-      val scale = 0.6f + 0.4f * t
+      val scale = 0.65f + 0.35f * t
       back.scaleX = scale
       back.scaleY = scale
     }

@@ -104,10 +104,16 @@ private constructor(
       dirty = true
     }
 
-  // Android places Compose in the floating FAB or Material NavigationRail, never in the top header.
+  // Android places Compose in the floating Liquid Glass circle, never in the top header.
   override var railCompose: Boolean = false
   override var materialBackground: Boolean = false
   override var minimization: String = "never"
+    set(value) {
+      if (field != value) {
+        field = value
+        dirty = true
+      }
+    }
 
   override var statusTitle: String? = null
     set(value) {
@@ -125,10 +131,27 @@ private constructor(
       }
     }
 
-  // Android's status title draws no symbol, only the spinner.
   override var statusSymbol: String = ""
+    set(value) {
+      if (field != value) {
+        field = value
+        dirty = true
+      }
+    }
   override var statusColor: String = ""
+    set(value) {
+      if (field != value) {
+        field = value
+        dirty = true
+      }
+    }
   override var statusIconColor: String = ""
+    set(value) {
+      if (field != value) {
+        field = value
+        dirty = true
+      }
+    }
 
   private var onTitleMenuSelected: Callback<(id: String) -> Unit>? = null
   private var onSearchTextChanged: Callback<(text: String) -> Unit>? = null
@@ -141,6 +164,7 @@ private constructor(
   private var lastSignature: String? = null
   private var buttonMenu: T3Menu? = null
   private var lastTitleSignature: String? = null
+  private var capturedToolbarTitle: String = ""
   private var wasShown = false
   // A plain Toolbar has no action bar to collapse an open search on back, so this does.
   private var searchBack: OnBackPressedCallback? = null
@@ -176,8 +200,17 @@ private constructor(
     true
   }
 
+  private val minimizationModifiers: List<String>
+    get() = minimization.split(":").drop(1)
+
+  private val prefersCenteredTitle: Boolean
+    get() = minimizationModifiers.contains("standard")
+
+  private val usesGroupedSurface: Boolean
+    get() = minimizationModifiers.contains("grouped")
+
   private fun usesCustomTitleView(): Boolean =
-    !statusTitle.isNullOrEmpty() || leadingTitleBrand || titleMenu.isNotEmpty()
+    !statusTitle.isNullOrEmpty() || leadingTitleBrand || titleMenu.isNotEmpty() || prefersCenteredTitle
 
   private fun isHostFragmentVisible(): Boolean {
     if (!nativeState.view.isAttachedToWindow) return false
@@ -356,12 +389,51 @@ private constructor(
     return row
   }
 
+  private fun buildCenteredTitleView(
+    context: Context,
+    palette: AndroidNavigationChrome.Palette,
+    label: String,
+    subtitle: String?,
+  ): View {
+    val box = LinearLayout(context).apply {
+      tag = CUSTOM_TITLE_TAG
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER
+    }
+    val titleView = TextView(context).apply {
+      text = label
+      setTextColor(palette.headerFg)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, if (subtitle.isNullOrEmpty()) 17f else 16f)
+      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      letterSpacing = -0.015f
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+      gravity = Gravity.CENTER
+    }
+    box.addView(titleView)
+    if (!subtitle.isNullOrEmpty()) {
+      box.addView(
+        TextView(context).apply {
+          text = subtitle
+          setTextColor(palette.headerMuted)
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+          maxLines = 1
+          ellipsize = TextUtils.TruncateAt.END
+          gravity = Gravity.CENTER
+        },
+      )
+    }
+    return box
+  }
+
   private fun buildStatusTitleView(
     context: Context,
     palette: AndroidNavigationChrome.Palette,
     label: String,
     progress: Boolean,
   ): View {
+    val labelColor = parseCssColor(statusColor) ?: palette.headerMuted
+    val iconColor = parseCssColor(statusIconColor) ?: labelColor
     val row = LinearLayout(context).apply {
       tag = CUSTOM_TITLE_TAG
       orientation = LinearLayout.HORIZONTAL
@@ -369,15 +441,29 @@ private constructor(
       contentDescription = label
       setOnClickListener { onStatusTitlePressed?.callAndForget() }
     }
+    var hasLeading = false
     if (progress) {
-      val spinner = SmoothSpinnerView(context, palette.headerMuted)
-      row.addView(spinner, LinearLayout.LayoutParams(dp(context, 18f), dp(context, 18f)))
+      val spinner = SmoothSpinnerView(context, iconColor)
+      row.addView(spinner, LinearLayout.LayoutParams(dp(context, 16f), dp(context, 16f)))
+      hasLeading = true
+    } else if (statusSymbol.isNotEmpty()) {
+      val drawableName = T3Menu.menuIcon(statusSymbol)
+      val drawable = drawableName?.let { tintedIcon(context, it, iconColor) }
+      if (drawable != null) {
+        val iv = ImageView(context).apply {
+          setImageDrawable(drawable)
+          scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        row.addView(iv, LinearLayout.LayoutParams(dp(context, 16f), dp(context, 16f)))
+        hasLeading = true
+      }
     }
     val text = TextView(context).apply {
       this.text = label
-      setTextColor(palette.headerMuted)
+      setTextColor(labelColor)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      letterSpacing = -0.015f
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
     }
@@ -386,7 +472,7 @@ private constructor(
       LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
-      ).apply { if (progress) marginStart = dp(context, 7f) },
+      ).apply { if (hasLeading) marginStart = dp(context, 7f) },
     )
     return row
   }
@@ -462,7 +548,8 @@ private constructor(
   }
 
   private fun styleToolbar(toolbar: Toolbar, palette: AndroidNavigationChrome.Palette) {
-    val headerBg = AndroidNavigationChrome.headerBackground(toolbar, palette)
+    AndroidNavigationChrome.markGroupedSurface(toolbar, usesGroupedSurface)
+    val headerBg = if (usesGroupedSurface) palette.groupedCanvasBg else AndroidNavigationChrome.headerBackground(toolbar, palette)
     toolbar.setBackgroundColor(headerBg)
     toolbar.setTitleTextColor(palette.headerFg)
     toolbar.setSubtitleTextColor(palette.headerMuted)
@@ -473,12 +560,13 @@ private constructor(
       val child = toolbar.getChildAt(i)
       if (child is TextView && child.tag != CUSTOM_TITLE_TAG) {
         if (!toolbar.subtitle.isNullOrEmpty() && child.text == toolbar.subtitle) {
-          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
           child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
           child.setTextColor(palette.headerMuted)
         } else if (child.text == toolbar.title) {
-          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (!toolbar.subtitle.isNullOrEmpty()) 16f else 17f)
+          child.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+          child.letterSpacing = -0.015f
           child.setTextColor(palette.headerFg)
         }
       }
@@ -539,9 +627,11 @@ private constructor(
     configuredToolbar = null
     lastSignature = null
     lastTitleSignature = null
+    capturedToolbarTitle = ""
     wasShown = false
     if (activeOwnerByToolbar[toolbar] === this) {
       activeOwnerByToolbar.remove(toolbar)
+      AndroidNavigationChrome.markGroupedSurface(toolbar, false)
       removeCustomTitleView(toolbar)
       toolbar.subtitle = null
       dismissSearch(toolbar)
@@ -562,14 +652,24 @@ private constructor(
     }
     configuredToolbar = toolbar
     wasShown = true
-    activeOwnerByToolbar[toolbar] = this
+    if (activeOwnerByToolbar.put(toolbar, this) !== this) {
+      lastSignature = null
+      lastTitleSignature = null
+    }
     val palette = AndroidNavigationChrome.paletteFor(toolbar.context)
 
+    val currentToolbarTitle = toolbar.title?.toString().orEmpty()
+    if (currentToolbarTitle.isNotEmpty()) {
+      capturedToolbarTitle = currentToolbarTitle
+    }
+    val resolvedTitle = leadingTitle ?: capturedToolbarTitle
     val titleSig = buildString {
       append(palette.headerBg).append('|').append(palette.headerFg).append('|')
       append(palette.headerMuted).append('|').append(palette.subtleBg).append('|')
       append(statusTitle ?: "").append('|').append(statusProgress).append('|')
-      append(leadingTitleBrand).append('|').append(leadingTitle ?: "").append('|')
+      append(statusSymbol).append('|').append(statusColor).append('|').append(statusIconColor).append('|')
+      append(prefersCenteredTitle).append('|')
+      append(leadingTitleBrand).append('|').append(resolvedTitle).append('|')
       append(leadingSubtitle ?: "").append('|')
       titleMenu.forEach { append(it.id).append(':').append(it.on).append(',') }
     }
@@ -587,7 +687,7 @@ private constructor(
             Toolbar.LayoutParams(
               ViewGroup.LayoutParams.WRAP_CONTENT,
               ViewGroup.LayoutParams.WRAP_CONTENT,
-              Gravity.CENTER_VERTICAL or Gravity.START,
+              Gravity.CENTER_VERTICAL or (if (prefersCenteredTitle) Gravity.CENTER_HORIZONTAL else Gravity.START),
             ),
           )
         }
@@ -607,11 +707,23 @@ private constructor(
           toolbar.title = ""
           toolbar.subtitle = null
           toolbar.addView(
-            buildTitleDropdownView(toolbar.context, palette, leadingTitle ?: ""),
+            buildTitleDropdownView(toolbar.context, palette, resolvedTitle),
             Toolbar.LayoutParams(
               ViewGroup.LayoutParams.WRAP_CONTENT,
               ViewGroup.LayoutParams.WRAP_CONTENT,
               Gravity.CENTER_VERTICAL or Gravity.START,
+            ),
+          )
+        }
+        prefersCenteredTitle && resolvedTitle.isNotEmpty() -> {
+          toolbar.title = ""
+          toolbar.subtitle = null
+          toolbar.addView(
+            buildCenteredTitleView(toolbar.context, palette, resolvedTitle, leadingSubtitle),
+            Toolbar.LayoutParams(
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              Gravity.CENTER,
             ),
           )
         }
@@ -629,6 +741,7 @@ private constructor(
     val filterCustomized = isFilterCustomized()
     val signature = buildString {
       append(iconTint).append('|').append(palette.headerBg).append('|')
+      append(palette.groupedCanvasBg).append('|').append(usesGroupedSurface).append('|')
       append(searchPlaceholder ?: "").append('|')
       append(filterCustomized).append('|')
       filters.forEach { append(it.id).append(':').append(it.on).append(',') }
@@ -704,7 +817,7 @@ private constructor(
         }
       }
     }
-    if (group.childCount > 0) {
+    if (group.actionCount > 0) {
       val item = menu.add(Menu.NONE, ID_GROUP, 0, "")
       item.actionView = group
       item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)

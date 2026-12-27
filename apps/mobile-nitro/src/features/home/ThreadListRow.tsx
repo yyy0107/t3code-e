@@ -114,6 +114,13 @@ import {
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
+import {
+  cardClipStyle,
+  cardWrapperLayout,
+  hasCardTrailingSeparator,
+  themeCardStyles,
+  type CardPosition,
+} from "./threadListCard.ts";
 
 // apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
 // text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
@@ -128,6 +135,12 @@ const CARD_CONTAINER_LAYOUT = {
   paddingTop: 10,
   paddingBottom: 10,
 } as const;
+const CARD_GROUPED_CONTAINER_LAYOUT = {
+  paddingLeft: 16,
+  paddingRight: 16,
+  paddingTop: 11,
+  paddingBottom: 11,
+} as const;
 const SLIM_CONTAINER_LAYOUT = {
   minHeight: 44,
   flexDirection: "row" as const,
@@ -138,18 +151,28 @@ const SLIM_CONTAINER_LAYOUT = {
   paddingTop: 8,
   paddingBottom: 8,
 };
+const SLIM_GROUPED_CONTAINER_LAYOUT = {
+  ...SLIM_CONTAINER_LAYOUT,
+  paddingLeft: 16,
+  paddingRight: 16,
+};
 // apps/mobile's sidebar pane (thread-list-row-appearance): rows are rounded cards inset 8 pt
 // from the column edges with 12 pt of their own padding, and no dividers.
-const SIDEBAR_ROW_RADIUS = Platform.OS === "android" ? 20 : 12;
+const SIDEBAR_ROW_RADIUS = 12;
 const SIDEBAR_ROW_LAYOUT = { marginLeft: 8, marginRight: 8 } as const;
 const SIDEBAR_CARD_CONTAINER_LAYOUT = {
   ...CARD_CONTAINER_LAYOUT,
   paddingLeft: 12,
   paddingRight: 12,
 };
-const GROUP_ROW_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
+const GROUP_ROW_MIN_HEIGHT = 44;
 const GROUP_CARD_CONTAINER_LAYOUT = {
   ...CARD_CONTAINER_LAYOUT,
+  minHeight: GROUP_ROW_MIN_HEIGHT,
+  justifyContent: "center" as const,
+};
+const GROUP_CARD_GROUPED_CONTAINER_LAYOUT = {
+  ...CARD_GROUPED_CONTAINER_LAYOUT,
   minHeight: GROUP_ROW_MIN_HEIGHT,
   justifyContent: "center" as const,
 };
@@ -165,6 +188,13 @@ const GROUP_RAIL_STROKE = 1;
 const GROUP_RAIL_SCREEN_LAYOUT = {
   position: "absolute" as const,
   left: CARD_CONTAINER_LAYOUT.paddingLeft + 6,
+  top: 0,
+  bottom: 0,
+  width: GROUP_RAIL_ELBOW_WIDTH,
+};
+const GROUP_RAIL_GROUPED_LAYOUT = {
+  position: "absolute" as const,
+  left: CARD_GROUPED_CONTAINER_LAYOUT.paddingLeft + 6,
   top: 0,
   bottom: 0,
   width: GROUP_RAIL_ELBOW_WIDTH,
@@ -208,22 +238,66 @@ const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
   paddingRight: 10.5,
 };
 const FOLDER_ROW_LAYOUT = {
-  ...SLIM_CONTAINER_LAYOUT,
-  minHeight: 38,
-  paddingTop: 6,
-  paddingBottom: 6,
-  paddingLeft: 48,
+  minHeight: 44,
+  flexDirection: "row" as const,
+  alignItems: "flex-start" as const,
+  gap: 10,
+  paddingLeft: 16,
+  paddingRight: 16,
+  paddingTop: 10,
+  paddingBottom: 10,
 } as const;
 const SIDEBAR_FOLDER_ROW_LAYOUT = {
   ...FOLDER_ROW_LAYOUT,
-  paddingLeft: 38.5,
+  minHeight: 40,
+  paddingLeft: 12,
   paddingRight: 10.5,
+  paddingTop: 8,
+  paddingBottom: 8,
+} as const;
+const FOLDER_LEADING_SLOT_LAYOUT = {
+  width: 22,
+  height: TITLE_LINE_HEIGHT,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+} as const;
+const FOLDER_TOP_LINE_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  minHeight: TITLE_LINE_HEIGHT,
+} as const;
+const FOLDER_DOT_LAYOUT = { width: 6, height: 6, flexShrink: 0 } as const;
+const FOLDER_TRAILING_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 5,
+  flexShrink: 0,
+} as const;
+const FOLDER_META_ROW_LAYOUT = {
+  marginTop: 3,
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 8,
+  minHeight: 16,
+} as const;
+const FOLDER_META_ITEM_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 4,
+  flexShrink: 1,
+} as const;
+const FOLDER_META_FIXED_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 4,
+  flexShrink: 0,
 } as const;
 const TOP_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
   gap: 8,
-  minHeight: TITLE_LINE_HEIGHT * 2,
+  minHeight: TITLE_LINE_HEIGHT,
 };
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
@@ -277,9 +351,12 @@ const SUB_ROW_FLUSH_LAYOUT = {
 };
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+const HISTORY_ICON_LAYOUT = { marginRight: 4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
+const CARD_DIVIDER_FOLDER_LAYOUT = { height: 1, marginLeft: 48 } as const;
+const CARD_DIVIDER_CARD_LAYOUT = { height: 1, marginLeft: 44 } as const;
+const CARD_DIVIDER_SLIM_LAYOUT = { height: 1, marginLeft: 16 } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
@@ -304,10 +381,10 @@ const SELECTION_ICON_CHECKBOX_LAYOUT = {
   justifyContent: "center" as const,
 };
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
-const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
+const OPACITY_DIM_STYLE = { opacity: 0.68 } as const;
 /** A row whose environment is checking in. */
-const OPACITY_SYNC_STYLE = { opacity: 0.76 } as const;
-const FADE_OPACITY = 0.55;
+const OPACITY_SYNC_STYLE = { opacity: 0.78 } as const;
+const FADE_OPACITY = 0.68;
 const SLIM_ICON_OPACITY = 0.4;
 const SLIM_WAKE_LAYOUT = {
   flexDirection: "row" as const,
@@ -561,6 +638,10 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
     { name: "pin", size: 11, color: tone.muted },
+    { name: "arrow.triangle.branch", size: 12, color: tone.tertiary },
+    { name: "folder", size: 12, color: tone.tertiary },
+    { name: "robot", size: 11, color: tone.tertiary },
+    { name: "cpu", size: 16, color: tone.tertiary },
     ...[theme.muted, theme.online, theme.closed, theme.merged].map((color) => ({
       name: "square.3.layers.3d",
       size: 12,
@@ -581,7 +662,7 @@ type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
 function threadCardStatus(
   thread: StatusThread,
   wokeAt: string | null,
-  { selected, syncing = false, multiSelected }: CardContext,
+  { selected, syncing = false }: CardContext,
 ) {
   const status = resolveThreadListRowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
@@ -596,6 +677,7 @@ function threadCardStatus(
   });
   return {
     status,
+    isUnread: isUnread && !syncing,
     showsWoke,
     entry:
       status === "working" && thread.goal?.status === "active"
@@ -610,17 +692,37 @@ function threadCardStatus(
         : resolveThreadWorkingStartedAt(thread),
     showsTimer: busy,
     recede,
-    muteTitle:
-      status === "ready" &&
-      recede &&
-      !multiSelected &&
-      !syncing &&
-      thread.titleRegeneration == null,
+    // Keep idle/read titles at full foreground contrast; weight & indicators differentiate unread/attention.
+    muteTitle: false,
     // The card dims while its thread is busy.
     fade: busy && !selected,
     // Busy rows already fade, and rows that ask for something stay clear.
     syncDimmed: syncing && status === "ready",
   };
+}
+
+function folderAttentionDotColor(
+  card: ReturnType<typeof threadCardStatus>,
+  theme: Theme,
+  tone: ThreadRowTone,
+): string | null {
+  if (card.showsWoke) return tone.status ?? theme.working;
+  switch (card.status) {
+    case "approval":
+    case "limited":
+      return tone.status ?? theme.warningForeground;
+    case "input":
+    case "action":
+      return tone.status ?? theme.input;
+    case "request":
+      return tone.status ?? theme.request;
+    case "failed":
+      return tone.status ?? theme.danger;
+    case "ready":
+      return card.isUnread ? (tone.status ?? theme.done) : null;
+    default:
+      return null;
+  }
 }
 
 function Duration(props: {
@@ -757,6 +859,8 @@ interface ThreadCardProps {
   readonly outline?: ThreadGroupRow | undefined;
   /** The card's colors on its surface; the screen's when omitted. */
   readonly tone?: ThreadRowTone;
+  /** Row background color so provider badge cutouts blend into grouped cards. */
+  readonly surfaceColor?: string | undefined;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
   readonly live?: ThreadCardLive;
   /** Replaces the project icon in place (multi-select checkbox without shifting titles). */
@@ -858,6 +962,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
+        surfaceColor: props.surfaceColor,
         environmentId: thread.environmentId,
         title: thread.title,
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
@@ -1092,7 +1197,7 @@ function defaultThreadCard(
           <Text
             fontSize={16}
             lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={card.recede ? "regular" : "medium"}
+            fontWeight={card.recede ? "regular" : "semibold"}
             color={card.muteTitle ? tone.muted : tone.foreground}
             numberOfLines={2}
             layout={CARD_TITLE_LAYOUT}
@@ -1152,105 +1257,111 @@ function defaultThreadCard(
           />
         </View>
       )}
-      <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
-        {error !== null ? (
-          <Text
-            fontSize={13}
-            color={error.color}
-            numberOfLines={1}
-            iosRenderer="core-text"
-            layout={FLEX_ONE_LAYOUT}
-            style={fadeStyle}
-          >
-            {error.text}
-          </Text>
-        ) : context.environmentLabel !== null ? (
-          <View layout={ENV_ROW_LAYOUT}>
-            {context.machine === undefined ? null : (
-              <Icon
-                name={MACHINE_SYMBOLS[context.machine]}
-                size={13}
-                color={tone.tertiary}
-                opacity={fadeOpacity}
-              />
-            )}
+      {error === null &&
+      context.environmentLabel === null &&
+      pr === null &&
+      provider === null ? null : (
+        <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
+          {error !== null ? (
             <Text
               fontSize={13}
-              color={tone.tertiary}
+              color={error.color}
               numberOfLines={1}
               iosRenderer="core-text"
-              layout={FLEX_SHRINK_ONE_LAYOUT}
+              layout={FLEX_ONE_LAYOUT}
               style={fadeStyle}
             >
-              {context.environmentLabel}
+              {error.text}
             </Text>
-          </View>
-        ) : (
-          <View layout={FLEX_ONE_LAYOUT} />
-        )}
-        <Pressable
-          isUserInteractionEnabled={pr !== null}
-          onPress={() => {
-            if (pr !== null) live.onOpenPullRequest(pr);
-          }}
-          layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
-        >
-          <Icon
-            name={pr === null ? "" : pr.icon}
-            size={pr === null ? 0 : 12}
-            color={pr === null ? theme.muted : prColor(theme, pr)}
-            opacity={fadeOpacity}
-          />
-          <Text
-            fontSize={13}
-            color={pr === null ? theme.muted : prColor(theme, pr)}
-            style={fadeStyle}
-          >
-            {pr === null ? "" : pr.label}
-          </Text>
-        </Pressable>
-        {provider === null ? null : (
-          <View layout={PROVIDER_CLUSTER_LAYOUT}>
-            {provider.historyProviders.map((entry, index) => (
-              <View
-                // Provider history can repeat a driver; recycle slots in place by position.
-                // oxlint-disable-next-line react/no-array-index-key
-                key={index}
-                layout={HISTORY_ICON_LAYOUT}
-              >
-                <ProviderIcon
-                  driver={entry.driver}
-                  iconUrl={entry.iconUrl}
-                  size={12}
-                  opacity={0.3 * fadeOpacity}
+          ) : context.environmentLabel !== null ? (
+            <View layout={ENV_ROW_LAYOUT}>
+              {context.machine === undefined ? null : (
+                <Icon
+                  name={MACHINE_SYMBOLS[context.machine]}
+                  size={13}
+                  color={tone.tertiary}
+                  opacity={fadeOpacity}
                 />
-              </View>
-            ))}
-            <ProviderInstanceIcon
-              driver={provider.instance.driverKind}
-              size={14}
-              iconUrl={provider.iconUrl}
-              displayName={provider.instance.displayName}
-              accentColor={provider.instance.accentColor}
-              showBadge={provider.instance.showBadge}
-              opacity={fadeOpacity}
-            />
-            {provider.nameLabel === null ? null : (
+              )}
               <Text
-                fontSize={12}
+                fontSize={13}
                 color={tone.tertiary}
                 numberOfLines={1}
                 iosRenderer="core-text"
-                ellipsizeMode="tail"
-                layout={PROVIDER_NAME_LAYOUT}
+                layout={FLEX_SHRINK_ONE_LAYOUT}
                 style={fadeStyle}
               >
-                {provider.nameLabel}
+                {context.environmentLabel}
               </Text>
-            )}
-          </View>
-        )}
-      </View>
+            </View>
+          ) : (
+            <View layout={FLEX_ONE_LAYOUT} />
+          )}
+          <Pressable
+            isUserInteractionEnabled={pr !== null}
+            onPress={() => {
+              if (pr !== null) live.onOpenPullRequest(pr);
+            }}
+            layout={pr === null ? COLLAPSED_LAYOUT : PR_PRESSABLE_LAYOUT}
+          >
+            <Icon
+              name={pr === null ? "" : pr.icon}
+              size={pr === null ? 0 : 12}
+              color={pr === null ? theme.muted : prColor(theme, pr)}
+              opacity={fadeOpacity}
+            />
+            <Text
+              fontSize={13}
+              color={pr === null ? theme.muted : prColor(theme, pr)}
+              style={fadeStyle}
+            >
+              {pr === null ? "" : pr.label}
+            </Text>
+          </Pressable>
+          {provider === null ? null : (
+            <View layout={PROVIDER_CLUSTER_LAYOUT}>
+              {provider.historyProviders.map((entry, index) => (
+                <View
+                  // Provider history can repeat a driver; recycle slots in place by position.
+                  // oxlint-disable-next-line react/no-array-index-key
+                  key={index}
+                  layout={HISTORY_ICON_LAYOUT}
+                >
+                  <ProviderIcon
+                    driver={entry.driver}
+                    iconUrl={entry.iconUrl}
+                    size={12}
+                    opacity={0.3 * fadeOpacity}
+                  />
+                </View>
+              ))}
+              <ProviderInstanceIcon
+                driver={provider.instance.driverKind}
+                size={14}
+                iconUrl={provider.iconUrl}
+                displayName={provider.instance.displayName}
+                accentColor={provider.instance.accentColor}
+                showBadge={provider.instance.showBadge}
+                opacity={fadeOpacity}
+                ringColor={props.surfaceColor}
+              />
+              {provider.nameLabel === null ? null : (
+                <Text
+                  fontSize={12}
+                  color={tone.tertiary}
+                  numberOfLines={1}
+                  iosRenderer="core-text"
+                  ellipsizeMode="tail"
+                  layout={PROVIDER_NAME_LAYOUT}
+                  style={fadeStyle}
+                >
+                  {provider.nameLabel}
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
+      )}
     </>
   );
 }
@@ -1262,6 +1373,7 @@ function ThreadGroupRail(props: {
   readonly end: boolean;
   readonly active: boolean;
   readonly sidebarPane: boolean;
+  readonly groupedCard?: boolean;
   readonly theme: Theme;
 }) {
   const { theme, sidebarPane, active, end } = props;
@@ -1274,7 +1386,13 @@ function ThreadGroupRail(props: {
   return (
     <View
       isUserInteractionEnabled={false}
-      layout={sidebarPane ? GROUP_RAIL_SIDEBAR_LAYOUT : GROUP_RAIL_SCREEN_LAYOUT}
+      layout={
+        sidebarPane
+          ? GROUP_RAIL_SIDEBAR_LAYOUT
+          : props.groupedCard === true
+            ? GROUP_RAIL_GROUPED_LAYOUT
+            : GROUP_RAIL_SCREEN_LAYOUT
+      }
       style={{ opacity }}
     >
       {end ? null : <View layout={GROUP_RAIL_CONTINUATION_LAYOUT} style={{ background: color }} />}
@@ -1293,11 +1411,15 @@ export interface ThreadRowData {
   readonly context: ThreadRowContext;
   /** The thread jump shortcut, while its modifier is held. */
   readonly jumpHint?: string | undefined;
+  readonly cardPosition?: CardPosition | undefined;
+  readonly cardTopGap?: boolean | undefined;
 }
 
 export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): boolean {
   return (
     left.jumpHint === right.jumpHint &&
+    left.cardPosition === right.cardPosition &&
+    left.cardTopGap === right.cardTopGap &&
     threadListRowsAreEqual(left.item, right.item) &&
     threadRowContextsEqual(left.context, right.context)
   );
@@ -1689,7 +1811,20 @@ function ThreadListRowView(props: ThreadRowData) {
     },
   };
   const sidebarPane = context.sidebarPane;
+  const cardPosition = sidebarPane ? undefined : props.cardPosition;
+  const cardStyles = themeCardStyles(theme);
   const rowSelected = context.selected || multiSelected;
+  const cardSurface = sidebarPane
+    ? rowSelected
+      ? theme.threadSelected
+      : theme.drawer
+    : cardPosition !== undefined
+      ? rowSelected
+        ? theme.splitSelection
+        : theme.listCard
+      : rowSelected
+        ? theme.splitSelection
+        : theme.screen;
   const tone = !sidebarPane
     ? rowStyles.screenTone
     : rowSelected
@@ -1698,6 +1833,19 @@ function ThreadListRowView(props: ThreadRowData) {
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
+  const folderProvider = inFolder ? threadCardProvider(thread, context) : null;
+  const folderFadeOpacity = folderCard?.fade ? FADE_OPACITY : 1;
+  const folderFadeStyle = folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
+  const folderError =
+    folderCard !== null ? threadCardError(thread, folderCard.status, theme, tone) : null;
+  const folderPr = inFolder ? threadPrBadge(thread) : null;
+  const folderIsWorktree = inFolder && !project?.isScratch && Boolean(thread.worktreePath?.trim());
+  const folderBranchLabel = inFolder
+    ? thread.branch || (folderIsWorktree ? m(msg("Detached HEAD")) : null)
+    : null;
+  const folderSubagents = inFolder ? (thread.runningSubagentCount ?? 0) : 0;
+  const folderAttentionDot =
+    folderCard !== null ? folderAttentionDotColor(folderCard, theme, tone) : null;
   const syncDimmed =
     context.syncing === true &&
     (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");
@@ -1716,23 +1864,36 @@ function ThreadListRowView(props: ThreadRowData) {
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
-    project !== null &&
-    (variant === "card"
-      ? !usesCustomLayout ||
-        (["top", "middle", "bottom"] as const).some((line) =>
-          context.rowLayout[line].some((token) => token.id === "projectIcon"),
-        )
-      : !inFolder);
+    (inFolder ||
+      (project !== null &&
+        (variant === "card"
+          ? !usesCustomLayout ||
+            (["top", "middle", "bottom"] as const).some((line) =>
+              context.rowLayout[line].some((token) => token.id === "projectIcon"),
+            )
+          : true)));
   const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
-      : GROUP_CARD_CONTAINER_LAYOUT
+      : cardPosition !== undefined
+        ? GROUP_CARD_GROUPED_CONTAINER_LAYOUT
+        : GROUP_CARD_CONTAINER_LAYOUT
     : variant === "card"
       ? sidebarPane
         ? SIDEBAR_CARD_CONTAINER_LAYOUT
-        : CARD_CONTAINER_LAYOUT
+        : cardPosition !== undefined
+          ? CARD_GROUPED_CONTAINER_LAYOUT
+          : CARD_CONTAINER_LAYOUT
       : null;
+  const folderHasMetaLine =
+    inFolder &&
+    (folderError !== null ||
+      folderBranchLabel !== null ||
+      folderPr !== null ||
+      showsSlimIssues ||
+      folderSubagents > 0 ||
+      context.environmentLabel !== null);
   const body =
     cardLayout !== null ? (
       grouped ? (
@@ -1746,6 +1907,7 @@ function ThreadListRowView(props: ThreadRowData) {
               timeLabel: item.timeLabel,
               context,
               tone,
+              surfaceColor: cardSurface,
               live,
               outline,
               workingIndicatorIconOnly,
@@ -1769,6 +1931,7 @@ function ThreadListRowView(props: ThreadRowData) {
             timeLabel: item.timeLabel,
             context,
             tone,
+            surfaceColor: cardSurface,
             live,
             workingIndicatorIconOnly,
             ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
@@ -1777,15 +1940,209 @@ function ThreadListRowView(props: ThreadRowData) {
           m,
         )
       )
+    ) : inFolder && folderCard !== null ? (
+      <View layout={sidebarPane ? SIDEBAR_FOLDER_ROW_LAYOUT : FOLDER_ROW_LAYOUT} style={syncStyle}>
+        <View layout={FOLDER_LEADING_SLOT_LAYOUT}>
+          {selectionMode ? (
+            selectionCheckbox
+          ) : folderProvider !== null ? (
+            <ProviderInstanceIcon
+              driver={folderProvider.instance.driverKind}
+              size={18}
+              iconUrl={folderProvider.iconUrl}
+              displayName={folderProvider.instance.displayName}
+              accentColor={folderProvider.instance.accentColor}
+              showBadge={folderProvider.instance.showBadge}
+              opacity={folderFadeOpacity}
+              ringColor={cardSurface}
+              compactCorner
+            />
+          ) : (
+            <Icon name="cpu" size={16} color={tone.tertiary} opacity={folderFadeOpacity} />
+          )}
+        </View>
+        <View layout={FLEX_ONE_LAYOUT}>
+          <View layout={FOLDER_TOP_LINE_LAYOUT}>
+            {folderAttentionDot === null ? null : (
+              <View
+                layout={FOLDER_DOT_LAYOUT}
+                style={{ background: folderAttentionDot, cornerRadius: 3 }}
+              />
+            )}
+            <View layout={FLEX_ONE_LAYOUT}>
+              {folderTitleParts === null ? (
+                <Text
+                  fontSize={15.5}
+                  lineHeight={TITLE_LINE_HEIGHT}
+                  fontWeight={folderCard.recede ? "regular" : "semibold"}
+                  color={tone.status ?? tone.foreground}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  iosRenderer="core-text"
+                  style={regenerating || folderCard.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+                >
+                  {thread.title}
+                </Text>
+              ) : (
+                <HighlightedTitle
+                  parts={folderTitleParts}
+                  color={tone.status ?? tone.foreground}
+                  style={regenerating || folderCard.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+                />
+              )}
+            </View>
+            <View layout={FOLDER_TRAILING_LAYOUT}>
+              {hostPressure === null ? null : (
+                <ThreadHostPressureIcon
+                  note={hostPressure}
+                  opacity={folderFadeOpacity}
+                  {...(tone.status === null ? {} : { color: tone.status })}
+                />
+              )}
+              {item.hasQueuedMessages ? (
+                <Icon
+                  name="tray.and.arrow.up"
+                  size={12}
+                  color={tone.muted}
+                  opacity={folderFadeOpacity}
+                />
+              ) : null}
+              {renderStatusControl({
+                card: folderCard,
+                environmentId: thread.environmentId,
+                timeLabel: item.timeLabel,
+                tone,
+                theme,
+                m,
+                onAcknowledgeWoke: live.onAcknowledgeWoke,
+                workingIndicatorIconOnly,
+              })}
+            </View>
+          </View>
+          {folderHasMetaLine ? (
+            <View layout={FOLDER_META_ROW_LAYOUT}>
+              {folderError !== null ? (
+                <Text
+                  fontSize={12.5}
+                  color={folderError.color}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  iosRenderer="core-text"
+                  layout={FLEX_ONE_LAYOUT}
+                  style={folderFadeStyle}
+                >
+                  {folderError.text}
+                </Text>
+              ) : (
+                <>
+                  {folderBranchLabel === null ? null : (
+                    <View layout={FOLDER_META_ITEM_LAYOUT}>
+                      <Icon
+                        name={folderIsWorktree ? "folder" : "arrow.triangle.branch"}
+                        size={12}
+                        color={tone.tertiary}
+                        opacity={folderFadeOpacity}
+                      />
+                      <Text
+                        fontSize={12.5}
+                        color={tone.tertiary}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        iosRenderer="core-text"
+                        layout={FLEX_SHRINK_ONE_LAYOUT}
+                        style={folderFadeStyle}
+                      >
+                        {folderBranchLabel}
+                      </Text>
+                    </View>
+                  )}
+                  {context.environmentLabel === null ? null : (
+                    <View layout={FOLDER_META_ITEM_LAYOUT}>
+                      {context.machine === undefined ? null : (
+                        <Icon
+                          name={MACHINE_SYMBOLS[context.machine]}
+                          size={12}
+                          color={tone.tertiary}
+                          opacity={folderFadeOpacity}
+                        />
+                      )}
+                      <Text
+                        fontSize={12.5}
+                        color={tone.tertiary}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        iosRenderer="core-text"
+                        layout={FLEX_SHRINK_ONE_LAYOUT}
+                        style={folderFadeStyle}
+                      >
+                        {context.environmentLabel}
+                      </Text>
+                    </View>
+                  )}
+                  {folderPr === null ? null : (
+                    <Pressable
+                      onPress={() => live.onOpenPullRequest(folderPr)}
+                      layout={FOLDER_META_FIXED_LAYOUT}
+                    >
+                      <Icon
+                        name={folderPr.icon}
+                        size={12}
+                        color={prColor(theme, folderPr)}
+                        opacity={folderFadeOpacity}
+                      />
+                      <Text
+                        fontSize={12.5}
+                        color={prColor(theme, folderPr)}
+                        style={folderFadeStyle}
+                      >
+                        {folderPr.label}
+                      </Text>
+                    </Pressable>
+                  )}
+                  {showsSlimIssues
+                    ? renderThreadRowToken(
+                        SLIM_ISSUES_TOKEN,
+                        slimIssuesContent(thread, openIssues, tone),
+                        theme,
+                      )
+                    : null}
+                  {folderSubagents > 0 ? (
+                    <View layout={FOLDER_META_FIXED_LAYOUT}>
+                      <Icon
+                        name="robot"
+                        size={11}
+                        color={tone.tertiary}
+                        opacity={folderFadeOpacity}
+                      />
+                      <Text fontSize={12.5} color={tone.tertiary} style={folderFadeStyle}>
+                        {String(folderSubagents)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </>
+              )}
+            </View>
+          ) : null}
+          {context.searchMatch === undefined ? null : (
+            <View layout={{ marginTop: 3 }}>
+              <SearchMatchExcerpt
+                match={context.searchMatch}
+                query={context.searchQuery}
+                fontSize={13}
+                tone={tone}
+                style={folderFadeStyle}
+              />
+            </View>
+          )}
+        </View>
+      </View>
     ) : (
       <View
         layout={
-          inFolder
-            ? sidebarPane
-              ? SIDEBAR_FOLDER_ROW_LAYOUT
-              : FOLDER_ROW_LAYOUT
-            : sidebarPane
-              ? SIDEBAR_SLIM_CONTAINER_LAYOUT
+          sidebarPane
+            ? SIDEBAR_SLIM_CONTAINER_LAYOUT
+            : cardPosition !== undefined
+              ? SLIM_GROUPED_CONTAINER_LAYOUT
               : SLIM_CONTAINER_LAYOUT
         }
         style={syncStyle}
@@ -1795,7 +2152,7 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || project === null || !showsSlimProjectIcon ? null : (
+            {project === null || !showsSlimProjectIcon ? null : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}
@@ -1814,25 +2171,22 @@ function ThreadListRowView(props: ThreadRowData) {
         <View layout={FLEX_ONE_LAYOUT}>
           {folderTitleParts === null ? (
             <Text
-              fontSize={16}
+              fontSize={15.5}
               lineHeight={TITLE_LINE_HEIGHT}
-              fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
+              fontWeight="regular"
+              color={tone.status ?? tone.muted}
               numberOfLines={1}
+              ellipsizeMode="tail"
               iosRenderer="core-text"
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+              style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             >
               {thread.title}
             </Text>
           ) : (
             <HighlightedTitle
               parts={folderTitleParts}
-              color={
-                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-              }
-              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+              color={tone.status ?? tone.muted}
+              style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             />
           )}
           {context.searchMatch === undefined ? null : (
@@ -1860,30 +2214,19 @@ function ThreadListRowView(props: ThreadRowData) {
         {item.hasQueuedMessages ? (
           <Icon name="tray.and.arrow.up" size={12} color={tone.muted} />
         ) : null}
-        {folderCard !== null ? (
-          renderStatusControl({
-            card: folderCard,
-            environmentId: thread.environmentId,
-            timeLabel: item.timeLabel,
-            tone,
-            theme,
-            m,
-            onAcknowledgeWoke: live.onAcknowledgeWoke,
-            workingIndicatorIconOnly,
-          })
-        ) : snoozedRow && item.snoozeWakeLabelText !== undefined ? (
+        {snoozedRow && item.snoozeWakeLabelText !== undefined ? (
           <View layout={SLIM_WAKE_LAYOUT}>
             <Icon
               name="alarm"
               size={12}
               color={tone.status === null ? theme.working : tone.muted}
             />
-            <Text fontSize={14} color={tone.status === null ? theme.working : tone.muted}>
+            <Text fontSize={13} color={tone.status === null ? theme.working : tone.muted}>
               {item.snoozeWakeLabelText}
             </Text>
           </View>
         ) : (
-          <Text fontSize={14} color={tone.tertiary}>
+          <Text fontSize={13} color={tone.tertiary}>
             {item.timeLabel}
           </Text>
         )}
@@ -1910,16 +2253,28 @@ function ThreadListRowView(props: ThreadRowData) {
     ? rowSelected
       ? rowStyles.sidebarSelectedBg
       : rowStyles.sidebarBg
-    : rowSelected
-      ? rowStyles.selectedBg
-      : rowStyles.screenBg;
+    : cardPosition !== undefined
+      ? rowSelected
+        ? cardStyles.selected[cardPosition]
+        : cardStyles.card[cardPosition]
+      : rowSelected
+        ? rowStyles.selectedBg
+        : rowStyles.screenBg;
+  const showCardDivider = cardPosition !== undefined && hasCardTrailingSeparator(cardPosition);
+  const dividerLayout = inFolder
+    ? CARD_DIVIDER_FOLDER_LAYOUT
+    : variant === "card"
+      ? CARD_DIVIDER_CARD_LAYOUT
+      : showsSlimProjectIcon && project !== null
+        ? CARD_DIVIDER_CARD_LAYOUT
+        : CARD_DIVIDER_SLIM_LAYOUT;
   const rowContent = (
     <>
       {outline?.color ? (
         <ThreadGroupTint
           color={outline.color}
           end={item.item.groupEnd === true}
-          inset={sidebarPane ? 0 : 8}
+          inset={sidebarPane || cardPosition !== undefined ? 0 : 8}
         />
       ) : null}
       {grouped ? (
@@ -1927,13 +2282,17 @@ function ThreadListRowView(props: ThreadRowData) {
           end={item.item.groupEnd === true}
           active={item.item.groupActive === true}
           sidebarPane={sidebarPane}
+          groupedCard={cardPosition !== undefined}
           theme={theme}
         />
       ) : null}
       {bodyWithSelection}
-      {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
-      item.showTrailingDivider &&
-      !sidebarPane ? (
+      {showCardDivider ? (
+        <View layout={dividerLayout} style={cardStyles.separatorBg} />
+      ) : ((variant === "card" && !grouped) || item.item.groupEnd === true) &&
+        item.showTrailingDivider &&
+        !sidebarPane &&
+        cardPosition === undefined ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
       {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
@@ -1941,7 +2300,14 @@ function ThreadListRowView(props: ThreadRowData) {
   );
   if (selectionMode) {
     return (
-      <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
+      <View
+        style={background}
+        {...(sidebarPane
+          ? { layout: SIDEBAR_ROW_LAYOUT }
+          : cardPosition !== undefined
+            ? { layout: cardWrapperLayout(props.cardTopGap) }
+            : {})}
+      >
         <View isUserInteractionEnabled={false}>{rowContent}</View>
         <MenuOverlay
           items={[]}
@@ -1970,10 +2336,12 @@ function ThreadListRowView(props: ThreadRowData) {
       hasActions={canSwipe}
       compact={variant !== "card"}
       resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${customButtons?.primary}:${customButtons?.secondary}`}
-      background={
-        sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
-      }
-      {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
+      background={cardSurface}
+      {...(sidebarPane
+        ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe }
+        : cardPosition !== undefined
+          ? { layout: cardWrapperLayout(props.cardTopGap), style: cardClipStyle(cardPosition) }
+          : {})}
       onAction={(id) => {
         // A full swipe slides the row offscreen. Only the triage actions remove it.
         return handleAction(id, shownPresets("swipe")) ?? Promise.resolve(false);
@@ -2142,7 +2510,7 @@ function threadRowMenu(input: {
     if (!input.canGroupThreads) return [];
     const joinable = input.threadGroups.filter((group) => group.id !== thread.group?.id);
     const grouped = thread.group != null;
-    if (grouped && Platform.OS === "ios") {
+    if (grouped) {
       return [
         {
           id: "group-menu",
@@ -2176,7 +2544,7 @@ function threadRowMenu(input: {
         : []),
     ];
   })();
-  const groupsUnderMore = Platform.OS === "ios";
+  const groupsUnderMore = true;
   const organizeBase: RowMenuAction[] = [
     ...(groupsUnderMore ? [] : groupMenuItems),
     ...(input.canMoveWorkspace

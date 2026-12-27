@@ -592,6 +592,8 @@ describe("project folder pagination", () => {
       nextVisibleLimit: 10,
     });
     const rows1 = buildThreadListRowItems({ ...layout1, pendingTasks: [] });
+    const folder1 = rows1.find((row) => row.type === "list-project-folder");
+    expect(folder1).toMatchObject({ totalCount: 12, hiddenCount: 7 });
     const more1 = rows1.find((row) => row.type === "list-project-folder-more");
     expect(more1).toMatchObject({ hiddenCount: 7, nextVisibleLimit: 10 });
 
@@ -611,6 +613,56 @@ describe("project folder pagination", () => {
     const more2 = rows2.find((row) => row.type === "list-project-folder-more");
     expect(more2).toMatchObject({ hiddenCount: 2, nextVisibleLimit: 15 });
     expect(threadListRowsAreEqual(more1!, more2!)).toBe(false);
+  });
+
+  it("sorts project-folder threads by latest activity to match displayed row timestamps", () => {
+    const earlierSendLaterActivity = {
+      ...active!,
+      id: ThreadId.make("earlier-send-newer-reply"),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-06-01T00:10:00.000Z",
+      latestUserMessageAt: "2026-06-01T00:10:00.000Z",
+      updatedAt: "2026-06-01T00:25:00.000Z",
+      latestRun: {
+        ...working!.latestRun!,
+        status: "completed" as const,
+        requestedAt: "2026-06-01T00:10:00.000Z",
+        startedAt: "2026-06-01T00:10:01.000Z",
+        completedAt: "2026-06-01T00:25:00.000Z",
+        errorMessage: null,
+      },
+    };
+    const newerSendEarlierActivity = {
+      ...active!,
+      id: ThreadId.make("newer-send-older-reply"),
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-06-01T00:20:00.000Z",
+      latestUserMessageAt: "2026-06-01T00:20:00.000Z",
+      updatedAt: "2026-06-01T00:20:00.000Z",
+      latestRun: null,
+    };
+    const layout = buildThreadListItems({
+      threads: [newerSendEarlierActivity, earlierSendLaterActivity],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [
+          {
+            key: "proj-a",
+            memberProjectRefs: [
+              { environmentId: active!.environmentId, projectId: active!.projectId },
+            ],
+          },
+        ],
+        collapsedKeys: new Set(),
+        visibleLimitByKey: new Map(),
+      },
+    });
+    expect(layout.items.map((item) => item.thread.id)).toEqual([
+      "earlier-send-newer-reply",
+      "newer-send-older-reply",
+    ]);
   });
 });
 

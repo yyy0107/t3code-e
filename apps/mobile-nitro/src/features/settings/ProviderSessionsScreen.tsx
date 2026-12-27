@@ -12,7 +12,6 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 import { type ReactNode, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
@@ -152,7 +151,7 @@ function SessionList(props: {
     if (reason !== null) void showReason(m(msg("Could not delete ACP session")), reason);
   };
   const open = (threadId: ThreadId) => openAppLink({ kind: "thread", environmentId, threadId });
-  const cardRadius = Platform.OS === "android" ? 28 : 24;
+  const cardRadius = 24;
   const hasEmpty = sessions.length === 0 && (problem === null || loaded);
   const showProblem = problem !== null;
   const totalCardRows =

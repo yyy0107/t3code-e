@@ -77,19 +77,9 @@ function BrowserBar(
       {props.canGoBack ? (
         <RoundButton icon="chevron.left" ink={ink} scheme={scheme} onPress={props.onBack} />
       ) : null}
-      <LiquidGlassView
-        interactive
-        colorScheme={scheme}
-        style={{
-          cornerRadius: FIELD_HEIGHT / 2,
-          ...(Platform.OS === "android"
-            ? {
-                background: themeColorWithAlpha(ink, scheme === "dark" ? 0.1 : 0.06),
-                borderWidth: 1,
-                borderColor: themeColorWithAlpha(ink, scheme === "dark" ? 0.14 : 0.1),
-              }
-            : {}),
-        }}
+      <BrowserGlassPill
+        cornerRadius={FIELD_HEIGHT / 2}
+        scheme={scheme}
         layout={{
           flex: 1,
           minWidth: 0,
@@ -142,9 +132,50 @@ function BrowserBar(
             color={themeColorWithAlpha(ink, props.editable ? 0.85 : 0.35)}
           />
         </Pressable>
-      </LiquidGlassView>
+      </BrowserGlassPill>
       {props.trailing}
     </View>
+  );
+}
+
+function BrowserGlassPill(props: {
+  readonly cornerRadius: number;
+  readonly scheme: "light" | "dark";
+  readonly layout: React.ComponentProps<typeof View>["layout"];
+  readonly children: ReactNode;
+}) {
+  if (Platform.OS === "android") {
+    const dark = props.scheme === "dark";
+    return (
+      <View
+        layout={{ ...props.layout, borderWidth: 1 }}
+        style={{
+          cornerRadius: props.cornerRadius,
+          background: {
+            type: "linear-gradient",
+            colors: dark
+              ? ["rgba(50, 50, 56, 0.88)", "rgba(32, 32, 38, 0.82)"]
+              : ["rgba(255, 255, 255, 0.90)", "rgba(242, 242, 247, 0.84)"],
+            locations: [0, 1],
+            start: { x: 0.5, y: 0 },
+            end: { x: 0.5, y: 1 },
+          },
+          borderColor: dark ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.85)",
+        }}
+      >
+        {props.children}
+      </View>
+    );
+  }
+  return (
+    <LiquidGlassView
+      interactive
+      colorScheme={props.scheme}
+      style={{ cornerRadius: props.cornerRadius }}
+      layout={props.layout}
+    >
+      {props.children}
+    </LiquidGlassView>
   );
 }
 
@@ -157,19 +188,9 @@ export function RoundButton(props: {
   readonly children?: ReactNode;
 }) {
   const content = (
-    <LiquidGlassView
-      interactive
-      colorScheme={props.scheme}
-      style={{
-        cornerRadius: ROUND_BUTTON / 2,
-        ...(Platform.OS === "android"
-          ? {
-              background: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.1 : 0.06),
-              borderWidth: 1,
-              borderColor: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.14 : 0.1),
-            }
-          : {}),
-      }}
+    <BrowserGlassPill
+      cornerRadius={ROUND_BUTTON / 2}
+      scheme={props.scheme}
       layout={{
         width: ROUND_BUTTON,
         height: ROUND_BUTTON,
@@ -179,7 +200,7 @@ export function RoundButton(props: {
     >
       <Icon name={props.icon} size={17} color={props.ink} />
       {props.children}
-    </LiquidGlassView>
+    </BrowserGlassPill>
   );
   return props.onPress ? <Pressable onPress={props.onPress}>{content}</Pressable> : content;
 }

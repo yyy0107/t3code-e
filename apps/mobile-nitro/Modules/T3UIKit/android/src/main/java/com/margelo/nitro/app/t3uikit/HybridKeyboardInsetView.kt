@@ -23,6 +23,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import com.margelo.nitro.navigation.AndroidNavigationChrome
+import com.margelo.nitro.navigation.LiquidGlassSurface
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.EndAnchoredList
 import com.margelo.nitro.renderer.HybridListView
@@ -90,6 +91,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   }
   private val chromeListener: () -> Unit = {
     topEdgeBlurView.refreshTheme()
+    styleScrollToEndButton()
   }
   private val childLayoutListener =
     View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
@@ -151,28 +153,49 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     )
   }
 
-  private fun makeScrollToEndButton(context: Context): ImageButton {
-    val isDark =
-      (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-        Configuration.UI_MODE_NIGHT_YES
-    val bg = GradientDrawable().apply {
-      shape = GradientDrawable.OVAL
-      setColor(if (isDark) 0xFF1F1F23.toInt() else 0xFFFFFFFF.toInt())
-      setStroke((1 * density).roundToInt().coerceAtLeast(1), if (isDark) 0xFF3F3F46.toInt() else 0xFFE4E4E7.toInt())
+  private fun styleScrollToEndButton() {
+    val palette = AndroidNavigationChrome.paletteFor(context)
+    val glass = LiquidGlassSurface.GlassDrawable(
+      dark = palette.dark,
+      density = density,
+      cornerRadiusPx = scrollToEndSizePx / 2f,
+    )
+    scrollToEndButton.background = glass
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      val shadowColor = if (palette.dark) 0x77000000 else 0x29000000
+      scrollToEndButton.outlineAmbientShadowColor = shadowColor
+      scrollToEndButton.outlineSpotShadowColor = shadowColor
     }
+    val iconRes = context.resources.getIdentifier("ic_t3_chevron_down", "drawable", context.packageName)
+      .takeIf { it != 0 }
+      ?: context.resources.getIdentifier("ic_t3_arrow_down", "drawable", context.packageName)
+    if (iconRes != 0) {
+      val drawable = context.resources.getDrawable(iconRes, context.theme)?.mutate()
+      drawable?.setTint(palette.headerFg)
+      scrollToEndButton.setImageDrawable(drawable)
+    }
+    scrollToEndButton.setOnTouchListener { v, event ->
+      when (event.actionMasked) {
+        android.view.MotionEvent.ACTION_DOWN -> {
+          glass.pressedFraction = 1f
+          v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(90L).start()
+        }
+        android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+          glass.pressedFraction = 0f
+          v.animate().scaleX(1f).scaleY(1f).setDuration(180L).start()
+        }
+      }
+      false
+    }
+  }
+
+  private fun makeScrollToEndButton(context: Context): ImageButton {
     return ImageButton(context).apply {
-      background = bg
       scaleType = ImageView.ScaleType.CENTER_INSIDE
       elevation = 6f * density
       alpha = 0f
       visibility = View.GONE
       contentDescription = "Scroll to bottom"
-      val iconRes = context.resources.getIdentifier("ic_t3_arrow_down", "drawable", context.packageName)
-      if (iconRes != 0) {
-        val drawable = context.resources.getDrawable(iconRes, context.theme)?.mutate()
-        drawable?.setTint(if (isDark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt())
-        setImageDrawable(drawable)
-      }
     }
   }
 
@@ -423,6 +446,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     super.onAttachedToWindow()
     AndroidNavigationChrome.addListener(chromeListener)
     topEdgeBlurView.refreshTheme()
+    styleScrollToEndButton()
     syncScrollListener()
     ViewCompat.requestApplyInsets(this)
     post { applyInsetsToChildren() }

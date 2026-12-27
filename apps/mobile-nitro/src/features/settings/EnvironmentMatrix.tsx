@@ -12,7 +12,6 @@ import {
 } from "@t3tools/client-runtime/environment-matrix";
 import type { ProviderNote } from "@t3tools/client-runtime/providers-matrix";
 import { msg, type Msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 import type { ReactNode } from "react";
 
@@ -44,10 +43,7 @@ export interface MatrixNote {
 function useCardWidth(): number {
   const { width } = useScreenSize();
   const insets = useSafeArea("left", "right");
-  return Math.max(
-    0,
-    width - insets.left - insets.right - 2 * (Platform.OS === "ios" ? rem(1.25) : 16),
-  );
+  return Math.max(0, width - insets.left - insets.right - 2 * rem(1.25));
 }
 
 /**

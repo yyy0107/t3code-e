@@ -423,6 +423,9 @@ export function openAppLink(link: AppLink): void {
     case "git-graph":
       if (hasTab("GitGraphTab")) {
         container.navigate("Tabs", { screen: "GitGraphTab" });
+      } else if (hasTab("PullRequests")) {
+        selectForgeList("gitGraph");
+        container.navigate("Tabs", { screen: "PullRequests" });
       } else {
         showDetailInTab(
           "SettingsTab",

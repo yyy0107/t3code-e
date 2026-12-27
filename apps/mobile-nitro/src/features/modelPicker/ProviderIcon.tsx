@@ -215,10 +215,34 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly accentColor?: string | undefined;
   readonly showBadge: boolean;
   readonly opacity?: number;
+  /** Surface color behind the badge ring so the cutout matches grouped cards and sidebars. */
+  readonly ringColor?: string | undefined;
+  /** Anchors the initials badge at the icon's bottom-right corner inside a fixed-width slot. */
+  readonly compactCorner?: boolean;
 }) {
   const theme = useTheme();
   const isDarkMode = theme.appearance === "dark";
+  const ringColor = props.ringColor ?? theme.screen;
   if (!props.showBadge) {
+    if (props.compactCorner === true) {
+      return (
+        <View
+          layout={{
+            width: props.size + 4,
+            height: props.size + 4,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <ProviderIcon
+            driver={props.driver}
+            size={props.size}
+            iconUrl={props.iconUrl}
+            opacity={props.opacity}
+          />
+        </View>
+      );
+    }
     return (
       <ProviderIcon
         driver={props.driver}
@@ -231,6 +255,63 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const tab = providerInstanceTabMetrics(props.size);
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
+  const badgeBackground = accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7");
+  const badgeForeground = accentColor
+    ? providerAccentForegroundColor(accentColor)
+    : isDarkMode
+      ? "#ffffff"
+      : "#171717";
+  if (props.compactCorner === true) {
+    const cornerHeight = 11;
+    const cornerRing = 1.5;
+    return (
+      <View
+        layout={{
+          width: props.size + 4,
+          height: props.size + 4,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <ProviderIcon
+          driver={props.driver}
+          size={props.size}
+          iconUrl={props.iconUrl}
+          opacity={props.opacity}
+        />
+        <View
+          layout={{
+            position: "absolute",
+            right: -4,
+            bottom: -3,
+            height: cornerHeight + cornerRing * 2,
+            paddingLeft: 2.5,
+            paddingRight: 2.5,
+            borderWidth: cornerRing,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          style={{
+            background: badgeBackground,
+            borderColor: ringColor,
+            cornerRadius: 4 + cornerRing,
+            ...(badgeDim ? { opacity: props.opacity } : {}),
+          }}
+        >
+          <Text
+            fontSize={8}
+            lineHeight={cornerHeight}
+            fontWeight="bold"
+            color={badgeForeground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
+            {providerInstanceInitials(props.displayName)}
+          </Text>
+        </View>
+      </View>
+    );
+  }
   return (
     <View layout={{ flexDirection: "row", alignItems: "flex-end" }}>
       <ProviderIcon
@@ -245,14 +326,14 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           paddingLeft: tab.paddingHorizontal,
           paddingRight: tab.paddingHorizontal,
           borderWidth: tab.ring,
-          marginLeft: -tab.overlap,
-          marginBottom: -tab.drop,
+          marginLeft: props.size <= 16 ? 1 : -tab.overlap + 2,
+          marginBottom: -2,
           alignItems: "center",
           justifyContent: "center",
         }}
         style={{
-          background: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
-          borderColor: theme.screen,
+          background: badgeBackground,
+          borderColor: ringColor,
           cornerRadius: tab.borderRadius + tab.ring,
           ...(badgeDim ? { opacity: props.opacity } : {}),
         }}
@@ -261,13 +342,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           fontSize={tab.fontSize}
           lineHeight={tab.height}
           fontWeight="bold"
-          color={
-            accentColor
-              ? providerAccentForegroundColor(accentColor)
-              : isDarkMode
-                ? "#ffffff"
-                : "#171717"
-          }
+          color={badgeForeground}
           numberOfLines={1}
           iosRenderer="label"
         >

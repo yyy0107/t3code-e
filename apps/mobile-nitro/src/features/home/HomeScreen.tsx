@@ -159,7 +159,6 @@ import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
   type FilterGroup,
   filterGroup,
-  filterMenu,
   NavigationBar,
   useSearchField,
 } from "../../ui/NavigationBar.tsx";
@@ -188,6 +187,7 @@ import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
   ListEmptyCard,
+  PinnedSectionHeader,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
   SHELF_MIN_HEIGHT,
@@ -195,6 +195,7 @@ import {
   ShowMoreRow,
   ThreadGroupHeader,
 } from "./ThreadListParts.tsx";
+import type { CardPosition } from "./threadListCard.ts";
 import {
   rememberActiveThreadSearch,
   rememberThreadSearch,
@@ -222,7 +223,12 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
-  group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
+  pinnedHeader: { readonly count: number; readonly sidebarPane: boolean };
+  group: Parameters<typeof ThreadGroupHeader>[0] & {
+    readonly sidebarPane: boolean;
+    readonly cardPosition?: CardPosition | undefined;
+    readonly cardTopGap?: boolean | undefined;
+  };
   thread: ThreadRowData;
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
@@ -234,22 +240,34 @@ type Rows = {
     readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
     readonly sidebarPane: boolean;
     readonly jumpHint: string | undefined;
+    readonly cardPosition?: CardPosition | undefined;
+    readonly cardTopGap?: boolean | undefined;
   };
   projectFolder: {
     readonly scope: HomeProjectScope;
     readonly collapsed: boolean;
+    readonly totalCount: number;
     readonly hiddenCount: number;
     readonly dot: ProjectFolderDot | null;
     readonly newThreadProjectKey?: string;
+    readonly isFilteredToProject: boolean;
+    readonly canCollapseAll: boolean;
+    readonly canExpandAll: boolean;
     readonly sidebarPane: boolean;
+    readonly cardPosition?: CardPosition | undefined;
+    readonly cardTopGap?: boolean | undefined;
     readonly onToggle: () => void;
     readonly onNewThread?: () => void;
+    readonly onFilterProject: () => void;
+    readonly onCollapseAll: () => void;
+    readonly onExpandAll: () => void;
   };
   projectFolderMore: {
     readonly hiddenCount: number;
     readonly nextVisibleLimit: number;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
+    readonly cardPosition?: CardPosition | undefined;
   };
   shelf: {
     readonly kind: ShelfKind;
@@ -257,12 +275,15 @@ type Rows = {
     readonly expanded: boolean;
     readonly onToggle: () => void;
     readonly sidebarPane: boolean;
+    readonly cardPosition?: CardPosition | undefined;
+    readonly cardTopGap?: boolean | undefined;
   };
   showMore: {
     readonly hiddenCount: number;
     readonly state: "loading" | "failed" | undefined;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
+    readonly cardPosition?: CardPosition | undefined;
   };
   empty: { readonly title: string; readonly detail: string };
 };
@@ -277,7 +298,10 @@ const SHELF_PREFERENCE = {
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
-  chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
+  chips: ({ item }) => <MenuChips groups={item.data.groups} inset={16} />,
+  pinnedHeader: ({ item }) => (
+    <PinnedSectionHeader count={item.data.count} sidebarPane={item.data.sidebarPane} />
+  ),
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
@@ -291,6 +315,8 @@ const chatRenderers: ListRenderers<Rows> = {
       projectIconFallbacks={item.data.projectIconFallbacks}
       sidebarPane={item.data.sidebarPane}
       jumpHint={item.data.jumpHint}
+      cardPosition={item.data.cardPosition}
+      cardTopGap={item.data.cardTopGap}
     />
   ),
   projectFolder: ({ item }) => {
@@ -305,6 +331,8 @@ const chatRenderers: ListRenderers<Rows> = {
       expanded={item.data.expanded}
       onToggle={item.data.onToggle}
       sidebarPane={item.data.sidebarPane}
+      cardPosition={item.data.cardPosition}
+      cardTopGap={item.data.cardTopGap}
     />
   ),
   showMore: ({ item }) => (
@@ -313,6 +341,7 @@ const chatRenderers: ListRenderers<Rows> = {
       state={item.data.state}
       onPress={item.data.onPress}
       sidebarPane={item.data.sidebarPane}
+      cardPosition={item.data.cardPosition}
     />
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
@@ -368,6 +397,7 @@ function measureChatRows(
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
     chips: measured("chips"),
+    pinnedHeader: measured("pinnedHeader"),
     group: measured("group"),
     thread: measured("thread"),
     threadGroup: measured("threadGroup"),
@@ -403,6 +433,8 @@ function threadRowCellType(
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
   chips: (left, right) => left.key === right.key,
+  pinnedHeader: (left, right) =>
+    left.data.count === right.data.count && left.data.sidebarPane === right.data.sidebarPane,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
@@ -412,7 +444,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.canSnooze === right.data.canSnooze &&
     left.data.snoozePresetSettings === right.data.snoozePresetSettings &&
     left.data.newThreadDestinations === right.data.newThreadDestinations &&
-    left.data.sidebarPane === right.data.sidebarPane,
+    left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.cardPosition === right.data.cardPosition &&
+    left.data.cardTopGap === right.data.cardTopGap,
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
   threadSlim: sameThreadRow,
@@ -423,6 +457,8 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.environmentLabel === right.data.environmentLabel &&
     left.data.machine === right.data.machine &&
     left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.cardPosition === right.data.cardPosition &&
+    left.data.cardTopGap === right.data.cardTopGap &&
     sameProjects(left.data.projectIconFallbacks, right.data.projectIconFallbacks),
   projectFolder: (left, right) =>
     left.data.scope.key === right.data.scope.key &&
@@ -430,22 +466,32 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.scope.representative === right.data.scope.representative &&
     sameProjects(left.data.scope.projects, right.data.scope.projects) &&
     left.data.collapsed === right.data.collapsed &&
+    left.data.totalCount === right.data.totalCount &&
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.dot === right.data.dot &&
     left.data.newThreadProjectKey === right.data.newThreadProjectKey &&
-    left.data.sidebarPane === right.data.sidebarPane,
+    left.data.isFilteredToProject === right.data.isFilteredToProject &&
+    left.data.canCollapseAll === right.data.canCollapseAll &&
+    left.data.canExpandAll === right.data.canExpandAll &&
+    left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.cardPosition === right.data.cardPosition &&
+    left.data.cardTopGap === right.data.cardTopGap,
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.nextVisibleLimit === right.data.nextVisibleLimit &&
-    left.data.sidebarPane === right.data.sidebarPane,
+    left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.cardPosition === right.data.cardPosition,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
     left.data.expanded === right.data.expanded &&
-    left.data.sidebarPane === right.data.sidebarPane,
+    left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.cardPosition === right.data.cardPosition &&
+    left.data.cardTopGap === right.data.cardTopGap,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.state === right.data.state &&
-    left.data.sidebarPane === right.data.sidebarPane,
+    left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.cardPosition === right.data.cardPosition,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
 };
@@ -1253,24 +1299,29 @@ function ChatsContent() {
   }, [visibleKeys]);
 
   const hasVisibleThreads = visibleThreads.length > 0;
+  const hasActiveFilters = environmentFilter !== "all" || projectFilter !== "all";
+  const showEnvironmentLabel = environmentCount > 1 && environmentFilter === "all";
+  const resetFilters = useCallback(
+    () => saveFilters({ environmentId: null, projectKey: null }),
+    [saveFilters],
+  );
   const { rowChips, rowChipsKey } = useMemo(() => {
-    const groups: ReadonlyArray<FilterGroup | ChipButton> = hasVisibleThreads
+    const groups: ReadonlyArray<FilterGroup | ChipButton> = hasActiveFilters
       ? [
           ...listChips,
           {
-            id: "select-threads",
-            label: m(msg({ context: "verb, enters multi-select mode for threads" })`Select`),
-            icon: "checkmark.circle",
-            active: selectionMode,
-            onPress: selectionMode ? cancelSelection : () => startMultiSelect(),
+            id: "reset-filters",
+            label: m(msg({ context: "verb, clears active thread list filters" })`Reset`),
+            dismisses: true,
+            onPress: resetFilters,
           },
         ]
       : listChips;
     return {
       rowChips: groups,
-      rowChipsKey: `${chipsKey}:select=${hasVisibleThreads ? (selectionMode ? "on" : "off") : "none"}`,
+      rowChipsKey: `${chipsKey}:reset=${hasActiveFilters ? "on" : "off"}`,
     };
-  }, [listChips, chipsKey, hasVisibleThreads, m, selectionMode, cancelSelection, startMultiSelect]);
+  }, [listChips, chipsKey, hasActiveFilters, m, resetFilters]);
 
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -1309,9 +1360,10 @@ function ChatsContent() {
         projectIconFallbacks: projectIconFallbacksByKey.get(projectKey),
         canOperate: operate?.canOperate ?? false,
         operateDenied: operate?.denied ?? false,
-        // Only rows from several environments name theirs.
-        environmentLabel:
-          environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
+        // Only rows from several environments name theirs, and not when narrowed to one host.
+        environmentLabel: showEnvironmentLabel
+          ? (labelByEnvironmentId.get(environmentId) ?? null)
+          : null,
         machine: listEnvironments.machineByEnvironmentId.get(environmentId),
         providers: listEnvironments.providersByEnvironmentId.get(environmentId),
         providerInstance: resolveProviderInstance(thread),
@@ -1346,7 +1398,7 @@ function ChatsContent() {
       projectDisplayNameByKey,
       projectIconFallbacksByKey,
       operateScopes,
-      environmentCount,
+      showEnvironmentLabel,
       labelByEnvironmentId,
       listEnvironments,
       resolveProviderInstance,
@@ -1385,6 +1437,39 @@ function ChatsContent() {
     }
     void savePreferences({ threadListCollapsedProjectFolders: [...next] });
   }, []);
+  const allFolderKeys = useMemo(
+    () => (layout.projectFolders ?? []).map((folder) => folder.key),
+    [layout.projectFolders],
+  );
+  const canCollapseAllFolders = useMemo(
+    () => allFolderKeys.some((key) => !collapsedProjectFolderKeys.has(key)),
+    [allFolderKeys, collapsedProjectFolderKeys],
+  );
+  const canExpandAllFolders = useMemo(
+    () => allFolderKeys.some((key) => collapsedProjectFolderKeys.has(key)),
+    [allFolderKeys, collapsedProjectFolderKeys],
+  );
+  const collapseAllProjectFolders = useCallback(() => {
+    if (allFolderKeys.length === 0) return;
+    const next = new Set(readPreferences().threadListCollapsedProjectFolders);
+    for (const key of allFolderKeys) next.add(key);
+    setFolderVisibleLimitByKey(new Map());
+    void savePreferences({ threadListCollapsedProjectFolders: [...next] });
+  }, [allFolderKeys]);
+  const expandAllProjectFolders = useCallback(() => {
+    if (allFolderKeys.length === 0) return;
+    const expandedSet = new Set(allFolderKeys);
+    const next = readPreferences().threadListCollapsedProjectFolders.filter(
+      (key) => !expandedSet.has(key),
+    );
+    void savePreferences({ threadListCollapsedProjectFolders: next });
+  }, [allFolderKeys]);
+  const toggleFilterProjectFolder = useCallback(
+    (folderKey: string) => {
+      saveFilters({ projectKey: projectFilter === folderKey ? null : folderKey });
+    },
+    [projectFilter, saveFilters],
+  );
   const toggleThreadGroup = useCallback((heading: ThreadListGroupHeading) => {
     void savePreferences({
       threadListToggledGroups: toggleThreadGroupCollapse(
@@ -1523,13 +1608,36 @@ function ChatsContent() {
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
 
+  // Track which threads belong to Pinned or Working shelves for exact grouped card boundaries.
+  const { pinnedThreadSet, workingThreadSet } = useMemo(() => {
+    const snoozedStart =
+      layout.snoozedShelfHeaderIndex ?? layout.settledShelfHeaderIndex ?? layout.items.length;
+    const workingStart = layout.workingShelfHeaderIndex;
+    const activeEnd = workingStart ?? snoozedStart;
+    let pinnedEnd = 0;
+    while (pinnedEnd < activeEnd && layout.items[pinnedEnd]?.pinned) {
+      pinnedEnd += 1;
+    }
+    return {
+      pinnedThreadSet: new Set(layout.items.slice(0, pinnedEnd).map((entry) => entry.thread)),
+      workingThreadSet:
+        workingStart === null
+          ? new Set<EnvironmentThreadShell>()
+          : new Set(layout.items.slice(workingStart, snoozedStart).map((entry) => entry.thread)),
+    };
+  }, [
+    layout.items,
+    layout.workingShelfHeaderIndex,
+    layout.snoozedShelfHeaderIndex,
+    layout.settledShelfHeaderIndex,
+  ]);
+
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
   // hands rows known at mount to the list in the commit that mounts it; the list applies them in
   // a microtask, so they draw in the same frame instead of a scheduler turn later.
   useLayoutEffect(() => {
     if (!focused || !hasAnyThreads) return;
-    // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
-    const shownChips = Platform.OS === "android" ? [] : rowChips;
+    const shownChips = rowChips;
     const chips =
       environmentCount > 0 && shownChips.length > 0
         ? [
@@ -1540,12 +1648,45 @@ function ChatsContent() {
             },
           ]
         : [];
-    const listRows: ListItem<Rows>[] = [];
+    const groupedEntries: Array<{
+      readonly sectionId: string | null;
+      readonly row: ListItem<Rows>;
+    }> = [];
     let includesThread = false;
+    let currentFolderSection: string | null = null;
+    let pinnedHeaderInserted = false;
+    const pinnedCount = searching ? 0 : pinnedThreadSet.size;
+    const pushGrouped = (sectionId: string | null, row: ListItem<Rows>) => {
+      groupedEntries.push({ sectionId: inSidebar ? null : sectionId, row });
+    };
+    const ensurePinnedHeader = () => {
+      if (pinnedHeaderInserted || pinnedCount === 0 || searching) return;
+      pinnedHeaderInserted = true;
+      pushGrouped(null, {
+        type: "pinnedHeader",
+        key: "pinned-header",
+        data: { count: pinnedCount, sidebarPane: inSidebar },
+      });
+    };
     for (const entry of items) {
       if (entry.type === "list-thread") {
         includesThread = true;
-        listRows.push({
+        const isPinnedRow = !searching && pinnedThreadSet.has(entry.item.thread);
+        if (isPinnedRow) ensurePinnedHeader();
+        const sectionId = searching
+          ? "search"
+          : isPinnedRow
+            ? "pinned"
+            : entry.item.variant === "folder"
+              ? (currentFolderSection ?? "active")
+              : workingThreadSet.has(entry.item.thread)
+                ? "shelf:working"
+                : entry.item.snoozed
+                  ? "shelf:snoozed"
+                  : entry.item.variant === "slim"
+                    ? "shelf:settled"
+                    : "active";
+        pushGrouped(sectionId, {
           type: threadRowCellType(entry.item),
           key: entry.key,
           data: {
@@ -1555,7 +1696,19 @@ function ChatsContent() {
           },
         });
       } else if (entry.type === "list-group") {
-        listRows.push({
+        if (entry.heading.section === "pinned") ensurePinnedHeader();
+        const sectionId = searching
+          ? "search"
+          : entry.heading.section === "pinned"
+            ? "pinned"
+            : entry.heading.section === "working"
+              ? "shelf:working"
+              : entry.heading.section === "snoozed"
+                ? "shelf:snoozed"
+                : entry.heading.section === "settled"
+                  ? "shelf:settled"
+                  : "active";
+        pushGrouped(sectionId, {
           type: "group",
           key: entry.key,
           data: {
@@ -1579,14 +1732,15 @@ function ChatsContent() {
         });
       } else if (entry.type === "list-pending") {
         const environmentId = entry.pendingTask.environmentId;
-        listRows.push({
+        pushGrouped("pending", {
           type: "pending",
           key: entry.key,
           data: {
             task: entry.pendingTask,
             showDivider: entry.showPendingDivider,
-            environmentLabel:
-              environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
+            environmentLabel: showEnvironmentLabel
+              ? (labelByEnvironmentId.get(environmentId) ?? null)
+              : null,
             machine: machineByEnvironmentId.get(environmentId),
             sidebarPane: inSidebar,
             projectIconFallbacks: projectIconFallbacksByKey.get(
@@ -1598,21 +1752,29 @@ function ChatsContent() {
       } else if (entry.type === "list-project-folder") {
         const scope = folderScopeByKey.get(entry.folderKey);
         if (scope === undefined) continue;
+        currentFolderSection = `folder:${entry.folderKey}`;
         const targetProject = resolveProjectFolderNewThreadProject({
           scope,
           preferredProjectRef: preferredFolderProjectRef,
           canOperate: (environmentId) => operateScopes.get(environmentId)?.canOperate ?? false,
         });
-        listRows.push({
+        pushGrouped(currentFolderSection, {
           type: "projectFolder",
           key: entry.key,
           data: {
             scope,
             collapsed: entry.collapsed,
+            totalCount: entry.totalCount,
             hiddenCount: entry.hiddenCount,
             dot: entry.dot,
+            isFilteredToProject: projectFilter === entry.folderKey,
+            canCollapseAll: canCollapseAllFolders,
+            canExpandAll: canExpandAllFolders,
             sidebarPane: inSidebar,
             onToggle: () => toggleProjectFolder(entry.folderKey),
+            onFilterProject: () => toggleFilterProjectFolder(entry.folderKey),
+            onCollapseAll: collapseAllProjectFolders,
+            onExpandAll: expandAllProjectFolders,
             ...(targetProject
               ? {
                   newThreadProjectKey: `${targetProject.environmentId}:${targetProject.id}`,
@@ -1622,7 +1784,7 @@ function ChatsContent() {
           },
         });
       } else if (entry.type === "list-project-folder-more") {
-        listRows.push({
+        pushGrouped(`folder:${entry.folderKey}`, {
           type: "projectFolderMore",
           key: entry.key,
           data: {
@@ -1643,7 +1805,7 @@ function ChatsContent() {
             : entry.type === "list-snoozed-shelf"
               ? "snoozed"
               : "settled";
-        listRows.push({
+        pushGrouped(`shelf:${kind}`, {
           type: "shelf",
           key: entry.key,
           data: {
@@ -1656,14 +1818,15 @@ function ChatsContent() {
         });
       }
     }
-    if (listRows.length === 0)
-      listRows.push({
+    if (groupedEntries.length === 0) {
+      pushGrouped(null, {
         type: "empty",
         key: "empty",
         data: { title: emptyTitle, detail: emptyDetail },
       });
+    }
     if (settledShelfExpanded && hiddenSettledCount > 0) {
-      listRows.push({
+      pushGrouped("shelf:settled", {
         type: "showMore",
         key: "show-more",
         data: {
@@ -1674,6 +1837,39 @@ function ChatsContent() {
         },
       });
     }
+    let seenCardSection = false;
+    const listRows: ListItem<Rows>[] = groupedEntries.map((entry, index) => {
+      const { sectionId, row } = entry;
+      if (sectionId === null) return row;
+      const prevSame = index > 0 && groupedEntries[index - 1]?.sectionId === sectionId;
+      const nextSame =
+        index + 1 < groupedEntries.length && groupedEntries[index + 1]?.sectionId === sectionId;
+      const cardPosition: CardPosition =
+        !prevSame && !nextSame ? "single" : !prevSame ? "first" : !nextSame ? "last" : "middle";
+      const prevRow = index > 0 ? groupedEntries[index - 1]?.row : undefined;
+      const cardTopGap = !prevSame && seenCardSection && prevRow?.type !== "pinnedHeader";
+      if (!prevSame) seenCardSection = true;
+      switch (row.type) {
+        case "thread":
+        case "threadGroup":
+        case "threadSlim":
+          return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
+        case "group":
+          return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
+        case "pending":
+          return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
+        case "projectFolder":
+          return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
+        case "projectFolderMore":
+          return { ...row, data: { ...row.data, cardPosition } };
+        case "shelf":
+          return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
+        case "showMore":
+          return { ...row, data: { ...row.data, cardPosition } };
+        default:
+          return row;
+      }
+    });
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
       const firstShelf = next.findIndex((row) => row.type === "shelf");
@@ -1707,6 +1903,16 @@ function ChatsContent() {
     focused,
     hasAnyThreads,
     environmentCount,
+    showEnvironmentLabel,
+    searching,
+    pinnedThreadSet,
+    workingThreadSet,
+    projectFilter,
+    canCollapseAllFolders,
+    canExpandAllFolders,
+    toggleFilterProjectFolder,
+    collapseAllProjectFolders,
+    expandAllProjectFolders,
     rowChipsKey,
     rowChips,
     gap,
@@ -1745,8 +1951,6 @@ function ChatsContent() {
     }
     changeQuery(text);
   };
-  // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
-  const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
   const searchHistory = preferences.threadSearchHistory;
   const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>
@@ -1885,10 +2089,62 @@ function ChatsContent() {
     );
   };
 
+  const navMenuItems = [
+    {
+      id: "view-mode:folders",
+      title: m(msg("Group by project")),
+      icon: "folder",
+      selected: boringSidebarEnabled,
+      onPress: () => {
+        if (!boringSidebarEnabled) void savePreferences({ boringSidebarEnabled: true });
+      },
+    },
+    {
+      id: "view-mode:timeline",
+      title: m(msg("Timeline")),
+      icon: "list.bullet",
+      selected: !boringSidebarEnabled,
+      onPress: () => {
+        if (boringSidebarEnabled) void savePreferences({ boringSidebarEnabled: false });
+      },
+    },
+    ...(boringSidebarEnabled && canCollapseAllFolders
+      ? [
+          {
+            id: "folders:collapse-all",
+            title: m(msg("Collapse all projects")),
+            icon: "chevron.right",
+            onPress: collapseAllProjectFolders,
+          },
+        ]
+      : []),
+    ...(boringSidebarEnabled && canExpandAllFolders
+      ? [
+          {
+            id: "folders:expand-all",
+            title: m(msg("Expand all projects")),
+            icon: "chevron.down",
+            onPress: expandAllProjectFolders,
+          },
+        ]
+      : []),
+    ...(hasVisibleThreads
+      ? [
+          {
+            id: "select-threads",
+            title: selectionMode ? m(msg("Done selecting")) : m(msg("Select threads")),
+            icon: "checkmark.circle",
+            onPress: selectionMode ? cancelSelection : () => startMultiSelect(),
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
+    <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.listCanvas }}>
       {focused ? null : <HiddenInboxObserver searching={searching} />}
       <NavigationBar
+        groupedSurface={!inSidebar}
         title={{
           text: "T3 Code",
           brand: true,
@@ -1909,22 +2165,10 @@ function ChatsContent() {
           onActiveChange: setSearchOpen,
           field: searchField,
         }}
-        {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
-        {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
-          ? {
-              menu: {
-                title: m(msg("More actions")),
-                items: [
-                  {
-                    id: "select-threads",
-                    title: m(msg("Select threads")),
-                    icon: "checkmark.circle",
-                    onPress: () => startMultiSelect(),
-                  },
-                ],
-              },
-            }
-          : {})}
+        menu={{
+          title: m(msg("View options")),
+          items: navMenuItems,
+        }}
         railCompose
       />
       {hasAnyThreads ? (
@@ -1943,7 +2187,7 @@ function ChatsContent() {
       {showSearchRecents ? (
         <View
           layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-          style={{ background: inSidebar ? theme.drawer : theme.screen }}
+          style={{ background: inSidebar ? theme.drawer : theme.listCanvas }}
         >
           <ThreadSearchRecents
             searches={searchHistory}

@@ -20,7 +20,6 @@ import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
-import com.google.android.material.bottomsheet.BottomSheetDragHandleView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.navigation.AndroidNavigationChrome
@@ -171,17 +170,13 @@ class SheetModalFragment : BottomSheetDialogFragment() {
         ViewGroup.LayoutParams.MATCH_PARENT,
       )
     }
-    val handle = BottomSheetDragHandleView(context)
+    val handle = AndroidNavigationChrome.createAppleGrabberView(context)
     root.addView(
       handle,
       LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-      ).apply {
-        gravity = Gravity.CENTER_HORIZONTAL
-        // The handle keeps its 48dp touch target, but the screen's header sits just under its pill.
-        bottomMargin = -(AndroidNavigationChrome.SHEET_HANDLE_OVERLAP_DP * context.resources.displayMetrics.density).toInt()
-      },
+      ),
     )
     contentContainer = FragmentContainerView(context).apply {
       id = View.generateViewId()

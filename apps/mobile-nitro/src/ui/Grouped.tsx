@@ -7,7 +7,6 @@ import {
   type ReactNode,
   useContext,
 } from "react";
-import { Platform } from "nitro-ui-core";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
@@ -89,7 +88,7 @@ export function GroupedSection(props: {
           fontSize={size("footnote")}
           fontWeight="medium"
           color={theme.muted}
-          layout={{ paddingLeft: Platform.OS === "android" ? 16 : rem(0.5) }}
+          layout={{ paddingLeft: rem(0.5) }}
         >
           {props.title}
         </Text>
@@ -98,7 +97,7 @@ export function GroupedSection(props: {
         layout={{ overflow: "hidden" }}
         style={{
           background: theme.groupedCard,
-          cornerRadius: Platform.OS === "android" ? 28 : 24,
+          cornerRadius: 24,
         }}
       >
         {props.separated === true

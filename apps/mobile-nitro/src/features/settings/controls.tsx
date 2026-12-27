@@ -1,4 +1,3 @@
-import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
@@ -21,11 +20,9 @@ import { alert } from "../../ui/uikit.ts";
 export const NOT_AVAILABLE_YET = msg("Not available yet");
 
 /**
- * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
- * iOS (beside the list in a split view, or pushed over it) and the screen color on Android.
+ * A settings page body: grouped sections inset like iOS Settings, on the grouped sheet canvas.
  */
-// apps/mobile's settings pages: gap-6 px-5 pt-4 at its 14 pt rem on iOS.
-export const SETTINGS_SECTION_GAP = Platform.OS === "ios" ? rem(1.5) : 28;
+export const SETTINGS_SECTION_GAP = rem(1.5);
 
 export function SettingsPage(props: {
   readonly children: ReactNode;
@@ -41,10 +38,10 @@ export function SettingsPage(props: {
   return (
     <ScrollPage
       gap={props.gap ?? SETTINGS_SECTION_GAP}
-      paddingTop={Platform.OS === "ios" ? rem(1) : 16}
+      paddingTop={rem(1)}
       paddingBottom={24}
-      paddingHorizontal={Platform.OS === "ios" ? rem(1.25) : 16}
-      background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
+      paddingHorizontal={rem(1.25)}
+      background={theme.sheetSolid}
       lazy={props.lazy === true}
       scrollTo={props.scrollTo ?? null}
       {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}

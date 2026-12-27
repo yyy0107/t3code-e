@@ -13,10 +13,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
 } from "@t3tools/client-runtime/state/thread-list";
-import {
-  sortInboxThreadsByReturn,
-  sortWorkingThreadsBySend,
-} from "@t3tools/client-runtime/state/thread-inbox";
+import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
@@ -36,7 +33,10 @@ import {
   steadyShellsHoldingAtom,
   useLiveThreadRows,
 } from "../../state/threads";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  sortSettledThreads,
+  sortThreadsByActivity,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -238,7 +238,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       arrangeablePinned: pinned,
       followers,
       active: boringSidebarEnabled
-        ? sortWorkingThreadsBySend(active)
+        ? sortThreadsByActivity(active)
         : workingShelfEnabled
           ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,

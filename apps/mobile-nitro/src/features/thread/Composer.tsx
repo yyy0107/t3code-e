@@ -165,6 +165,7 @@ import {
   type ComposerEditorState,
 } from "../../ui/ComposerEditor.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { appleLiquidGlassStyle } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -365,35 +366,43 @@ function SendButton(props: {
   );
 }
 
-/** apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */
+/** Floating Apple iOS 26 Liquid Glass composer capsule on both iOS and Android. */
 function ComposerSurface(props: { readonly radius: number; readonly children: React.ReactNode }) {
   const theme = useTheme();
+  if (Platform.OS === "android") {
+    const glass = appleLiquidGlassStyle(theme, props.radius);
+    return (
+      <View
+        layout={{ borderWidth: 1 }}
+        style={{
+          ...glass,
+          borderColor:
+            theme.appearance === "dark" ? "rgba(255, 255, 255, 0.20)" : "rgba(0, 0, 0, 0.08)",
+          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 24, color: theme.composerShadow }],
+        }}
+      >
+        <View style={{ cornerRadius: props.radius }} layout={{ overflow: "hidden" }}>
+          {props.children}
+        </View>
+      </View>
+    );
+  }
   return (
     <View
       style={{
         cornerRadius: props.radius,
-        ...(Platform.OS === "android"
-          ? {
-              background: theme.composerSurface,
-              borderWidth: 1,
-              borderColor: theme.composerBorder,
-            }
-          : {
-              boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow }],
-            }),
+        boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow }],
       }}
     >
       <View style={{ cornerRadius: props.radius }} layout={{ overflow: "hidden" }}>
         {/* Rounded itself so UIKit draws the glass rim along the pill; a square glass
             clipped by its parent loses the rim and reads as a flat fill. */}
-        {Platform.OS === "android" ? null : (
-          <LiquidGlassView
-            interactive={false}
-            isUserInteractionEnabled={false}
-            style={{ cornerRadius: props.radius }}
-            layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-          />
-        )}
+        <LiquidGlassView
+          interactive={false}
+          isUserInteractionEnabled={false}
+          style={{ cornerRadius: props.radius }}
+          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+        />
         {props.children}
       </View>
     </View>

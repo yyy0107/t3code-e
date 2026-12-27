@@ -3,7 +3,7 @@ import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
-import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
+import { sortInboxThreadsByReturn } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
   activeOrderKeyAt,
@@ -13,6 +13,7 @@ import {
   planPinnedReorder,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
+  sortThreadsByActivity,
 } from "./threadSort.ts";
 
 export type ThreadMoveDestination =
@@ -391,7 +392,7 @@ export function threadArrangementPreviewTops(input: {
           )
         : input.threads;
     sorted = input.boringSidebarEnabled
-      ? sortWorkingThreadsBySend(remaining)
+      ? sortThreadsByActivity(remaining)
       : input.workingShelfEnabled
         ? sortInboxThreadsByReturn(remaining, input.returnedAt, context)
         : adjacentGroupMembers(sortActiveThreadsByOrderKey(remaining, undefined, context), true);

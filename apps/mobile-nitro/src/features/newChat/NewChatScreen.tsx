@@ -15,7 +15,6 @@ import { truncate } from "@t3tools/shared/String";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -546,8 +545,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           : {})}
         {...(gitMenu === null ? {} : { menus: [gitMenu] })}
         androidMenuButtons
-        // Android lists Open files first; so does the menu the Duo's rail folds both into.
-        menusFirst={Platform.OS === "ios" && !posture.startsWith("duo")}
+        menusFirst={!posture.startsWith("duo")}
       />
       <View
         layout={{

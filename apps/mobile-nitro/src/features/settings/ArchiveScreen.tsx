@@ -29,7 +29,6 @@ import * as Order from "effect/Order";
 import * as Atom from "effect/reactivity/Atom";
 import { Fragment, useEffect, useState } from "react";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -249,7 +248,7 @@ function ArchivedThreadRow(props: {
       onPress={() => void openThreadActions(thread)}
     />
   );
-  const radius = Platform.OS === "android" ? 28 : 24;
+  const radius = 24;
   return (
     <View layout={{ paddingBottom: props.last ? SETTINGS_SECTION_GAP : 0 }}>
       <View
@@ -406,7 +405,7 @@ export function ArchiveScreen() {
                   fontWeight="medium"
                   color={theme.muted}
                   layout={{
-                    paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
+                    paddingLeft: rem(0.5),
                     paddingBottom: rem(0.5),
                   }}
                 >

@@ -24,6 +24,13 @@ import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { themeRowStyles } from "./ThreadListRow.tsx";
+import {
+  cardClipStyle,
+  cardWrapperLayout,
+  hasCardTrailingSeparator,
+  themeCardStyles,
+  type CardPosition,
+} from "./threadListCard.ts";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -152,12 +159,16 @@ export function PendingTaskRow(props: {
   readonly sidebarPane?: boolean;
   /** The thread jump shortcut, while its modifier is held. */
   readonly jumpHint?: string | undefined;
+  readonly cardPosition?: CardPosition | undefined;
+  readonly cardTopGap?: boolean | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { task } = props;
   const sidebarPane = props.sidebarPane === true;
+  const cardPosition = sidebarPane ? undefined : props.cardPosition;
   const rowStyles = themeRowStyles(theme);
+  const cardStyles = themeCardStyles(theme);
   const tone = sidebarPane ? rowStyles.sidebarTone : rowStyles.screenTone;
   const project = useAtomValue(
     environmentProjects.projectAtom({
@@ -183,17 +194,22 @@ export function PendingTaskRow(props: {
     id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
+  const rowBackground = sidebarPane
+    ? rowStyles.sidebarBg
+    : cardPosition !== undefined
+      ? cardStyles.card[cardPosition]
+      : rowStyles.screenBg;
   const row = (
     <Pressable
       onPress={() => void openPendingTask(task, props.environmentLabel)}
-      style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
+      style={rowBackground}
     >
       <View
         layout={{
-          paddingLeft: sidebarPane ? 12 : 20,
-          paddingRight: sidebarPane ? 12 : 20,
-          paddingTop: 10,
-          paddingBottom: 10,
+          paddingLeft: sidebarPane ? 12 : cardPosition !== undefined ? 16 : 20,
+          paddingRight: sidebarPane ? 12 : cardPosition !== undefined ? 16 : 20,
+          paddingTop: 11,
+          paddingBottom: 11,
         }}
       >
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
@@ -272,6 +288,9 @@ export function PendingTaskRow(props: {
         ) : null}
       </View>
       {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
+      {cardPosition !== undefined && hasCardTrailingSeparator(cardPosition) ? (
+        <View layout={{ height: 1, marginLeft: 44 }} style={cardStyles.separatorBg} />
+      ) : null}
     </Pressable>
   );
 
@@ -291,10 +310,14 @@ export function PendingTaskRow(props: {
           },
         ]}
         resetKey={`${task.key}:${failed ? task.failure : ""}`}
-        background={sidebarPane ? theme.drawer : theme.screen}
+        background={
+          sidebarPane ? theme.drawer : cardPosition !== undefined ? theme.listCard : theme.screen
+        }
         {...(sidebarPane
           ? { layout: { marginLeft: 8, marginRight: 8 }, style: rowStyles.sidebarSwipe }
-          : {})}
+          : cardPosition !== undefined
+            ? { layout: cardWrapperLayout(props.cardTopGap), style: cardClipStyle(cardPosition) }
+            : {})}
         onAction={handleAction}
       >
         <ContextMenu items={menu} onSelect={(id) => void handleAction(id)}>

@@ -28,7 +28,6 @@ import {
   MIN_CODE_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
   TERMINAL_FONT_SIZE_STEP,
-  type AndroidNavigationStyle,
   type MobileFontId,
   type MobileMonoFontId,
   type ThemeId,
@@ -38,11 +37,7 @@ import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { WorkingIndicatorIcon } from "../../ui/WorkingIndicatorIcon.tsx";
-import {
-  isSystemColorsAvailable,
-  readSystemColorPalettes,
-  type MaterialYouPalettes,
-} from "../../ui/materialYou.ts";
+import type { MaterialYouPalettes } from "../../ui/materialYou.ts";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -70,23 +65,6 @@ const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   { value: "hideSuccessful", label: msg("Hide successful") },
   { value: "hideAll", label: msg("Hide all") },
   { value: "zen", label: msg({ context: "tool call visibility: only final answers" })`Zen` },
-];
-
-const ANDROID_NAVIGATION_STYLE_OPTIONS: ReadonlyArray<{
-  readonly value: AndroidNavigationStyle;
-  readonly label: string | Msg;
-  readonly description: string | Msg;
-}> = [
-  {
-    value: "floating",
-    label: msg({ context: "navigation bar style: floating liquid glass bar" })`Floating`,
-    description: msg("Floating liquid glass bar with a separate compose button."),
-  },
-  {
-    value: "material",
-    label: msg({ context: "navigation bar style: standard docked Material bar" })`Material`,
-    description: msg("Standard Android navigation bar and side rail."),
-  },
 ];
 
 interface FontChoice<Id extends string> {
@@ -594,11 +572,8 @@ export function AppearanceScreen() {
   const m = useMessages();
   const locale = useFormattingLocale();
   const terminalFontSizeFormat = fontSizeFormat(locale);
-  const systemColorsAvailable = isSystemColorsAvailable();
-  const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
-  const availableThemes = MOBILE_THEME_OPTIONS.filter(
-    (option) => option.id !== "material-you" || systemColorsAvailable,
-  );
+  const systemPalettes: MaterialYouPalettes | null = null;
+  const availableThemes = MOBILE_THEME_OPTIONS.filter((option) => option.id !== "material-you");
   const themeRows = Array.from({ length: Math.ceil(availableThemes.length / 2) }, (_, row) =>
     availableThemes.slice(row * 2, row * 2 + 2),
   );
@@ -616,7 +591,7 @@ export function AppearanceScreen() {
       paddingTop={12}
       paddingBottom={32}
       paddingHorizontal={20}
-      background={theme.screen}
+      background={theme.sheetSolid}
     >
       <View key="mode" layout={{ gap: 8 }}>
         <SectionLabel>{m(msg("Color scheme"))}</SectionLabel>
@@ -653,24 +628,6 @@ export function AppearanceScreen() {
 
       {belowFoldReady ? (
         <>
-          {Platform.OS === "android" ? (
-            <GroupedSection
-              key="navigation-style"
-              title={m(msg({ context: "navigation bar style" })`Navigation`)}
-            >
-              {ANDROID_NAVIGATION_STYLE_OPTIONS.map((option) => (
-                <ChoiceRow
-                  key={option.value}
-                  title={m(option.label)}
-                  description={m(option.description)}
-                  disabled={!preferencesLoaded}
-                  selected={preferences.androidNavigationStyle === option.value}
-                  onPress={() => void savePreferences({ androidNavigationStyle: option.value })}
-                />
-              ))}
-            </GroupedSection>
-          ) : null}
-
           <View key="tool-calls" layout={{ gap: 8 }}>
             <GroupedSection title={m(msg("Tool calls in chat"))}>
               {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (

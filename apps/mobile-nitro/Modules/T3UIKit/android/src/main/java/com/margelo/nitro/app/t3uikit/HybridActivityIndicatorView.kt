@@ -7,7 +7,6 @@ import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -18,24 +17,28 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Hardware-accelerated RenderThread circular spinner replacing Android's ProgressBar so loading
- * indicators stay smooth at 60/90/120fps across ROMs without stepped drawables or per-frame redraws.
+ * Hardware-accelerated RenderThread Apple UIActivityIndicatorView radial daisy spinner:
+ * draws 8 rounded spokes with graduated opacity rotated smoothly on the GPU RenderThread at
+ * 60/90/120fps without per-frame software redraws.
  */
 internal class SmoothSpinnerView(
   context: Context,
   private val strokeColor: Int,
 ) : View(context) {
   private val density = resources.displayMetrics.density
-  private val arcBounds = RectF()
+  private val baseRgb = strokeColor and 0x00FFFFFF
+  private val baseAlpha = (strokeColor ushr 24) and 0xFF
   private val paint =
     Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.STROKE
       strokeCap = Paint.Cap.ROUND
-      color = strokeColor
     }
   private var attached = false
   private var animator: ObjectAnimator? = null
@@ -120,22 +123,39 @@ internal class SmoothSpinnerView(
     super.onDraw(canvas)
     val side = min(width.toFloat(), height.toFloat())
     if (side <= 0f) return
-    val strokeWidth = max(1.6f * density, side * 0.11f)
-    val radius = (side - strokeWidth) / 2f - density * 0.5f
-    if (radius <= 0f) return
     val cx = width / 2f
     val cy = height / 2f
-    paint.strokeWidth = strokeWidth
-    arcBounds.set(cx - radius, cy - radius, cx + radius, cy + radius)
-    canvas.drawArc(arcBounds, -90f, 270f, false, paint)
+    val spokeWidth = max(1.4f * density, side * 0.105f)
+    val outerR = side / 2f - spokeWidth / 2f - 0.5f * density
+    val innerR = outerR * 0.46f
+    if (outerR <= innerR) return
+    paint.strokeWidth = spokeWidth
+    for (i in 0 until SPOKE_COUNT) {
+      // Spoke 0 is brightest (100%) trailing counterclockwise down to 22%.
+      val fraction = (SPOKE_COUNT - i).toFloat() / SPOKE_COUNT.toFloat()
+      val alphaFactor = 0.22f + 0.78f * fraction * fraction
+      val a = (baseAlpha * alphaFactor).roundToInt().coerceIn(0, 255)
+      paint.color = (a shl 24) or baseRgb
+      val angle = Math.toRadians(-90.0 - i * (360.0 / SPOKE_COUNT))
+      val cosA = cos(angle).toFloat()
+      val sinA = sin(angle).toFloat()
+      canvas.drawLine(
+        cx + innerR * cosA,
+        cy + innerR * sinA,
+        cx + outerR * cosA,
+        cy + outerR * sinA,
+        paint,
+      )
+    }
   }
 
   companion object {
+    private const val SPOKE_COUNT = 8
     private const val SPIN_DURATION_MS = 850L
   }
 }
 
-// Smooth RenderThread indeterminate circular spinner in a muted tint.
+// Apple UIActivityIndicatorView radial daisy spinner in a muted tint.
 class HybridActivityIndicatorView
 private constructor(
   override val nativeState: ViewState,
@@ -150,8 +170,7 @@ private constructor(
       val dark =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
           Configuration.UI_MODE_NIGHT_YES
-      // apps/mobile's spinners are icon-muted (#71717b / #818181), not Material's primary.
-      val muted = if (dark) 0xFF818181.toInt() else 0xFF71717B.toInt()
+      val muted = if (dark) 0xFF8E8E93.toInt() else 0xFF71717B.toInt()
       val view = SmoothSpinnerView(context, muted)
       return HybridActivityIndicatorView(ViewState(view))
     }

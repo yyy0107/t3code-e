@@ -968,6 +968,7 @@ export interface ThreadListProjectFolderListItem {
   readonly key: string;
   readonly folderKey: string;
   readonly collapsed: boolean;
+  readonly totalCount: number;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
   readonly disabled: boolean;
@@ -1005,6 +1006,7 @@ function spliceProjectFolderListItems<Item>(
       key: `list-project-folder:${folder.key}`,
       folderKey: folder.key,
       collapsed: folder.collapsed,
+      totalCount: folder.rowCount + folder.hiddenCount,
       hiddenCount: folder.hiddenCount,
       dot: folder.dot,
       disabled: shelfDisabled,
@@ -1033,6 +1035,7 @@ function projectFolderListItemsAreEqual(
       prev.type === "list-project-folder" &&
       prev.folderKey === item.folderKey &&
       prev.collapsed === item.collapsed &&
+      prev.totalCount === item.totalCount &&
       prev.hiddenCount === item.hiddenCount &&
       prev.dot === item.dot &&
       prev.disabled === item.disabled
@@ -1408,7 +1411,7 @@ export function buildThreadListItems(input: {
     delegatedUnderParent: input.delegatedUnderParent,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
     workingShelfEnabled,
-    sortActiveBySend: projectFolders !== null,
+    sortActiveByActivity: projectFolders !== null,
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,

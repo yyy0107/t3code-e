@@ -78,49 +78,6 @@ const FIXED = {
   },
 } as const;
 
-const ANDROID_CARD_TEXT_ROLES = [
-  "--color-foreground-secondary",
-  "--color-foreground-muted",
-  "--color-placeholder",
-  "--color-primary-text",
-] as const;
-
-/** Mirrors apps/mobile's mobileThemeVariables.ts Android chrome & card derivation. */
-function applyAndroidThemeVariables(
-  variables: MobileThemeVariables,
-  themeId: ThemeId,
-  appearance: MobileThemeAppearance,
-): MobileThemeVariables {
-  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
-  const frame = themeColorWithAlpha(
-    variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
-    1,
-  );
-  const screen = variables["--color-screen"];
-  const groupedCard =
-    appearance === "dark"
-      ? themeColorWithContrast(
-          variables["--color-grouped-card"],
-          [screen, flattenThemeColor(frame, screen)],
-          1.2,
-        )
-      : variables["--color-grouped-card"];
-  const readableOnCard = (role: (typeof ANDROID_CARD_TEXT_ROLES)[number]) =>
-    [role, themeColorWithContrast(variables[role], groupedCard)] as const;
-  return {
-    ...variables,
-    ...Object.fromEntries(ANDROID_CARD_TEXT_ROLES.map(readableOnCard)),
-    "--color-header": frame,
-    "--color-header-foreground": variables["--color-drawer-foreground"],
-    "--color-drawer": screen,
-    "--color-grouped-card": groupedCard,
-    "--color-composer-surface": themeColorWithAlpha(
-      groupedCard,
-      appearance === "dark" ? 0.94 : 0.96,
-    ),
-  };
-}
-
 /** Mirrors apps/mobile's mobileThemeVariables.ts: the default light sidebar is the grey frame. */
 function applyIosThemeVariables(
   variables: MobileThemeVariables,
@@ -172,15 +129,33 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
           baseVariables,
         )
       : baseVariables;
-  // Material You keeps its palette's own selection roles, as it does in apps/mobile.
+  // Use iOS Apple color hierarchy uniformly on both iOS and Android (Material You keeps its own tokens if previously stored).
   const v =
-    Platform.OS !== "android"
-      ? withVisibleSelection(applyIosThemeVariables(resolved, themeId, appearance))
-      : themeId === "material-you"
-        ? resolved
-        : withVisibleSelection(applyAndroidThemeVariables(resolved, themeId, appearance));
+    Platform.OS === "android" && themeId === "material-you"
+      ? resolved
+      : withVisibleSelection(applyIosThemeVariables(resolved, themeId, appearance));
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
+  const usesDefaultLightPalette =
+    appearance === "light" && (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you");
+  const listCard =
+    appearance === "light"
+      ? usesDefaultLightPalette
+        ? "#ffffff"
+        : flattenThemeColor(v["--color-card"], v["--color-screen"])
+      : flattenThemeColor(v["--color-grouped-card"], v["--color-screen"]);
+  const lightGroupedCanvasCandidate = flattenThemeColor(
+    v["--color-grouped-card"],
+    v["--color-screen"],
+  );
+  const listCanvas =
+    appearance === "light"
+      ? usesDefaultLightPalette
+        ? "#f2f2f7"
+        : lightGroupedCanvasCandidate !== listCard
+          ? lightGroupedCanvasCandidate
+          : flattenThemeColor(v["--color-drawer"], v["--color-screen"])
+      : v["--color-screen"];
   return {
     /** Every theme variable, for roles with no name here (the markdown palette). */
     variables: v,
@@ -206,6 +181,8 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     sheetSolid: v["--color-sheet-solid"],
     card: v["--color-card"],
     groupedCard: v["--color-grouped-card"],
+    listCanvas,
+    listCard,
     foreground: v["--color-foreground"],
     secondary: v["--color-foreground-secondary"],
     tertiary: v["--color-foreground-tertiary"],
@@ -402,8 +379,9 @@ export function buildAndroidChromeConfigJson(input: {
   const { theme, hasConnections } = input;
   const v = theme.variables;
   const screen = v["--color-screen"];
-  const headerBg = flattenThemeColor(v["--color-header"], screen);
-  const headerFg = flattenThemeColor(v["--color-header-foreground"], headerBg);
+  // Full-bleed edge-to-edge Apple header seamlessly matches the screen surface.
+  const headerBg = screen;
+  const headerFg = flattenThemeColor(v["--color-foreground"], headerBg);
   const headerMuted = flattenThemeColor(v["--color-foreground-muted"], headerBg);
   const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
   const borderColor = flattenThemeColor(v["--color-border"], headerBg);
@@ -422,11 +400,12 @@ export function buildAndroidChromeConfigJson(input: {
   const floatingComposeFg = floatingUnselected;
   return JSON.stringify({
     dark: theme.appearance === "dark",
-    navigationStyle: input.navigationStyle ?? "floating",
+    navigationStyle: "floating",
     headerBg,
     headerFg,
     headerMuted,
     screenBg: screen,
+    groupedCanvasBg: theme.listCanvas,
     subtleBg,
     borderColor,
     dockedContainer: docked.containerColor,

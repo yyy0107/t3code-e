@@ -143,6 +143,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
+import { appleLiquidGlassStyle } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
@@ -1463,12 +1464,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       match.onPress();
     }
   };
-  const floatingButtonStyle = {
-    background: theme.card,
-    borderColor: theme.border,
-    cornerRadius: 22,
-    boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 12, color: theme.composerShadow }],
-  };
+  const floatingButtonStyle = appleLiquidGlassStyle(theme, 22);
 
   return (
     <ThreadInspectorPreviewContext.Provider
@@ -1656,7 +1652,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               }}
               style={floatingButtonStyle}
             >
-              <Icon name="arrow.left" size={20} color={theme.foreground} />
+              <Icon name="chevron.left" size={20} color={theme.foreground} />
             </Pressable>
             <View
               layout={{

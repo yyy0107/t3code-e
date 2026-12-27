@@ -79,6 +79,29 @@ export function resolveThreadActivityTimestamp(
   return toSortableTimestamp(thread.updatedAt) === null ? null : thread.updatedAt;
 }
 
+export type ActivitySortInput = Pick<
+  EnvironmentThreadShell,
+  "id" | "environmentId" | "createdAt" | "updatedAt" | "latestUserMessageAt" | "latestRun"
+>;
+
+/** Sort threads newest-first by the same activity timestamp displayed in thread list rows. */
+export function sortThreadsByActivity<T extends ActivitySortInput>(threads: readonly T[]): T[] {
+  if (threads.length < 2) return [...threads];
+  const timestamps = new Map<T, number>();
+  for (const thread of threads) {
+    timestamps.set(
+      thread,
+      toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? thread.createdAt) ?? 0,
+    );
+  }
+  return [...threads].sort(
+    (left, right) =>
+      timestamps.get(right)! - timestamps.get(left)! ||
+      left.id.localeCompare(right.id) ||
+      left.environmentId.localeCompare(right.environmentId),
+  );
+}
+
 export function sortSettledThreads<T extends SettledThreadTimestampInput & { readonly id: string }>(
   threads: readonly T[],
 ): T[] {

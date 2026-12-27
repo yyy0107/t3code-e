@@ -1,7 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
-import { Platform } from "nitro-ui-core";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavigator.tsx";
@@ -86,12 +85,12 @@ const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
 >();
 
-/** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
+/** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on Settings pages without their own NavigationBar. */
 function standardSettings<P extends object>(Component: ComponentType<P>): ComponentType<P> {
   return function StandardSettingsScreen(props: P) {
     return (
       <>
-        {Platform.OS === "ios" ? <NavigationBar itemStyle="standard" /> : null}
+        <NavigationBar itemStyle="standard" />
         <Component {...props} />
       </>
     );

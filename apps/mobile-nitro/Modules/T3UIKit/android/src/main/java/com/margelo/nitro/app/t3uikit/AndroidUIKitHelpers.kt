@@ -32,7 +32,7 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import androidx.fragment.app.FragmentActivity
 import com.caverock.androidsvg.SVG
-import com.google.android.material.button.MaterialButton
+import com.margelo.nitro.navigation.LiquidGlassSurface
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -489,22 +489,49 @@ internal object CacheFilePreviewer {
       setBackgroundColor(Color.BLACK)
     }
 
+    fun glassIconButton(iconName: String, fallback: String, onClick: () -> Unit): View {
+      val size = dp(38)
+      val glass = LiquidGlassSurface.GlassDrawable(dark = true, density = density, cornerRadiusPx = size / 2f)
+      val iconRes = activity.resources.getIdentifier(iconName, "drawable", activity.packageName)
+      return if (iconRes != 0) {
+        android.widget.ImageButton(activity).apply {
+          background = glass
+          scaleType = ImageView.ScaleType.CENTER_INSIDE
+          contentDescription = fallback
+          setImageDrawable(activity.getDrawable(iconRes)?.mutate()?.apply { setTint(Color.WHITE) })
+          layoutParams = LinearLayout.LayoutParams(size, size).apply { marginStart = dp(8) }
+          setOnClickListener { onClick() }
+        }
+      } else {
+        TextView(activity).apply {
+          text = fallback
+          setTextColor(Color.WHITE)
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+          gravity = Gravity.CENTER
+          background = glass
+          setPadding(dp(12), dp(6), dp(12), dp(6))
+          layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, size).apply { marginStart = dp(8) }
+          setOnClickListener { onClick() }
+        }
+      }
+    }
+
     val topBar = LinearLayout(activity).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(12), dp(36), dp(12), dp(8))
-      setBackgroundColor(0xCC111111.toInt())
+      setPadding(dp(16), dp(42), dp(16), dp(10))
+      setBackgroundColor(0x99000000.toInt())
     }
     val titleView = TextView(activity).apply {
       setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+      typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
       maxLines = 1
+      ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
     }
-    val shareBtn = MaterialButton(activity).apply { text = "Share" }
-    val closeBtn = MaterialButton(activity).apply {
-      text = "Close"
-      setOnClickListener { dialog.dismiss() }
-    }
+    var shareAction: () -> Unit = {}
+    val shareBtn = glassIconButton("ic_pierre_share", "Share") { shareAction() }
+    val closeBtn = glassIconButton("ic_t3_close", "Close") { dialog.dismiss() }
     topBar.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     topBar.addView(shareBtn)
     topBar.addView(closeBtn)
@@ -516,15 +543,19 @@ internal object CacheFilePreviewer {
     val navBar = LinearLayout(activity).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER
-      setPadding(dp(12), dp(8), dp(12), dp(24))
+      setPadding(dp(16), dp(10), dp(16), dp(28))
       visibility = if (files.size > 1) View.VISIBLE else View.GONE
     }
-    val prevBtn = MaterialButton(activity).apply { text = "Previous" }
+    var onPrev: () -> Unit = {}
+    var onNext: () -> Unit = {}
+    val prevBtn = glassIconButton("ic_t3_chevron_left", "Previous") { onPrev() }
     val counterView = TextView(activity).apply {
       setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+      typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
       setPadding(dp(16), 0, dp(16), 0)
     }
-    val nextBtn = MaterialButton(activity).apply { text = "Next" }
+    val nextBtn = glassIconButton("ic_pierre_chevron", "Next") { onNext() }
     navBar.addView(prevBtn)
     navBar.addView(counterView)
     navBar.addView(nextBtn)
@@ -537,8 +568,10 @@ internal object CacheFilePreviewer {
       titleView.text = label
       counterView.text = "${currentIndex + 1} / ${files.size}"
       prevBtn.isEnabled = currentIndex > 0
+      prevBtn.alpha = if (currentIndex > 0) 1f else 0.35f
       nextBtn.isEnabled = currentIndex < files.lastIndex
-      shareBtn.setOnClickListener { shareExistingFile(activity, file) }
+      nextBtn.alpha = if (currentIndex < files.lastIndex) 1f else 0.35f
+      shareAction = { shareExistingFile(activity, file) }
 
       val ext = file.extension.lowercase(Locale.ROOT)
       if (ext in playable) {
@@ -577,13 +610,13 @@ internal object CacheFilePreviewer {
       }
     }
 
-    prevBtn.setOnClickListener {
+    onPrev = {
       if (currentIndex > 0) {
         currentIndex--
         renderCurrent()
       }
     }
-    nextBtn.setOnClickListener {
+    onNext = {
       if (currentIndex < files.lastIndex) {
         currentIndex++
         renderCurrent()

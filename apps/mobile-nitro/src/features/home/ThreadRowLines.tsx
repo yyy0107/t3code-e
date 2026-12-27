@@ -81,7 +81,7 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+const HISTORY_ICON_LAYOUT = { marginRight: 4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
@@ -167,6 +167,8 @@ export interface ThreadRowPrDisplay {
 export interface ThreadRowItemContent {
   /** The row's text colors on its surface; the screen's when absent. */
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
+  /** Row background color so provider badge cutouts match grouped cards cleanly. */
+  readonly surfaceColor?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleColor?: string;
@@ -426,6 +428,7 @@ export function renderThreadRowToken(
             accentColor={instance.accentColor}
             showBadge={instance.showBadge}
             opacity={opacity}
+            ringColor={content.surfaceColor}
           />
           {nameLabel === null ? null : (
             <Text

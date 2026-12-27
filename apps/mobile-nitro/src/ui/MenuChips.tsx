@@ -10,7 +10,6 @@ import {
   useEffect,
   useState,
 } from "react";
-import { Platform } from "nitro-ui-core";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
@@ -46,8 +45,8 @@ function buildChipStyles(theme: Theme) {
       cornerRadius: CHIP_HEIGHT / 2,
     },
     idle: {
-      background: theme.glassFallback,
-      borderColor: theme.inputBorder,
+      background: theme.listCard,
+      borderColor: theme.separator,
       cornerRadius: CHIP_HEIGHT / 2,
     },
   };
@@ -85,7 +84,7 @@ export function FilterMenuChip(props: {
       {icon ? <Icon name={icon} size={15} color={tint} /> : null}
       <Text
         fontSize={13}
-        fontWeight="medium"
+        fontWeight={active ? "semibold" : "medium"}
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
         iosRenderer="core-text"
@@ -107,9 +106,12 @@ function MenuChip(props: { readonly group: FilterGroup }) {
   const { group } = props;
   const selected = group.items.find((item) => item.on);
   const label = selected?.title ?? group.items[0]?.title ?? "";
+  // Item 0 is the unfiltered "All …" option; any other active choice highlights the pill.
+  const active = selected !== undefined && selected !== group.items[0];
   return (
     <FilterMenuChip
       label={label}
+      active={active}
       selectionIcon={selected?.systemImage}
       accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
       items={group.items}
@@ -166,12 +168,10 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
   );
 }
 
-// iOS lays the row under its glass header, which brings its own spacing; Android's content card
-// starts right at the row, so it gets the same room above as below.
 const CHIP_ROW_LAYOUT = {
   flex: undefined,
   height: CHIP_HEIGHT,
-  marginTop: Platform.OS === "android" ? 12 : 2,
+  marginTop: 4,
   marginBottom: 10,
 };
 
