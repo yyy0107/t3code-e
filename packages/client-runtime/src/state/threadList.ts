@@ -580,4 +580,5 @@ export function resolveOlderSettledScopes(input: {
   });
 }
 
+export * from "./sidebarSections.ts";
 export * from "./threadListLayout.ts";

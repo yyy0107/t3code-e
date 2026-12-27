@@ -17,6 +17,7 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import {
   DEFAULT_WORKING_INDICATOR_ANIMATION,
+  SidebarLayoutMode,
   SidebarProjectGroupingMode,
   ToolCallVisibility,
   WorkingIndicatorAnimation,
@@ -278,6 +279,8 @@ const Preferences = Schema.Struct({
   sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
+  sidebarLayoutMode: Schema.NullOr(SidebarLayoutMode),
+  sidebarSectionOrder: Schema.Array(Schema.String),
   foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
@@ -295,6 +298,7 @@ const Preferences = Schema.Struct({
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
+  threadListCollapsedSections: Schema.Array(Schema.String),
   /** Thread groups collapsed or expanded away from how their section starts. */
   threadListToggledGroups: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
@@ -361,6 +365,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
+  sidebarLayoutMode: null,
+  sidebarSectionOrder: [],
   foldBackgroundUpdates: false,
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
@@ -375,6 +381,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
+  threadListCollapsedSections: [],
   threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
@@ -561,6 +568,15 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.boringSidebarEnabled,
       DEFAULT_PREFERENCES.boringSidebarEnabled,
     ),
+    sidebarLayoutMode: nullableFieldOr(
+      SidebarLayoutMode,
+      record.sidebarLayoutMode,
+      DEFAULT_PREFERENCES.sidebarLayoutMode,
+    ),
+    sidebarSectionOrder: decodeUniqueKeys(
+      record.sidebarSectionOrder,
+      DEFAULT_PREFERENCES.sidebarSectionOrder,
+    ),
     foldBackgroundUpdates: boolOr(
       record.foldBackgroundUpdates,
       DEFAULT_PREFERENCES.foldBackgroundUpdates,
@@ -607,6 +623,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     threadListCollapsedProjectFolders: decodeUniqueKeys(
       record.threadListCollapsedProjectFolders,
       DEFAULT_PREFERENCES.threadListCollapsedProjectFolders,
+    ),
+    threadListCollapsedSections: decodeUniqueKeys(
+      record.threadListCollapsedSections,
+      DEFAULT_PREFERENCES.threadListCollapsedSections,
     ),
     threadListToggledGroups: decodeUniqueKeys(
       record.threadListToggledGroups,

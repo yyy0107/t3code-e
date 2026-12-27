@@ -11,8 +11,15 @@ import {
   canLeadThreadList,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  isDefaultSidebarSectionOrder,
+  isProjectFolderSidebarMode,
+  normalizeSidebarSectionOrder,
   pruneCollapsedProjectFolderLimits,
+  reorderSidebarSectionOrder,
   resolveOlderSettledScopes,
+  resolveSidebarLayoutMode,
+  SIDEBAR_LAYOUT_MODE_LABELS,
+  sidebarLayoutModePatch,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
@@ -22,6 +29,7 @@ import {
   type ProjectFolderDot,
   type ThreadListGroupHeading,
   type ThreadListProjectFolders,
+  type ThreadListSectionsConfig,
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -82,6 +90,7 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
+import type { SidebarSectionId } from "@t3tools/contracts/settings";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import {
@@ -190,6 +199,7 @@ import {
   PinnedSectionHeader,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
+  SectionGroupHeader,
   SHELF_MIN_HEIGHT,
   ShelfHeader,
   ShowMoreRow,
@@ -224,6 +234,16 @@ type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   pinnedHeader: { readonly count: number; readonly sidebarPane: boolean };
+  sectionHeader: Parameters<typeof SectionGroupHeader>[0] & {
+    readonly newThreadProjectKey?: string;
+  };
+  sectionMore: {
+    readonly hiddenCount: number;
+    readonly nextVisibleLimit: number;
+    readonly onPress: () => void;
+    readonly sidebarPane: boolean;
+    readonly cardPosition?: CardPosition | undefined;
+  };
   group: Parameters<typeof ThreadGroupHeader>[0] & {
     readonly sidebarPane: boolean;
     readonly cardPosition?: CardPosition | undefined;
@@ -302,6 +322,11 @@ const chatRenderers: ListRenderers<Rows> = {
   pinnedHeader: ({ item }) => (
     <PinnedSectionHeader count={item.data.count} sidebarPane={item.data.sidebarPane} />
   ),
+  sectionHeader: ({ item }) => {
+    const { newThreadProjectKey: _, ...headerProps } = item.data;
+    return <SectionGroupHeader {...headerProps} />;
+  },
+  sectionMore: ({ item }) => <ProjectFolderMoreRow {...item.data} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
@@ -398,6 +423,8 @@ function measureChatRows(
     ...chatRenderers,
     chips: measured("chips"),
     pinnedHeader: measured("pinnedHeader"),
+    sectionHeader: measured("sectionHeader"),
+    sectionMore: measured("sectionMore"),
     group: measured("group"),
     thread: measured("thread"),
     threadGroup: measured("threadGroup"),
@@ -435,6 +462,25 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   chips: (left, right) => left.key === right.key,
   pinnedHeader: (left, right) =>
     left.data.count === right.data.count && left.data.sidebarPane === right.data.sidebarPane,
+  sectionHeader: (left, right) =>
+    left.data.section === right.data.section &&
+    left.data.count === right.data.count &&
+    left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.collapsed === right.data.collapsed &&
+    left.data.dot === right.data.dot &&
+    left.data.canMoveUp === right.data.canMoveUp &&
+    left.data.canMoveDown === right.data.canMoveDown &&
+    left.data.canResetOrder === right.data.canResetOrder &&
+    left.data.canCollapseProjects === right.data.canCollapseProjects &&
+    left.data.canExpandProjects === right.data.canExpandProjects &&
+    left.data.isFirst === right.data.isFirst &&
+    left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.newThreadProjectKey === right.data.newThreadProjectKey,
+  sectionMore: (left, right) =>
+    left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.nextVisibleLimit === right.data.nextVisibleLimit &&
+    left.data.sidebarPane === right.data.sidebarPane &&
+    left.data.cardPosition === right.data.cardPosition,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
@@ -605,7 +651,8 @@ function observeInbox(
 }
 
 const tracksInboxReturns = (preferences: Preferences) =>
-  preferences.workingShelfEnabled && !preferences.boringSidebarEnabled;
+  preferences.workingShelfEnabled &&
+  !isProjectFolderSidebarMode(resolveSidebarLayoutMode(preferences));
 
 /**
  * Covered Chats holds its rows, but a thread's place in the inbox is set when it is seen to stop
@@ -942,15 +989,30 @@ function ChatsContent() {
   const now = useThreadListNow(threads, focused);
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
-  const boringSidebarEnabled = preferences.boringSidebarEnabled;
+  const sidebarLayoutMode = resolveSidebarLayoutMode(preferences);
+  const boringSidebarEnabled = isProjectFolderSidebarMode(sidebarLayoutMode);
+  const sectionsSidebarEnabled = sidebarLayoutMode === "sections";
+  const sidebarSectionOrder = useMemo(
+    () => normalizeSidebarSectionOrder(preferences.sidebarSectionOrder),
+    [preferences.sidebarSectionOrder],
+  );
+  const isDefaultSectionOrder = isDefaultSidebarSectionOrder(preferences.sidebarSectionOrder);
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
   const [folderVisibleLimitByKey, setFolderVisibleLimitByKey] = useState<
     ReadonlyMap<string, number>
   >(() => new Map());
+  const [recentVisibleLimit, setRecentVisibleLimit] = useState<number | undefined>(undefined);
   const collapsedProjectFolderKeys = useMemo(
     () => new Set(preferences.threadListCollapsedProjectFolders),
     [preferences.threadListCollapsedProjectFolders],
   );
+  const collapsedSections = useMemo(
+    () => new Set(preferences.threadListCollapsedSections as ReadonlyArray<SidebarSectionId>),
+    [preferences.threadListCollapsedSections],
+  );
+  if (collapsedSections.has("recent") && recentVisibleLimit !== undefined) {
+    setRecentVisibleLimit(undefined);
+  }
   const activeFolderVisibleLimitByKey = pruneCollapsedProjectFolderLimits(
     folderVisibleLimitByKey,
     collapsedProjectFolderKeys,
@@ -958,6 +1020,36 @@ function ChatsContent() {
   if (activeFolderVisibleLimitByKey !== folderVisibleLimitByKey) {
     setFolderVisibleLimitByKey(activeFolderVisibleLimitByKey);
   }
+  const scratchProjectKeys = useMemo(
+    () =>
+      new Set(
+        projects
+          .filter((project) => project.isScratch)
+          .map((project) => `${project.environmentId}:${project.id}`),
+      ),
+    [projects],
+  );
+  const showEmptyRecent =
+    sectionsSidebarEnabled &&
+    projects.length > 0 &&
+    (projectScope === null || projectScope.representative.isScratch === true);
+  const sectionsConfig = useMemo((): ThreadListSectionsConfig | null => {
+    if (!sectionsSidebarEnabled) return null;
+    return {
+      order: sidebarSectionOrder,
+      scratchProjectKeys,
+      showEmptyRecent,
+      collapsedSections,
+      recentVisibleLimit,
+    };
+  }, [
+    sectionsSidebarEnabled,
+    sidebarSectionOrder,
+    scratchProjectKeys,
+    showEmptyRecent,
+    collapsedSections,
+    recentVisibleLimit,
+  ]);
   const { projectFolders, folderScopeByKey } = useMemo(() => {
     if (!boringSidebarEnabled) {
       return { projectFolders: null, folderScopeByKey: new Map<string, HomeProjectScope>() };
@@ -966,6 +1058,7 @@ function ChatsContent() {
       projectScopes,
       threads,
       filterScope: projectScope,
+      excludeScratch: sectionsSidebarEnabled,
     });
     return {
       folderScopeByKey: new Map(scopes.map((scope) => [scope.key, scope] as const)),
@@ -977,6 +1070,7 @@ function ChatsContent() {
     };
   }, [
     boringSidebarEnabled,
+    sectionsSidebarEnabled,
     projectScopes,
     threads,
     projectScope,
@@ -1089,6 +1183,7 @@ function ChatsContent() {
         workingShelfEnabled,
         workingShelfExpanded,
         projectFolders,
+        sections: sectionsConfig,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded,
@@ -1113,6 +1208,7 @@ function ChatsContent() {
       workingShelfEnabled,
       workingShelfExpanded,
       projectFolders,
+      sectionsConfig,
       inbox,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1146,6 +1242,7 @@ function ChatsContent() {
         items: layout.items,
         pendingTasks,
         projectFolders: layout.projectFolders,
+        sectionBlocks: layout.sectionBlocks,
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -1490,6 +1587,41 @@ function ChatsContent() {
     },
     [],
   );
+  const toggleSection = useCallback((section: SidebarSectionId) => {
+    const next = new Set(readPreferences().threadListCollapsedSections);
+    if (!next.delete(section)) {
+      next.add(section);
+      if (section === "recent") setRecentVisibleLimit(undefined);
+    }
+    void savePreferences({ threadListCollapsedSections: [...next] });
+  }, []);
+  const moveSection = useCallback(
+    (section: SidebarSectionId, direction: "up" | "down") => {
+      const visibleIds = (layout.sectionBlocks ?? []).map((block) => block.section);
+      const index = visibleIds.indexOf(section);
+      const target = visibleIds[index + (direction === "up" ? -1 : 1)];
+      if (target === undefined) return;
+      const current = normalizeSidebarSectionOrder(readPreferences().sidebarSectionOrder);
+      void savePreferences({
+        sidebarSectionOrder: [...reorderSidebarSectionOrder(current, section, target)],
+      });
+    },
+    [layout.sectionBlocks],
+  );
+  const resetSectionOrder = useCallback(() => {
+    void savePreferences({ sidebarSectionOrder: [] });
+  }, []);
+  const scratchNewThreadProject = useMemo(
+    () =>
+      projects.find(
+        (project) =>
+          project.isScratch === true &&
+          project.archivedAt == null &&
+          (environmentFilter === "all" || project.environmentId === environmentFilter) &&
+          operateScopes.get(project.environmentId)?.canOperate === true,
+      ),
+    [projects, environmentFilter, operateScopes],
+  );
   const startNewThreadInProject = useCallback((picked: HomeProjectScope["representative"]) => {
     const project = readNewThreadProject(picked);
     beginNewChat();
@@ -1599,7 +1731,9 @@ function ChatsContent() {
     (boringSidebarEnabled &&
       (projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         projectScope !== null ||
-        (layout.projectFolders?.length ?? 0) > 0));
+        showEmptyRecent ||
+        (layout.projectFolders?.length ?? 0) > 0 ||
+        (layout.sectionBlocks?.length ?? 0) > 0));
   const preferredFolderProjectRef = useMemo(() => {
     if (selectedThreadKey === null) return null;
     const thread = threads.find(
@@ -1617,12 +1751,23 @@ function ChatsContent() {
       layout.snoozedShelfHeaderIndex ?? layout.settledShelfHeaderIndex ?? layout.items.length;
     const workingStart = layout.workingShelfHeaderIndex;
     const activeEnd = workingStart ?? snoozedStart;
-    let pinnedEnd = 0;
-    while (pinnedEnd < activeEnd && layout.items[pinnedEnd]?.pinned) {
-      pinnedEnd += 1;
-    }
+    const pinnedBlock = layout.sectionBlocks?.find((block) => block.section === "pinned");
+    const pinnedThreads =
+      layout.sectionBlocks != null
+        ? pinnedBlock === undefined
+          ? []
+          : layout.items
+              .slice(pinnedBlock.startIndex, pinnedBlock.startIndex + pinnedBlock.rowCount)
+              .map((entry) => entry.thread)
+        : (() => {
+            let pinnedEnd = 0;
+            while (pinnedEnd < activeEnd && layout.items[pinnedEnd]?.pinned) {
+              pinnedEnd += 1;
+            }
+            return layout.items.slice(0, pinnedEnd).map((entry) => entry.thread);
+          })();
     return {
-      pinnedThreadSet: new Set(layout.items.slice(0, pinnedEnd).map((entry) => entry.thread)),
+      pinnedThreadSet: new Set(pinnedThreads),
       workingThreadSet:
         workingStart === null
           ? new Set<EnvironmentThreadShell>()
@@ -1630,6 +1775,7 @@ function ChatsContent() {
     };
   }, [
     layout.items,
+    layout.sectionBlocks,
     layout.workingShelfHeaderIndex,
     layout.snoozedShelfHeaderIndex,
     layout.settledShelfHeaderIndex,
@@ -1658,7 +1804,9 @@ function ChatsContent() {
     let includesThread = false;
     let currentFolderSection: string | null = null;
     let pinnedHeaderInserted = false;
-    const pinnedCount = searching ? 0 : pinnedThreadSet.size;
+    let seenSectionHeader = false;
+    const hasSectionBlocks = layout.sectionBlocks != null;
+    const pinnedCount = searching || hasSectionBlocks ? 0 : pinnedThreadSet.size;
     const pushGrouped = (sectionId: string | null, row: ListItem<Rows>) => {
       groupedEntries.push({ sectionId: inSidebar ? null : sectionId, row });
     };
@@ -1680,15 +1828,17 @@ function ChatsContent() {
           ? "search"
           : isPinnedRow
             ? "pinned"
-            : entry.item.variant === "folder"
-              ? (currentFolderSection ?? "active")
-              : workingThreadSet.has(entry.item.thread)
-                ? "shelf:working"
-                : entry.item.snoozed
-                  ? "shelf:snoozed"
-                  : entry.item.variant === "slim"
-                    ? "shelf:settled"
-                    : "active";
+            : entry.item.recent === true
+              ? "section:recent"
+              : entry.item.variant === "folder"
+                ? (currentFolderSection ?? "active")
+                : workingThreadSet.has(entry.item.thread)
+                  ? "shelf:working"
+                  : entry.item.snoozed
+                    ? "shelf:snoozed"
+                    : entry.item.variant === "slim"
+                      ? "shelf:settled"
+                      : "active";
         pushGrouped(sectionId, {
           type: threadRowCellType(entry.item),
           key: entry.key,
@@ -1786,6 +1936,57 @@ function ChatsContent() {
               : {}),
           },
         });
+      } else if (entry.type === "list-section-header") {
+        const isFirst = !seenSectionHeader;
+        seenSectionHeader = true;
+        if (entry.section === "projects") currentFolderSection = null;
+        const recentTarget = entry.section === "recent" ? scratchNewThreadProject : undefined;
+        pushGrouped(null, {
+          type: "sectionHeader",
+          key: entry.key,
+          data: {
+            section: entry.section,
+            count: entry.count,
+            hiddenCount: entry.hiddenCount,
+            collapsed: entry.collapsed,
+            dot: entry.dot,
+            canMoveUp: entry.canMoveUp,
+            canMoveDown: entry.canMoveDown,
+            canResetOrder: !isDefaultSectionOrder,
+            canCollapseProjects: entry.section === "projects" && canCollapseAllFolders,
+            canExpandProjects: entry.section === "projects" && canExpandAllFolders,
+            isFirst,
+            sidebarPane: inSidebar,
+            onToggle: () => toggleSection(entry.section),
+            onMoveUp: () => moveSection(entry.section, "up"),
+            onMoveDown: () => moveSection(entry.section, "down"),
+            onResetOrder: resetSectionOrder,
+            ...(entry.section === "projects"
+              ? {
+                  onCollapseProjects: collapseAllProjectFolders,
+                  onExpandProjects: expandAllProjectFolders,
+                }
+              : {}),
+            ...(recentTarget
+              ? {
+                  newThreadProjectKey: `${recentTarget.environmentId}:${recentTarget.id}`,
+                  onNewThread: () => startNewThreadInProject(recentTarget),
+                }
+              : {}),
+          },
+        });
+      } else if (entry.type === "list-section-more") {
+        pushGrouped(`section:${entry.section}`, {
+          type: "sectionMore",
+          key: entry.key,
+          data: {
+            hiddenCount: entry.hiddenCount,
+            nextVisibleLimit: entry.nextVisibleLimit,
+            sidebarPane: inSidebar,
+            onPress: () =>
+              setRecentVisibleLimit(entry.hiddenCount > 0 ? entry.nextVisibleLimit : undefined),
+          },
+        });
       } else if (entry.type === "list-project-folder-more") {
         pushGrouped(`folder:${entry.folderKey}`, {
           type: "projectFolderMore",
@@ -1850,7 +2051,11 @@ function ChatsContent() {
       const cardPosition: CardPosition =
         !prevSame && !nextSame ? "single" : !prevSame ? "first" : !nextSame ? "last" : "middle";
       const prevRow = index > 0 ? groupedEntries[index - 1]?.row : undefined;
-      const cardTopGap = !prevSame && seenCardSection && prevRow?.type !== "pinnedHeader";
+      const cardTopGap =
+        !prevSame &&
+        seenCardSection &&
+        prevRow?.type !== "pinnedHeader" &&
+        prevRow?.type !== "sectionHeader";
       if (!prevSame) seenCardSection = true;
       switch (row.type) {
         case "thread":
@@ -1864,6 +2069,8 @@ function ChatsContent() {
         case "projectFolder":
           return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
         case "projectFolderMore":
+          return { ...row, data: { ...row.data, cardPosition } };
+        case "sectionMore":
           return { ...row, data: { ...row.data, cardPosition } };
         case "shelf":
           return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
@@ -1908,8 +2115,14 @@ function ChatsContent() {
     environmentCount,
     showEnvironmentLabel,
     searching,
+    layout.sectionBlocks,
     pinnedThreadSet,
     workingThreadSet,
+    isDefaultSectionOrder,
+    scratchNewThreadProject,
+    toggleSection,
+    moveSection,
+    resetSectionOrder,
     projectFilter,
     canCollapseAllFolders,
     canExpandAllFolders,
@@ -2094,21 +2307,36 @@ function ChatsContent() {
 
   const navMenuItems = [
     {
-      id: "view-mode:folders",
-      title: m(msg("Group by project")),
-      icon: "folder",
-      selected: boringSidebarEnabled,
+      id: "view-mode:timeline",
+      title: m(SIDEBAR_LAYOUT_MODE_LABELS.timeline),
+      icon: "list.bullet",
+      selected: sidebarLayoutMode === "timeline",
       onPress: () => {
-        if (!boringSidebarEnabled) void savePreferences({ boringSidebarEnabled: true });
+        if (sidebarLayoutMode !== "timeline") {
+          void savePreferences(sidebarLayoutModePatch("timeline"));
+        }
       },
     },
     {
-      id: "view-mode:timeline",
-      title: m(msg("Timeline")),
-      icon: "list.bullet",
-      selected: !boringSidebarEnabled,
+      id: "view-mode:folders",
+      title: m(SIDEBAR_LAYOUT_MODE_LABELS.projects),
+      icon: "folder",
+      selected: sidebarLayoutMode === "projects",
       onPress: () => {
-        if (boringSidebarEnabled) void savePreferences({ boringSidebarEnabled: false });
+        if (sidebarLayoutMode !== "projects") {
+          void savePreferences(sidebarLayoutModePatch("projects"));
+        }
+      },
+    },
+    {
+      id: "view-mode:sections",
+      title: m(SIDEBAR_LAYOUT_MODE_LABELS.sections),
+      icon: "square.grid.2x2",
+      selected: sidebarLayoutMode === "sections",
+      onPress: () => {
+        if (sidebarLayoutMode !== "sections") {
+          void savePreferences(sidebarLayoutModePatch("sections"));
+        }
       },
     },
     ...(boringSidebarEnabled && canCollapseAllFolders

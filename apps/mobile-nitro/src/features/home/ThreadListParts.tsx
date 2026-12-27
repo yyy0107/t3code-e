@@ -1,6 +1,7 @@
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  SIDEBAR_SECTION_LABELS,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   projectFolderMoreCount,
   resolveThreadListSnoozeMenuSelection,
@@ -8,12 +9,12 @@ import {
   type ProjectFolderDot,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
+import type { SidebarSectionId, SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   threadGroupPinnable,
   type ThreadGroupDestination,
 } from "@t3tools/client-runtime/state/thread-groups";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
@@ -56,6 +57,203 @@ const CARD_SEPARATOR_INSET_LAYOUT = {
   height: 1,
   marginLeft: GROUPED_CARD_INNER_INSET + 28,
 } as const;
+
+const SECTION_HEADER_ACTION_IDS = {
+  newThread: "section:new-thread",
+  collapseProjects: "section:collapse-projects",
+  expandProjects: "section:expand-projects",
+  moveUp: "section:move-up",
+  moveDown: "section:move-down",
+  resetOrder: "section:reset-order",
+} as const;
+
+const SECTION_ICONS: Readonly<Record<SidebarSectionId, string>> = {
+  pinned: "pin",
+  projects: "folder",
+  recent: "clock",
+};
+
+/** Reorderable section header for the Pinned / Projects / Recent layout mode. */
+export function SectionGroupHeader(props: {
+  readonly section: SidebarSectionId;
+  readonly count: number;
+  readonly hiddenCount: number;
+  readonly collapsed: boolean;
+  readonly dot: ProjectFolderDot | null;
+  readonly canMoveUp: boolean;
+  readonly canMoveDown: boolean;
+  readonly canResetOrder: boolean;
+  readonly canCollapseProjects?: boolean;
+  readonly canExpandProjects?: boolean;
+  readonly isFirst: boolean;
+  readonly sidebarPane?: boolean;
+  readonly onToggle: () => void;
+  readonly onNewThread?: (() => void) | undefined;
+  readonly onMoveUp: () => void;
+  readonly onMoveDown: () => void;
+  readonly onResetOrder: () => void;
+  readonly onCollapseProjects?: (() => void) | undefined;
+  readonly onExpandProjects?: (() => void) | undefined;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
+  const color = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
+
+  const menuItems = (): ReadonlyArray<MenuEntry> => [
+    ...(props.onNewThread === undefined
+      ? []
+      : [
+          {
+            id: SECTION_HEADER_ACTION_IDS.newThread,
+            title: m(msg("New thread without project")),
+            systemImage: "square.and.pencil",
+          },
+        ]),
+    ...(props.canCollapseProjects === true && props.onCollapseProjects !== undefined
+      ? [
+          {
+            id: SECTION_HEADER_ACTION_IDS.collapseProjects,
+            title: m(msg("Collapse all projects")),
+            systemImage: "chevron.right",
+          },
+        ]
+      : []),
+    ...(props.canExpandProjects === true && props.onExpandProjects !== undefined
+      ? [
+          {
+            id: SECTION_HEADER_ACTION_IDS.expandProjects,
+            title: m(msg("Expand all projects")),
+            systemImage: "chevron.down",
+          },
+        ]
+      : []),
+    ...(props.canMoveUp
+      ? [
+          {
+            id: SECTION_HEADER_ACTION_IDS.moveUp,
+            title: m(msg("Move section up")),
+            systemImage: "arrow.up",
+          },
+        ]
+      : []),
+    ...(props.canMoveDown
+      ? [
+          {
+            id: SECTION_HEADER_ACTION_IDS.moveDown,
+            title: m(msg("Move section down")),
+            systemImage: "arrow.down",
+          },
+        ]
+      : []),
+    ...(props.canResetOrder
+      ? [
+          {
+            id: SECTION_HEADER_ACTION_IDS.resetOrder,
+            title: m(msg("Reset section order")),
+            systemImage: "arrow.counterclockwise",
+          },
+        ]
+      : []),
+  ];
+
+  const handleSelect = (id: string) => {
+    switch (id) {
+      case SECTION_HEADER_ACTION_IDS.newThread:
+        props.onNewThread?.();
+        return;
+      case SECTION_HEADER_ACTION_IDS.collapseProjects:
+        props.onCollapseProjects?.();
+        return;
+      case SECTION_HEADER_ACTION_IDS.expandProjects:
+        props.onExpandProjects?.();
+        return;
+      case SECTION_HEADER_ACTION_IDS.moveUp:
+        props.onMoveUp();
+        return;
+      case SECTION_HEADER_ACTION_IDS.moveDown:
+        props.onMoveDown();
+        return;
+      case SECTION_HEADER_ACTION_IDS.resetOrder:
+        props.onResetOrder();
+        return;
+    }
+  };
+
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 16,
+        paddingRight: sidebarPane ? 10 : 12,
+        paddingTop: props.isFirst ? 4 : 14,
+        paddingBottom: 6,
+      }}
+    >
+      <ContextMenu items={menuItems} onSelect={handleSelect} layout={{ flex: 1 }}>
+        <Pressable
+          onPress={props.onToggle}
+          layout={{
+            flex: 1,
+            minHeight: 28,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <Icon name={SECTION_ICONS[props.section]} size={11} color={color} />
+          <Text
+            fontSize={13}
+            fontWeight="medium"
+            color={color}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={{ flex: 1 }}
+          >
+            {m(SIDEBAR_SECTION_LABELS[props.section])}
+          </Text>
+          {props.dot !== null ? (
+            <View
+              layout={{ width: 6, height: 6 }}
+              style={{ background: FOLDER_DOT_COLOR[props.dot](theme), cornerRadius: 3 }}
+            />
+          ) : null}
+          {props.collapsed && props.hiddenCount > 0 ? (
+            <Text fontSize={12} color={color}>
+              {String(props.hiddenCount)}
+            </Text>
+          ) : null}
+        </Pressable>
+      </ContextMenu>
+      {props.onNewThread === undefined ? null : (
+        <Pressable
+          onPress={props.onNewThread}
+          accessibilityTitle={m(msg("New thread without project"))}
+          layout={{
+            width: 28,
+            height: 28,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon name="plus" size={13} color={color} />
+        </Pressable>
+      )}
+      <Pressable
+        onPress={props.onToggle}
+        layout={{
+          width: 26,
+          height: 28,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Icon name={props.collapsed ? "chevron.right" : "chevron.down"} size={11} color={color} />
+      </Pressable>
+    </View>
+  );
+}
 
 /** Apple iOS grouped section title rendered on the grouped canvas above the Pinned card. */
 export function PinnedSectionHeader(props: {

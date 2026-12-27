@@ -45,7 +45,7 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import type { SidebarSectionId, SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
@@ -99,6 +99,8 @@ import type {
   ThreadListGroupHeading,
   ThreadListProjectFolderListItem,
   ThreadListProjectFolderMoreListItem,
+  ThreadListSectionHeaderListItem,
+  ThreadListSectionMoreListItem,
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -152,6 +154,7 @@ import {
   resolveThreadListStatus,
   resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
+  SIDEBAR_SECTION_LABELS,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadHasUnseenCompletion,
   threadListMinute,
@@ -1156,6 +1159,164 @@ export function renderThreadListProjectFolderRow(input: {
       onToggle={input.onToggle}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
+      pane={input.pane}
+    />
+  );
+}
+
+const SECTION_HEADER_ICONS: Readonly<Record<SidebarSectionId, AppSymbolName>> = {
+  pinned: "pin",
+  projects: "folder",
+  recent: "clock",
+};
+
+const ThreadListSectionHeader = memo(function ThreadListSectionHeader(props: {
+  readonly item: ThreadListSectionHeaderListItem;
+  readonly canResetOrder: boolean;
+  readonly targetProject: EnvironmentProject | undefined;
+  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+  readonly onToggle: (section: SidebarSectionId) => void;
+  readonly onMove: (section: SidebarSectionId, direction: "up" | "down") => void;
+  readonly onResetOrder: () => void;
+  readonly pane: "screen" | "sidebar";
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const sidebarPane = props.pane === "sidebar";
+  const { item } = props;
+  const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const title = messages(SIDEBAR_SECTION_LABELS[item.section]);
+  const menuActions: MenuAction[] = [
+    ...(props.targetProject !== undefined
+      ? [
+          {
+            id: "new-thread",
+            title: gt`New thread without project`,
+            image: "square.and.pencil",
+          },
+        ]
+      : []),
+    ...(item.canMoveUp ? [{ id: "move-up", title: gt`Move section up`, image: "arrow.up" }] : []),
+    ...(item.canMoveDown
+      ? [{ id: "move-down", title: gt`Move section down`, image: "arrow.down" }]
+      : []),
+    ...(props.canResetOrder
+      ? [{ id: "reset-order", title: gt`Reset section order`, image: "arrow.counterclockwise" }]
+      : []),
+  ];
+
+  const handleMenuAction = ({
+    nativeEvent,
+  }: {
+    readonly nativeEvent: { readonly event: string };
+  }) => {
+    switch (nativeEvent.event) {
+      case "new-thread":
+        if (props.targetProject) props.onNewThreadInProject(props.targetProject);
+        return;
+      case "move-up":
+        props.onMove(item.section, "up");
+        return;
+      case "move-down":
+        props.onMove(item.section, "down");
+        return;
+      case "reset-order":
+        props.onResetOrder();
+        return;
+    }
+  };
+
+  return (
+    <View className={cn("mt-3 flex-row items-center gap-1.5", sidebarPane ? "px-3" : "px-5")}>
+      <Menu
+        actions={menuActions}
+        shouldOpenOnLongPress
+        onPressAction={handleMenuAction}
+        style={{ minWidth: 0, flex: 1 }}
+      >
+        <Pressable
+          accessibilityLabel={title}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: !item.collapsed }}
+          disabled={item.disabled}
+          onPress={() => props.onToggle(item.section)}
+          className="min-h-8 flex-row items-center gap-2"
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        >
+          <SymbolView
+            name={SECTION_HEADER_ICONS[item.section]}
+            size={12}
+            tintColorClassName={mutedTint}
+            type="monochrome"
+          />
+          <Text
+            className={cn("min-w-0 flex-1 text-xs font-t3-semibold", mutedText)}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+          {item.dot !== null ? (
+            <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[item.dot])} />
+          ) : null}
+          {item.collapsed && item.hiddenCount > 0 ? (
+            <Text className={cn("text-xs tabular-nums", mutedText)}>{item.hiddenCount}</Text>
+          ) : null}
+          <SymbolView
+            name="chevron.down"
+            size={11}
+            tintColorClassName={mutedTint}
+            type="monochrome"
+            style={{ transform: [{ rotate: item.collapsed ? "-90deg" : "0deg" }] }}
+          />
+        </Pressable>
+      </Menu>
+      {props.targetProject !== undefined ? (
+        <Pressable
+          accessibilityLabel={gt`New thread without project`}
+          accessibilityRole="button"
+          onPress={() => props.onNewThreadInProject(props.targetProject!)}
+          className="size-8 items-center justify-center"
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        >
+          <SymbolView name="plus" size={14} tintColorClassName={mutedTint} type="monochrome" />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+});
+
+export function renderThreadListSectionRow(input: {
+  readonly item: ThreadListSectionHeaderListItem | ThreadListSectionMoreListItem;
+  readonly canResetOrder: boolean;
+  readonly recentTargetProject: EnvironmentProject | undefined;
+  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+  readonly onToggle: (section: SidebarSectionId) => void;
+  readonly onMove: (section: SidebarSectionId, direction: "up" | "down") => void;
+  readonly onResetOrder: () => void;
+  readonly onSetRecentVisibleLimit: (nextVisibleLimit: number | null) => void;
+  readonly pane: "screen" | "sidebar";
+}) {
+  if (input.item.type === "list-section-more") {
+    return (
+      <ThreadListProjectFolderMoreRow
+        folderKey={`section:${input.item.section}`}
+        hiddenCount={input.item.hiddenCount}
+        nextVisibleLimit={input.item.nextVisibleLimit}
+        onPress={(_, nextLimit) => input.onSetRecentVisibleLimit(nextLimit)}
+        pane={input.pane}
+      />
+    );
+  }
+  return (
+    <ThreadListSectionHeader
+      item={input.item}
+      canResetOrder={input.canResetOrder}
+      targetProject={input.item.section === "recent" ? input.recentTargetProject : undefined}
+      onNewThreadInProject={input.onNewThreadInProject}
+      onToggle={input.onToggle}
+      onMove={input.onMove}
+      onResetOrder={input.onResetOrder}
       pane={input.pane}
     />
   );

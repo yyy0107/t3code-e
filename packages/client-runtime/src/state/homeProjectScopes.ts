@@ -240,10 +240,13 @@ export function buildBoringProjectFolderScopes(input: {
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
+  readonly excludeScratch?: boolean;
 }): ReadonlyArray<HomeProjectScope> {
-  if (input.filterScope !== null) return [input.filterScope];
+  const allow = (scope: HomeProjectScope) =>
+    input.excludeScratch !== true || scope.representative.isScratch !== true;
+  if (input.filterScope !== null) return allow(input.filterScope) ? [input.filterScope] : [];
   const sorted = sortHomeProjectScopes({
-    scopes: input.projectScopes,
+    scopes: input.projectScopes.filter(allow),
     threads: input.threads,
     pendingTasks: [],
     projectSortOrder: "updated_at",

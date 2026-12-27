@@ -22,6 +22,7 @@ import {
   type ThreadListItem,
   type ThreadListMessageMatches,
   type ThreadListProjectFolders,
+  type ThreadListSectionsConfig,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -185,14 +186,15 @@ export function useThreadList(input: {
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
+  readonly sections?: ThreadListSectionsConfig | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
-  const { threads, workingShelfEnabled, projectFolders = null } = input;
-  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
+  const { threads, workingShelfEnabled, projectFolders = null, sections = null } = input;
+  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null || sections !== null;
   const layoutTime = useMemo(
     () => threadListLayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -204,8 +206,11 @@ export function useThreadList(input: {
   );
   const inbox = useMemo(
     () =>
-      observeInbox(workingShelfEnabled && projectFolders === null ? threads : null, inboxVersion),
-    [threads, workingShelfEnabled, projectFolders, inboxVersion],
+      observeInbox(
+        workingShelfEnabled && projectFolders === null && sections === null ? threads : null,
+        inboxVersion,
+      ),
+    [threads, workingShelfEnabled, projectFolders, sections, inboxVersion],
   );
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const orderedReorderSections = useMemo(
@@ -307,6 +312,7 @@ export function useThreadList(input: {
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         projectFolders,
+        sections,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -341,6 +347,7 @@ export function useThreadList(input: {
       workingShelfEnabled,
       input.workingShelfExpanded,
       projectFolders,
+      sections,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,
@@ -390,6 +397,7 @@ export function useThreadList(input: {
       items: layout.items,
       pendingTasks,
       projectFolders: layout.projectFolders,
+      sectionBlocks: layout.sectionBlocks,
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -430,13 +438,22 @@ const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
 
 export function useThreadListProjectFolders(input: {
   readonly enabled: boolean;
+  readonly excludeScratch?: boolean;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly selectedThreadKey: string | null;
 }) {
-  const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const {
+    enabled,
+    excludeScratch = false,
+    projectScopes,
+    threads,
+    filterScope,
+    collapsedKeys,
+    selectedThreadKey,
+  } = input;
   const [visibleLimitByKey, setVisibleLimitByKey] = useState<ReadonlyMap<string, number>>(
     () => new Map(),
   );
@@ -454,13 +471,26 @@ export function useThreadListProjectFolders(input: {
   }, [enabled, projectScopes, filterScope]);
   const projectFolders = useMemo((): ThreadListProjectFolders | null => {
     if (!enabled) return null;
-    const scopes = buildBoringProjectFolderScopes({ projectScopes, threads, filterScope });
+    const scopes = buildBoringProjectFolderScopes({
+      projectScopes,
+      threads,
+      filterScope,
+      excludeScratch,
+    });
     return {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
       collapsedKeys,
       visibleLimitByKey: activeVisibleLimitByKey,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, activeVisibleLimitByKey]);
+  }, [
+    enabled,
+    excludeScratch,
+    projectScopes,
+    threads,
+    filterScope,
+    collapsedKeys,
+    activeVisibleLimitByKey,
+  ]);
   const selectedThread =
     selectedThreadKey === null
       ? undefined

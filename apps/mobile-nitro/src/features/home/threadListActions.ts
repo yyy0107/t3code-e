@@ -2,7 +2,11 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  getThreadListOrderedSection,
+  isProjectFolderSidebarMode,
+  resolveSidebarLayoutMode,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -779,7 +783,10 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     return settled;
   }
   const prefs = readPreferences();
-  if (section === "active" && (prefs.boringSidebarEnabled || prefs.workingShelfEnabled)) {
+  if (
+    section === "active" &&
+    (isProjectFolderSidebarMode(resolveSidebarLayoutMode(prefs)) || prefs.workingShelfEnabled)
+  ) {
     if (!configLoaded(thread)) return false;
     const lifecycle = threadDropLifecycle(thread, "active", new Date().toISOString());
     if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;

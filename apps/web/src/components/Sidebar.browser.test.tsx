@@ -2009,4 +2009,115 @@ describe("sidebar project folders", () => {
     );
     await expect.poll(folderNames).toEqual(["beta", "alpha"]);
   });
+
+  it("renders Pinned, Projects, and Recent sections in sections mode and reorders them via drag-and-drop", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarLayoutMode: "sections",
+      boringSidebarEnabled: true,
+      sidebarSectionOrder: [],
+    });
+
+    const previousUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previousUiState, true));
+    useUiStateStore.setState({
+      projectOrder: [],
+      sidebarProjectScopeKeys: [],
+      projectExpandedById: {},
+    });
+
+    const alpha = project("alpha");
+    const scratch = {
+      ...project("scratch"),
+      title: "No project",
+      isScratch: true as const,
+    };
+    const pinnedThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: ThreadId.make("pinned-1"),
+      title: "Pinned task",
+      pinnedAt: "2026-01-01T01:00:00.000Z",
+      updatedAt: "2026-01-01T01:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-01-01T01:00:00.000Z",
+    });
+    const projectThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: ThreadId.make("project-1"),
+      title: "Alpha feature",
+      updatedAt: "2026-01-01T02:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-01-01T02:00:00.000Z",
+    });
+    const scratchThread = makeThreadFixture({
+      environmentId: scratch.environmentId,
+      projectId: scratch.id,
+      id: ThreadId.make("recent-1"),
+      title: "Quick scratch note",
+      updatedAt: "2026-01-01T03:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-01-01T03:00:00.000Z",
+    });
+
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T04:00");
+    vi.mocked(useProjects).mockReturnValue([alpha, scratch]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([pinnedThread, projectThread, scratchThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    const ui = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+
+    const sectionOrder = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLButtonElement>("button[data-sidebar-section-header]"),
+      ).map((button) => button.dataset.sidebarSectionHeader);
+    const folderNames = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="sidebar-project-folder"] > button[data-project-folder]',
+        ),
+      ).map((button) => button.querySelector("span.truncate")?.textContent?.trim());
+
+    await expect.poll(sectionOrder).toEqual(["pinned", "projects", "recent"]);
+    // Scratch project threads live under Recent rather than as a folder under Projects.
+    expect(folderNames()).toEqual(["alpha"]);
+    expect(
+      screen.container.querySelector('[data-sidebar-parent="section:recent"]')?.textContent,
+    ).toContain("Quick scratch note");
+
+    const recentHeader = screen.container.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-section-header="recent"]',
+    )!;
+    const pinnedHeader = screen.container.querySelector<HTMLButtonElement>(
+      'button[data-sidebar-section-header="pinned"]',
+    )!;
+    const dataTransfer = new DataTransfer();
+    await act(async () => {
+      recentHeader.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+    });
+    await act(async () => {
+      pinnedHeader.dispatchEvent(
+        new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }),
+      );
+      pinnedHeader.dispatchEvent(
+        new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }),
+      );
+      recentHeader.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+    });
+
+    await expect.poll(sectionOrder).toEqual(["recent", "pinned", "projects"]);
+    expect(getClientSettings().sidebarSectionOrder).toEqual(["recent", "pinned", "projects"]);
+  });
 });

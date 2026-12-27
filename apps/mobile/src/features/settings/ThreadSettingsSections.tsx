@@ -1,3 +1,14 @@
+import {
+  isDefaultSidebarSectionOrder,
+  isSidebarLayoutMode,
+  moveSidebarSectionOrder,
+  normalizeSidebarSectionOrder,
+  resolveSidebarLayoutMode,
+  SIDEBAR_LAYOUT_MODE_LABELS,
+  SIDEBAR_LAYOUT_MODES,
+  SIDEBAR_SECTION_LABELS,
+  sidebarLayoutModePatch,
+} from "@t3tools/client-runtime/state/thread-list";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
@@ -11,7 +22,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentProps } from "react";
-import { Platform, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
@@ -20,7 +31,9 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
@@ -37,12 +50,25 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const boringSidebarEnabled =
-    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
+  const sidebarLayoutMode = AsyncResult.isSuccess(preferences)
+    ? resolveSidebarLayoutMode(preferences.value)
+    : ("timeline" as const);
+  const sidebarSectionOrder = normalizeSidebarSectionOrder(
+    AsyncResult.isSuccess(preferences) ? preferences.value.sidebarSectionOrder : undefined,
+  );
+  const isDefaultSectionOrder = isDefaultSidebarSectionOrder(
+    AsyncResult.isSuccess(preferences) ? preferences.value.sidebarSectionOrder : undefined,
+  );
 
   // Preference load errors resolve to empty preferences, so this only waits out the first read.
   if (!AsyncResult.isSuccess(preferences))
     return <SettingsScreen title={gt`Labs`}>{null}</SettingsScreen>;
+
+  const layoutActions = SIDEBAR_LAYOUT_MODES.map((mode) => ({
+    id: mode,
+    title: m(SIDEBAR_LAYOUT_MODE_LABELS[mode]),
+    state: sidebarLayoutMode === mode ? ("on" as const) : ("off" as const),
+  }));
 
   return (
     <SettingsScreen title={gt`Labs`}>
@@ -65,12 +91,14 @@ export function SettingsLabsRouteScreen() {
         )}
         <View className="gap-3">
           <SettingsSection title={gt`Sidebar`}>
-            <SettingsSwitchRow
-              icon="folder"
-              label={gt`Boring sidebar (group by project)`}
-              value={boringSidebarEnabled}
-              onValueChange={(value) => {
-                void savePreferences({ boringSidebarEnabled: value });
+            <SettingsSelectRow
+              label={gt`Sidebar layout`}
+              value={m(SIDEBAR_LAYOUT_MODE_LABELS[sidebarLayoutMode])}
+              actions={layoutActions}
+              onSelect={(id) => {
+                if (isSidebarLayoutMode(id)) {
+                  void savePreferences(sidebarLayoutModePatch(id));
+                }
               }}
             />
             <SettingsSwitchRow
@@ -81,9 +109,81 @@ export function SettingsLabsRouteScreen() {
             />
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+            {gt`Choose how the sidebar groups threads: Timeline, project folders, or reorderable Pinned, Projects & Recent sections (where Recent holds threads without a project).`}
           </Text>
         </View>
+        {sidebarLayoutMode === "sections" ? (
+          <View className="gap-3">
+            <SettingsSection title={gt`Section order`}>
+              {sidebarSectionOrder.map((sectionId, index) => (
+                <View
+                  key={sectionId}
+                  className={
+                    index > 0
+                      ? "min-h-13 flex-row items-center gap-3 border-t border-border-subtle px-4 py-2.5"
+                      : "min-h-13 flex-row items-center gap-3 px-4 py-2.5"
+                  }
+                >
+                  <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+                    {m(SIDEBAR_SECTION_LABELS[sectionId])}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Move ${{ section: m(SIDEBAR_SECTION_LABELS[sectionId]) }} up`}
+                    disabled={index === 0}
+                    onPress={() =>
+                      void savePreferences({
+                        sidebarSectionOrder: [
+                          ...moveSidebarSectionOrder(sidebarSectionOrder, sectionId, "up"),
+                        ],
+                      })
+                    }
+                    className="size-8 items-center justify-center rounded-full bg-surface-muted"
+                    style={{ opacity: index === 0 ? 0.35 : 1 }}
+                  >
+                    <SymbolView
+                      name="arrow.up"
+                      size={14}
+                      tintColorClassName="accent-foreground"
+                      type="monochrome"
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Move ${{ section: m(SIDEBAR_SECTION_LABELS[sectionId]) }} down`}
+                    disabled={index === sidebarSectionOrder.length - 1}
+                    onPress={() =>
+                      void savePreferences({
+                        sidebarSectionOrder: [
+                          ...moveSidebarSectionOrder(sidebarSectionOrder, sectionId, "down"),
+                        ],
+                      })
+                    }
+                    className="size-8 items-center justify-center rounded-full bg-surface-muted"
+                    style={{ opacity: index === sidebarSectionOrder.length - 1 ? 0.35 : 1 }}
+                  >
+                    <SymbolView
+                      name="arrow.down"
+                      size={14}
+                      tintColorClassName="accent-foreground"
+                      type="monochrome"
+                    />
+                  </Pressable>
+                </View>
+              ))}
+            </SettingsSection>
+            {!isDefaultSectionOrder ? (
+              <Button
+                label={gt`Reset section order`}
+                tone="secondary"
+                onPress={() => void savePreferences({ sidebarSectionOrder: [] })}
+              />
+            ) : null}
+            <Text className="px-2 text-sm text-foreground-muted">
+              {gt`Choose the order of Pinned, Projects, and Recent. You can also long-press a section header in the thread list to move it.`}
+            </Text>
+          </View>
+        ) : null}
         <View className="gap-3">
           <SettingsSection title={gt`Chat`}>
             <SettingsSwitchRow

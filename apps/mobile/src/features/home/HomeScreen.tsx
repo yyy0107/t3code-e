@@ -7,6 +7,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadListRowsAreEqual,
+  type ThreadListSectionsConfig,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -30,7 +31,7 @@ import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import type { SidebarProjectGroupingMode, SidebarSectionId } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import {
   use,
@@ -99,6 +100,7 @@ import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { useThreadRowLayout, useThreadSwipes } from "../threads/thread-row-layout";
 import {
   renderThreadListProjectFolderRow,
+  renderThreadListSectionRow,
   ThreadListGroupHeader,
   ThreadListPendingRow,
   ThreadListRow,
@@ -482,14 +484,25 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    sectionsSidebarEnabled,
+    sidebarSectionOrder,
+    isDefaultSectionOrder,
     collapsedProjectFolderKeys,
+    collapsedSectionKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleSection,
+    reorderSections,
+    resetSectionOrder,
   } = useThreadListShelfPreferences();
+  const [recentVisibleLimit, setRecentVisibleLimit] = useState<number | undefined>(undefined);
+  if (collapsedSectionKeys.has("recent") && recentVisibleLimit !== undefined) {
+    setRecentVisibleLimit(undefined);
+  }
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
   const {
@@ -500,12 +513,43 @@ export function HomeScreen(props: HomeScreenProps) {
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
+    excludeScratch: sectionsSidebarEnabled,
     projectScopes,
     threads: props.threads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
+  const scratchProjectKeys = useMemo(
+    () =>
+      new Set(
+        props.projects
+          .filter((project) => project.isScratch)
+          .map((project) => scopedProjectKey(project.environmentId, project.id)),
+      ),
+    [props.projects],
+  );
+  const showEmptyRecent =
+    sectionsSidebarEnabled &&
+    props.projects.length > 0 &&
+    (scopedProjectGroup === null || scopedProjectGroup.representative.isScratch === true);
+  const sectionsConfig = useMemo((): ThreadListSectionsConfig | null => {
+    if (!sectionsSidebarEnabled) return null;
+    return {
+      order: sidebarSectionOrder,
+      scratchProjectKeys,
+      showEmptyRecent,
+      collapsedSections: collapsedSectionKeys,
+      recentVisibleLimit,
+    };
+  }, [
+    sectionsSidebarEnabled,
+    sidebarSectionOrder,
+    scratchProjectKeys,
+    showEmptyRecent,
+    collapsedSectionKeys,
+    recentVisibleLimit,
+  ]);
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -575,6 +619,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    sections: sectionsConfig,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -632,7 +677,9 @@ export function HomeScreen(props: HomeScreenProps) {
     (boringSidebarEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         scopedProjectGroup !== null ||
-        (threadListLayout.projectFolders?.length ?? 0) > 0));
+        showEmptyRecent ||
+        (threadListLayout.projectFolders?.length ?? 0) > 0 ||
+        (threadListLayout.sectionBlocks?.length ?? 0) > 0));
   const listPaddingBottom = Math.max(
     noticeClearance,
     Platform.OS === "ios"
@@ -773,6 +820,32 @@ export function HomeScreen(props: HomeScreenProps) {
           pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
+    }
+    if (item.type === "list-section-header" || item.type === "list-section-more") {
+      const recentTargetProject = props.projects.find(
+        (project) =>
+          project.isScratch === true &&
+          project.archivedAt == null &&
+          (props.selectedEnvironmentId === null ||
+            project.environmentId === props.selectedEnvironmentId) &&
+          rowPermissionsByEnvironmentId.get(project.environmentId)?.canOperateThread === true,
+      );
+      return renderThreadListSectionRow({
+        item,
+        canResetOrder: !isDefaultSectionOrder,
+        recentTargetProject,
+        onNewThreadInProject,
+        onToggle: toggleSection,
+        onMove: (section: SidebarSectionId, direction: "up" | "down") => {
+          const visibleIds = (threadListLayout.sectionBlocks ?? []).map((block) => block.section);
+          const index = visibleIds.indexOf(section);
+          const target = visibleIds[index + (direction === "up" ? -1 : 1)];
+          if (target !== undefined) reorderSections(section, target);
+        },
+        onResetOrder: resetSectionOrder,
+        onSetRecentVisibleLimit: (nextLimit) => setRecentVisibleLimit(nextLimit ?? undefined),
+        pane: sidebarSurface ? "sidebar" : "screen",
+      });
     }
     if (item.type === "list-project-folder" || item.type === "list-project-folder-more") {
       return renderThreadListProjectFolderRow({

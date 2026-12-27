@@ -1,5 +1,6 @@
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { SidebarSectionId } from "@t3tools/contracts/settings";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
@@ -9,6 +10,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadListRowsAreEqual,
+  type ThreadListSectionsConfig,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
@@ -98,6 +100,7 @@ import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColu
 import { useThreadRowLayout, useThreadSwipes } from "./thread-row-layout";
 import {
   renderThreadListProjectFolderRow,
+  renderThreadListSectionRow,
   ThreadListGroupHeader,
   ThreadListPendingRow,
   ThreadListRow,
@@ -326,14 +329,25 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    sectionsSidebarEnabled,
+    sidebarSectionOrder,
+    isDefaultSectionOrder,
     collapsedProjectFolderKeys,
+    collapsedSectionKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleSection,
+    reorderSections,
+    resetSectionOrder,
   } = useThreadListShelfPreferences();
+  const [recentVisibleLimit, setRecentVisibleLimit] = useState<number | undefined>(undefined);
+  if (collapsedSectionKeys.has("recent") && recentVisibleLimit !== undefined) {
+    setRecentVisibleLimit(undefined);
+  }
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
   const {
@@ -344,12 +358,43 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
     enabled: boringSidebarEnabled,
+    excludeScratch: sectionsSidebarEnabled,
     projectScopes,
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
+  const scratchProjectKeys = useMemo(
+    () =>
+      new Set(
+        projects
+          .filter((project) => project.isScratch)
+          .map((project) => scopedProjectKey(project.environmentId, project.id)),
+      ),
+    [projects],
+  );
+  const showEmptyRecent =
+    sectionsSidebarEnabled &&
+    projects.length > 0 &&
+    (selectedProjectScope === null || selectedProjectScope.representative.isScratch === true);
+  const sectionsConfig = useMemo((): ThreadListSectionsConfig | null => {
+    if (!sectionsSidebarEnabled) return null;
+    return {
+      order: sidebarSectionOrder,
+      scratchProjectKeys,
+      showEmptyRecent,
+      collapsedSections: collapsedSectionKeys,
+      recentVisibleLimit,
+    };
+  }, [
+    sectionsSidebarEnabled,
+    sidebarSectionOrder,
+    scratchProjectKeys,
+    showEmptyRecent,
+    collapsedSectionKeys,
+    recentVisibleLimit,
+  ]);
   const now = useThreadListNow(threads);
   const {
     providersByEnvironmentId,
@@ -418,6 +463,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    sections: sectionsConfig,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -744,6 +790,33 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             pane="sidebar"
           />
         );
+      case "list-section-header":
+      case "list-section-more": {
+        const recentTargetProject = projects.find(
+          (project) =>
+            project.isScratch === true &&
+            project.archivedAt == null &&
+            (options.selectedEnvironmentId === null ||
+              project.environmentId === options.selectedEnvironmentId) &&
+            rowPermissionsByEnvironmentId.get(project.environmentId)?.canOperateThread === true,
+        );
+        return renderThreadListSectionRow({
+          item,
+          canResetOrder: !isDefaultSectionOrder,
+          recentTargetProject,
+          onNewThreadInProject,
+          onToggle: toggleSection,
+          onMove: (section: SidebarSectionId, direction: "up" | "down") => {
+            const visibleIds = (threadListLayout.sectionBlocks ?? []).map((block) => block.section);
+            const index = visibleIds.indexOf(section);
+            const target = visibleIds[index + (direction === "up" ? -1 : 1)];
+            if (target !== undefined) reorderSections(section, target);
+          },
+          onResetOrder: resetSectionOrder,
+          onSetRecentVisibleLimit: (nextLimit) => setRecentVisibleLimit(nextLimit ?? undefined),
+          pane: "sidebar",
+        });
+      }
       case "list-project-folder":
       case "list-project-folder-more":
         return renderThreadListProjectFolderRow({

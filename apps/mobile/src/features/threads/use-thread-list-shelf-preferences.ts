@@ -1,6 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadListGroupHeading } from "@t3tools/client-runtime/state/thread-list";
+import {
+  isDefaultSidebarSectionOrder,
+  isProjectFolderSidebarMode,
+  normalizeSidebarSectionOrder,
+  reorderSidebarSectionOrder,
+  resolveSidebarLayoutMode,
+  type ThreadListGroupHeading,
+} from "@t3tools/client-runtime/state/thread-list";
+import type { SidebarSectionId } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
 
@@ -18,13 +26,28 @@ export function useThreadListShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
-  const boringSidebarEnabled = loaded && preferencesResult.value.boringSidebarEnabled === true;
+  const sidebarLayoutMode = loaded
+    ? resolveSidebarLayoutMode(preferencesResult.value)
+    : ("timeline" as const);
+  const boringSidebarEnabled = isProjectFolderSidebarMode(sidebarLayoutMode);
+  const sectionsSidebarEnabled = sidebarLayoutMode === "sections";
+  const rawSectionOrder = loaded ? preferencesResult.value.sidebarSectionOrder : undefined;
+  const sidebarSectionOrder = useMemo(
+    () => normalizeSidebarSectionOrder(rawSectionOrder),
+    [rawSectionOrder],
+  );
+  const isDefaultSectionOrder = isDefaultSidebarSectionOrder(rawSectionOrder);
   const collapsedFolders = loaded
     ? preferencesResult.value.threadListCollapsedProjectFolders
     : null;
   const collapsedProjectFolderKeys = useMemo(
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
+  );
+  const collapsedSections = loaded ? preferencesResult.value.threadListCollapsedSections : null;
+  const collapsedSectionKeys = useMemo(
+    () => new Set((collapsedSections ?? []) as ReadonlyArray<SidebarSectionId>),
+    [collapsedSections],
   );
   const toggledGroups = loaded ? preferencesResult.value.threadListToggledGroups : null;
   const toggledGroupKeys = useMemo(() => new Set(toggledGroups ?? []), [toggledGroups]);
@@ -64,6 +87,30 @@ export function useThreadListShelfPreferences() {
       },
     });
   };
+  const toggleSection = (section: SidebarSectionId) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const next = new Set(current.threadListCollapsedSections ?? []);
+        if (!next.delete(section)) next.add(section);
+        return { threadListCollapsedSections: [...next] };
+      },
+    });
+  };
+  const reorderSections = (draggedId: SidebarSectionId, targetId: SidebarSectionId) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => ({
+        sidebarSectionOrder: [
+          ...reorderSidebarSectionOrder(current.sidebarSectionOrder, draggedId, targetId),
+        ],
+      }),
+    });
+  };
+  const resetSectionOrder = () => {
+    if (!loaded) return;
+    void savePreferences({ sidebarSectionOrder: [] });
+  };
 
   const toggleThreadGroup = ({ section, group }: ThreadListGroupHeading) => {
     if (!loaded) return;
@@ -84,13 +131,21 @@ export function useThreadListShelfPreferences() {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    sidebarLayoutMode,
     boringSidebarEnabled,
+    sectionsSidebarEnabled,
+    sidebarSectionOrder,
+    isDefaultSectionOrder,
     collapsedProjectFolderKeys,
+    collapsedSectionKeys,
     toggledGroupKeys,
     toggleThreadGroup,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
+    toggleSection,
+    reorderSections,
+    resetSectionOrder,
   } as const;
 }

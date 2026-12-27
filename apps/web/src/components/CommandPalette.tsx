@@ -41,6 +41,12 @@ import {
   getFilesystemBrowseTabCompletion,
 } from "@t3tools/client-runtime/state/filesystem";
 import {
+  resolveSidebarLayoutMode,
+  SIDEBAR_LAYOUT_MODE_LABELS,
+  SIDEBAR_LAYOUT_MODES,
+  sidebarLayoutModePatch,
+} from "@t3tools/client-runtime/state/thread-list";
+import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
@@ -494,7 +500,7 @@ function OpenCommandPaletteDialog(props: {
     if (value === "action:open-thread-pull-requests") preloadThreadPullRequestsPanel();
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
-  const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const sidebarLayoutMode = useClientSettings((settings) => resolveSidebarLayoutMode(settings));
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
   });
@@ -1952,19 +1958,27 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(themeEditorItem);
 
-  actionItems.push({
-    kind: "action",
-    value: "action:toggle-boring-sidebar",
-    title: boringSidebarEnabled ? gt`Turn off boring sidebar` : gt`Turn on boring sidebar`,
-    searchTerms: [
-      "toggle boring sidebar",
-      "group by project",
-      "project folders",
-      gt`Boring sidebar (group by project)`,
-    ],
-    icon: <FolderIcon className={ITEM_ICON_CLASS} />,
-    run: () => updateClientSettings({ boringSidebarEnabled: !boringSidebarEnabled }),
-  });
+  for (const mode of SIDEBAR_LAYOUT_MODES) {
+    if (mode === sidebarLayoutMode) continue;
+    const modeLabel = messages(SIDEBAR_LAYOUT_MODE_LABELS[mode]);
+    actionItems.push({
+      kind: "action",
+      value: `action:sidebar-layout-${mode}`,
+      title: gt`Switch sidebar to ${{ mode: modeLabel }}`,
+      searchTerms: [
+        "sidebar layout",
+        "boring sidebar",
+        mode === "timeline"
+          ? "timeline"
+          : mode === "projects"
+            ? "group by project folders"
+            : "pinned projects recent sections",
+        modeLabel,
+      ],
+      icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+      run: () => updateClientSettings(sidebarLayoutModePatch(mode)),
+    });
+  }
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

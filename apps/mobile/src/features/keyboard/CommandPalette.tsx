@@ -3,6 +3,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
+  resolveSidebarLayoutMode,
+  SIDEBAR_LAYOUT_MODE_LABELS,
+  SIDEBAR_LAYOUT_MODES,
+  sidebarLayoutModePatch,
+} from "@t3tools/client-runtime/state/thread-list";
+import {
   filterSearchableThreads,
   leadFor,
   nextShownOrder,
@@ -107,7 +113,9 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
-  toggleBoringSidebar: "folder",
+  "sidebarLayout:timeline": "list.bullet.indent",
+  "sidebarLayout:projects": "folder",
+  "sidebarLayout:sections": "square.grid.2x2",
   environments: "desktopcomputer",
   gitGraph: "arrow.triangle.branch",
   usage: "chart.bar.xaxis",
@@ -252,6 +260,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -263,8 +272,8 @@ export function CommandPalette(props: {
   const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const boringSidebarEnabled = useAtomValue(mobilePreferencesAtom, (prefs) =>
-    AsyncResult.isSuccess(prefs) ? prefs.value.boringSidebarEnabled === true : null,
+  const sidebarLayoutMode = useAtomValue(mobilePreferencesAtom, (prefs) =>
+    AsyncResult.isSuccess(prefs) ? resolveSidebarLayoutMode(prefs.value) : null,
   );
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -431,19 +440,27 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
-    if (boringSidebarEnabled !== null) {
-      actions.push({
-        key: "toggleBoringSidebar",
-        kind: "action",
-        title: boringSidebarEnabled ? gt`Turn off boring sidebar` : gt`Turn on boring sidebar`,
-        searchTerms: [
-          "toggle boring sidebar",
-          "group by project",
-          "project folders",
-          gt`Boring sidebar (group by project)`,
-        ],
-        run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
-      });
+    if (sidebarLayoutMode !== null) {
+      for (const mode of SIDEBAR_LAYOUT_MODES) {
+        if (mode === sidebarLayoutMode) continue;
+        const modeLabel = m(SIDEBAR_LAYOUT_MODE_LABELS[mode]);
+        actions.push({
+          key: `sidebarLayout:${mode}`,
+          kind: "action",
+          title: gt`Switch sidebar to ${{ mode: modeLabel }}`,
+          searchTerms: [
+            "sidebar layout",
+            "boring sidebar",
+            mode === "timeline"
+              ? "timeline"
+              : mode === "projects"
+                ? "group by project folders"
+                : "pinned projects recent sections",
+            modeLabel,
+          ],
+          run: () => void savePreferences(sidebarLayoutModePatch(mode)),
+        });
+      }
     }
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
@@ -610,7 +627,7 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
-    boringSidebarEnabled,
+    sidebarLayoutMode,
     savePreferences,
     environments.length,
     canTriage,
@@ -627,6 +644,7 @@ export function CommandPalette(props: {
     threads,
     triageEnvironmentId,
     gt,
+    m,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

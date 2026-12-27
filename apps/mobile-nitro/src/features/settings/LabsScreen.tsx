@@ -1,3 +1,13 @@
+import {
+  isDefaultSidebarSectionOrder,
+  moveSidebarSectionOrder,
+  normalizeSidebarSectionOrder,
+  resolveSidebarLayoutMode,
+  SIDEBAR_LAYOUT_MODE_LABELS,
+  SIDEBAR_LAYOUT_MODES,
+  SIDEBAR_SECTION_LABELS,
+  sidebarLayoutModePatch,
+} from "@t3tools/client-runtime/state/thread-list";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -5,7 +15,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettingsPatch, SidebarSectionId } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -19,11 +29,12 @@ import {
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -59,13 +70,50 @@ function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
   return environments;
 }
 
+const SIDEBAR_SECTION_ICONS: Readonly<Record<SidebarSectionId, string>> = {
+  pinned: "pin",
+  projects: "folder",
+  recent: "clock",
+};
+
+function SectionOrderActionButton(props: {
+  readonly icon: string;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled}
+      layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
+      style={{
+        background: theme.screen,
+        cornerRadius: 16,
+        opacity: props.disabled ? 0.35 : 1,
+      }}
+    >
+      <Icon name={props.icon} size={14} color={theme.foreground} />
+    </Pressable>
+  );
+}
+
 /** apps/mobile's Labs page: per-machine betas, each machine's own setting deciding. */
 export function LabsScreen() {
   const m = useMessages();
+  const theme = useTheme();
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const sidebarLayoutMode = useAtomValue(preferencesAtom, (prefs) =>
+    resolveSidebarLayoutMode(prefs),
+  );
+  const sidebarSectionOrder = useAtomValue(preferencesAtom, (prefs) =>
+    normalizeSidebarSectionOrder(prefs.sidebarSectionOrder),
+  );
+  const isDefaultSectionOrder = useAtomValue(preferencesAtom, (prefs) =>
+    isDefaultSidebarSectionOrder(prefs.sidebarSectionOrder),
+  );
   const foldBackgroundUpdates = useAtomValue(
     preferencesAtom,
     (prefs) => prefs.foldBackgroundUpdates,
@@ -84,19 +132,99 @@ export function LabsScreen() {
     <SettingsPage>
       {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
       <GroupedSection
-        key="sidebar"
-        title={m(msg("Sidebar"))}
+        key="sidebar-layout"
+        title={m(msg("Sidebar layout"))}
         footer={m(
           msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+            "Choose how the sidebar groups threads: Timeline, project folders, or reorderable Pinned, Projects & Recent sections (where Recent holds threads without a project).",
           ),
         )}
       >
-        <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
-          value={boringSidebarEnabled}
-          onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
+        {SIDEBAR_LAYOUT_MODES.map((mode) => (
+          <ChoiceRow
+            key={mode}
+            icon={
+              mode === "timeline"
+                ? "list.bullet"
+                : mode === "projects"
+                  ? "folder"
+                  : "square.grid.2x2"
+            }
+            title={m(SIDEBAR_LAYOUT_MODE_LABELS[mode])}
+            selected={sidebarLayoutMode === mode}
+            onPress={() => void savePreferences(sidebarLayoutModePatch(mode))}
+          />
+        ))}
+      </GroupedSection>
+      {sidebarLayoutMode === "sections" ? (
+        <GroupedSection
+          key="sidebar-section-order"
+          title={m(msg("Section order"))}
+          footer={m(
+            msg(
+              "Choose the order of Pinned, Projects, and Recent. You can also long-press a section header in the thread list to move it.",
+            ),
+          )}
+        >
+          {sidebarSectionOrder.map((sectionId, index) => (
+            <View
+              key={sectionId}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                minHeight: 50,
+                paddingLeft: 18,
+                paddingRight: 14,
+                paddingTop: 8,
+                paddingBottom: 8,
+              }}
+            >
+              <Icon name={SIDEBAR_SECTION_ICONS[sectionId]} size={18} color={theme.iconMuted} />
+              <Text
+                fontSize={16}
+                color={theme.foreground}
+                numberOfLines={1}
+                iosRenderer="core-text"
+                layout={{ flex: 1 }}
+              >
+                {m(SIDEBAR_SECTION_LABELS[sectionId])}
+              </Text>
+              <SectionOrderActionButton
+                icon="arrow.up"
+                disabled={index === 0}
+                onPress={() =>
+                  void savePreferences({
+                    sidebarSectionOrder: [
+                      ...moveSidebarSectionOrder(sidebarSectionOrder, sectionId, "up"),
+                    ],
+                  })
+                }
+              />
+              <SectionOrderActionButton
+                icon="arrow.down"
+                disabled={index === sidebarSectionOrder.length - 1}
+                onPress={() =>
+                  void savePreferences({
+                    sidebarSectionOrder: [
+                      ...moveSidebarSectionOrder(sidebarSectionOrder, sectionId, "down"),
+                    ],
+                  })
+                }
+              />
+            </View>
+          ))}
+        </GroupedSection>
+      ) : null}
+      {sidebarLayoutMode === "sections" && !isDefaultSectionOrder ? (
+        <Button
+          key="reset-section-order"
+          label={m(msg("Reset section order"))}
+          tone="secondary"
+          onPress={() => void savePreferences({ sidebarSectionOrder: [] })}
         />
+      ) : null}
+      <GroupedSection key="sidebar" title={m(msg("Sidebar"))}>
         <ToggleRow
           title={m(msg("Group color background"))}
           value={groupTint}

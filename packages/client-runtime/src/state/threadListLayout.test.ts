@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -16,11 +16,15 @@ import {
   changeThreadSwipe,
   DEFAULT_THREAD_SWIPES,
   getThreadListOrderedSection,
+  moveSidebarSectionOrder,
+  normalizeSidebarSectionOrder,
   partitionThreadList,
   PROJECT_FOLDER_PAGE_COUNT,
   PROJECT_FOLDER_PREVIEW_COUNT,
   projectFolderMoreCount,
   pruneCollapsedProjectFolderLimits,
+  reorderSidebarSectionOrder,
+  resolveSidebarLayoutMode,
   resolveThreadGroupHeadingAction,
   resolveThreadListProviderStack,
   resolveThreadSwipeButtons,
@@ -715,6 +719,156 @@ describe("provider instance fallback resolution", () => {
       displayName: "Work Claude",
       accentColor: "#22c55e",
       showBadge: true,
+    });
+  });
+});
+
+describe("sections sidebar mode", () => {
+  it("resolves layout modes and normalizes/reorders custom section order", () => {
+    expect(resolveSidebarLayoutMode({ sidebarLayoutMode: null, boringSidebarEnabled: false })).toBe(
+      "timeline",
+    );
+    expect(resolveSidebarLayoutMode({ sidebarLayoutMode: null, boringSidebarEnabled: true })).toBe(
+      "projects",
+    );
+    expect(
+      resolveSidebarLayoutMode({ sidebarLayoutMode: "sections", boringSidebarEnabled: false }),
+    ).toBe("sections");
+    expect(normalizeSidebarSectionOrder(["recent", "unknown", "recent"])).toEqual([
+      "recent",
+      "pinned",
+      "projects",
+    ]);
+    expect(
+      reorderSidebarSectionOrder(["pinned", "projects", "recent"], "recent", "pinned"),
+    ).toEqual(["recent", "pinned", "projects"]);
+    expect(moveSidebarSectionOrder(["pinned", "projects", "recent"], "projects", "up")).toEqual([
+      "projects",
+      "pinned",
+      "recent",
+    ]);
+  });
+
+  it("places pinned, non-scratch project folders, and scratch recent threads in custom order", () => {
+    const scratchProjectId = ProjectId.make("project-scratch");
+    const scratchThread = {
+      ...active!,
+      id: ThreadId.make("scratch-recent-1"),
+      projectId: scratchProjectId,
+      pinnedAt: null,
+    };
+    const pinnedScratch = {
+      ...pinned!,
+      id: ThreadId.make("scratch-pinned-1"),
+      projectId: scratchProjectId,
+      pinnedAt: "2026-06-01T10:00:00.000Z",
+    };
+    const projectThread = {
+      ...working!,
+      id: ThreadId.make("project-active-1"),
+      pinnedAt: null,
+    };
+    const scratchKeys = new Set([`${scratchThread.environmentId}:${scratchProjectId}`]);
+    const layout = buildThreadListItems({
+      threads: [projectThread, scratchThread, pinnedScratch],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [
+          {
+            key: "proj-a",
+            memberProjectRefs: [
+              { environmentId: projectThread.environmentId, projectId: projectThread.projectId },
+            ],
+          },
+        ],
+        collapsedKeys: new Set(),
+        visibleLimitByKey: new Map(),
+      },
+      sections: {
+        order: ["recent", "pinned", "projects"],
+        scratchProjectKeys: scratchKeys,
+      },
+    });
+    const rows = buildThreadListRowItems({ ...layout, pendingTasks: [] });
+    expect(rows.map((row) => row.key)).toEqual([
+      "list-section-header:recent",
+      `list-thread:${scratchThread.environmentId}:scratch-recent-1`,
+      "list-section-header:pinned",
+      `list-thread:${pinnedScratch.environmentId}:scratch-pinned-1`,
+      "list-section-header:projects",
+      "list-project-folder:proj-a",
+      `list-thread:${projectThread.environmentId}:project-active-1`,
+    ]);
+    const recentRow = rows[1]!;
+    expect(recentRow.type === "list-thread" && recentRow.item.recent).toBe(true);
+    expect(rows[0]).toMatchObject({
+      type: "list-section-header",
+      section: "recent",
+      canMoveUp: false,
+      canMoveDown: true,
+    });
+    expect(rows[2]).toMatchObject({
+      type: "list-section-header",
+      section: "pinned",
+      canMoveUp: true,
+      canMoveDown: true,
+    });
+    expect(rows[4]).toMatchObject({
+      type: "list-section-header",
+      section: "projects",
+      canMoveUp: true,
+      canMoveDown: false,
+    });
+  });
+
+  it("paginates Recent threads and keeps selected thread visible when a section collapses", () => {
+    const scratchProjectId = ProjectId.make("project-scratch");
+    const scratchThreads = Array.from({ length: 7 }, (_, index) => ({
+      ...active!,
+      id: ThreadId.make(`recent-${index}`),
+      projectId: scratchProjectId,
+      createdAt: "2026-06-01T00:00:00.000Z",
+      latestUserAuthoredMessageAt: `2026-06-01T00:${String(30 - index).padStart(2, "0")}:00.000Z`,
+      updatedAt: `2026-06-01T00:${String(30 - index).padStart(2, "0")}:00.000Z`,
+    }));
+    const scratchKeys = new Set([`${active!.environmentId}:${scratchProjectId}`]);
+    const expanded = buildThreadListItems({
+      threads: scratchThreads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { groups: [], collapsedKeys: new Set(), visibleLimitByKey: new Map() },
+      sections: { order: ["pinned", "projects", "recent"], scratchProjectKeys: scratchKeys },
+    });
+    const expandedRows = buildThreadListRowItems({ ...expanded, pendingTasks: [] });
+    expect(expandedRows.filter((row) => row.type === "list-thread")).toHaveLength(5);
+    expect(expandedRows.at(-1)).toMatchObject({
+      type: "list-section-more",
+      section: "recent",
+      hiddenCount: 2,
+      nextVisibleLimit: 10,
+    });
+
+    const collapsed = buildThreadListItems({
+      threads: scratchThreads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      selectedThreadKey: `${active!.environmentId}:recent-6`,
+      projectFolders: { groups: [], collapsedKeys: new Set(), visibleLimitByKey: new Map() },
+      sections: {
+        order: ["pinned", "projects", "recent"],
+        scratchProjectKeys: scratchKeys,
+        collapsedSections: new Set(["recent"]),
+      },
+    });
+    expect(collapsed.items.map((item) => item.thread.id)).toEqual(["recent-6"]);
+    expect(collapsed.sectionBlocks?.[0]).toMatchObject({
+      section: "recent",
+      collapsed: true,
+      hiddenCount: 6,
     });
   });
 });

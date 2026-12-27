@@ -99,6 +99,17 @@ export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 
+export const SidebarLayoutMode = Schema.Literals(["timeline", "projects", "sections"]);
+export type SidebarLayoutMode = typeof SidebarLayoutMode.Type;
+
+export const SidebarSectionId = Schema.Literals(["pinned", "projects", "recent"]);
+export type SidebarSectionId = typeof SidebarSectionId.Type;
+export const DEFAULT_SIDEBAR_SECTION_ORDER: readonly SidebarSectionId[] = [
+  "pinned",
+  "projects",
+  "recent",
+];
+
 export const SidebarProjectGroupingMode = Schema.Literals([
   "repository",
   "repository_path",
@@ -626,6 +637,14 @@ export const ClientSettingsSchema = Schema.Struct({
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  // Null inherits `boringSidebarEnabled` ("projects" when true, "timeline" when false).
+  sidebarLayoutMode: Schema.NullOr(SidebarLayoutMode).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  // Top-level section order for the "sections" sidebar mode. Empty means the default order.
+  sidebarSectionOrder: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
   ),
   threadPopoutWindowsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),

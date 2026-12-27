@@ -6,6 +6,12 @@ import {
   sameProjectGroupOrder,
   sortProjectsByGroupOrder,
 } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  resolveSidebarLayoutMode,
+  SIDEBAR_LAYOUT_MODE_LABELS,
+  SIDEBAR_LAYOUT_MODES,
+  sidebarLayoutModePatch,
+} from "@t3tools/client-runtime/state/thread-list";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -120,7 +126,9 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
-  toggleBoringSidebar: "folder",
+  "sidebarLayout:timeline": "list.bullet",
+  "sidebarLayout:projects": "folder",
+  "sidebarLayout:sections": "square.grid.2x2",
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
@@ -312,7 +320,9 @@ function OpenCommandPaletteContent() {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const sidebarLayoutMode = useAtomValue(preferencesAtom, (prefs) =>
+    resolveSidebarLayoutMode(prefs),
+  );
 
   const selection = useAtomValue(selectionAtom);
   const inputRef = useRef<TextInputRef | null>(null);
@@ -524,20 +534,26 @@ function OpenCommandPaletteContent() {
       });
     }
 
-    actions.push({
-      key: "toggleBoringSidebar",
-      kind: "action",
-      title: boringSidebarEnabled
-        ? m(msg("Turn off boring sidebar"))
-        : m(msg("Turn on boring sidebar")),
-      searchTerms: [
-        "toggle boring sidebar",
-        "group by project",
-        "project folders",
-        m(msg("Boring sidebar (group by project)")),
-      ],
-      run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
-    });
+    for (const mode of SIDEBAR_LAYOUT_MODES) {
+      if (mode === sidebarLayoutMode) continue;
+      const modeLabel = m(SIDEBAR_LAYOUT_MODE_LABELS[mode]);
+      actions.push({
+        key: `sidebarLayout:${mode}`,
+        kind: "action",
+        title: m(msg`Switch sidebar to ${{ mode: modeLabel }}`),
+        searchTerms: [
+          "sidebar layout",
+          "boring sidebar",
+          mode === "timeline"
+            ? "timeline"
+            : mode === "projects"
+              ? "group by project folders"
+              : "pinned projects recent sections",
+          modeLabel,
+        ],
+        run: () => void savePreferences(sidebarLayoutModePatch(mode)),
+      });
+    }
 
     if (canTriage && triageEnvironmentId !== null) {
       const label = labelByEnvironmentId.get(triageEnvironmentId);
@@ -677,7 +693,7 @@ function OpenCommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
-    boringSidebarEnabled,
+    sidebarLayoutMode,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,

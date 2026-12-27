@@ -580,9 +580,20 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
+    title: msg("Sidebar layout"),
     to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
+    searchTerms: [
+      msg(
+        "beta boring sidebar folders project tree timeline pinned projects recent sections drag reorder",
+      ),
+    ],
+  },
+  {
+    id: "sidebar-section-order",
+    title: msg("Section order"),
+    to: "/settings/labs",
+    targetId: "boring-sidebar",
+    searchTerms: [msg("beta pinned projects recent drag reorder sections sidebar")],
   },
   {
     id: "thread-groups",

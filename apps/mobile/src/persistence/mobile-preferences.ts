@@ -1,10 +1,14 @@
-import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
+import {
+  isSidebarLayoutMode,
+  ThreadSwipePreferences,
+} from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
+  type SidebarLayoutMode,
   type SidebarProjectGroupingMode,
   ToolCallVisibility,
   WorkingIndicatorAnimation,
@@ -202,6 +206,8 @@ export interface Preferences {
   readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
+  readonly sidebarLayoutMode?: SidebarLayoutMode;
+  readonly sidebarSectionOrder?: readonly string[];
   readonly foldBackgroundUpdates?: boolean;
   /** Set once the Labs page's experimental-features notice is dismissed. */
   readonly labsWarningAccepted?: boolean;
@@ -217,6 +223,7 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
+  readonly threadListCollapsedSections?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
@@ -328,6 +335,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     sidebarThreadGroupTint?: boolean;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
+    sidebarLayoutMode?: SidebarLayoutMode;
+    sidebarSectionOrder?: readonly string[];
     foldBackgroundUpdates?: boolean;
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
@@ -338,6 +347,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
+    threadListCollapsedSections?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
@@ -555,6 +565,18 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.boringSidebarEnabled === "boolean") {
     preferences.boringSidebarEnabled = parsed.boringSidebarEnabled;
   }
+  if (isSidebarLayoutMode(parsed.sidebarLayoutMode)) {
+    preferences.sidebarLayoutMode = parsed.sidebarLayoutMode;
+  }
+  if (Array.isArray(parsed.sidebarSectionOrder)) {
+    preferences.sidebarSectionOrder = [
+      ...new Set(
+        parsed.sidebarSectionOrder.filter(
+          (key): key is string => typeof key === "string" && key.length > 0,
+        ),
+      ),
+    ];
+  }
   if (typeof parsed.foldBackgroundUpdates === "boolean") {
     preferences.foldBackgroundUpdates = parsed.foldBackgroundUpdates;
   }
@@ -597,6 +619,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.threadListCollapsedProjectFolders = uniqueKeys(
       parsed.threadListCollapsedProjectFolders,
     );
+  }
+  if (Array.isArray(parsed.threadListCollapsedSections)) {
+    preferences.threadListCollapsedSections = uniqueKeys(parsed.threadListCollapsedSections);
   }
   if (Array.isArray(parsed.threadListToggledGroups)) {
     preferences.threadListToggledGroups = uniqueKeys(parsed.threadListToggledGroups);

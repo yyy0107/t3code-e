@@ -5,7 +5,9 @@ import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-i
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 import {
   getThreadListOrderedSection,
+  isProjectFolderSidebarMode,
   partitionThreadList,
+  resolveSidebarLayoutMode,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
@@ -222,7 +224,9 @@ export function ThreadArrangementSheet() {
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
+  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
+    isProjectFolderSidebarMode(resolveSidebarLayoutMode(prefs)),
+  );
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
