@@ -5,7 +5,9 @@ import {
   findSelfHostedEnvironmentUpdate,
   isNewerSelfHostedAndroidRelease,
   parseAndroidAppVersion,
+  parseSelfHostedAndroidReleaseManifest,
   parseSelfHostedFeedVersion,
+  parseSelfHostedReleaseNotes,
   selfHostedReleaseFeedFiles,
 } from "./selfHostedRelease.ts";
 
@@ -159,5 +161,37 @@ describe("selfHostedRelease", () => {
         { versionName: "0.1.19-nightly.20261227.23902", versionCode: 2026122712 },
       ),
     ).toBe(false);
+  });
+
+  it("parses self-hosted release notes from markdown strings and arrays", () => {
+    expect(
+      parseSelfHostedReleaseNotes(
+        "## What's changed\n- 新增移动端更新日志\n* 修复桌面端重连\n1. 优化性能",
+      ),
+    ).toEqual(["新增移动端更新日志", "修复桌面端重连", "优化性能"]);
+    expect(parseSelfHostedReleaseNotes(["- 项目一", "项目二", ""])).toEqual(["项目一", "项目二"]);
+    expect(parseSelfHostedReleaseNotes(null)).toEqual([]);
+  });
+
+  it("parses android-nightly.json manifests including releaseNotes", () => {
+    expect(
+      parseSelfHostedAndroidReleaseManifest({
+        versionCode: 2026122720,
+        versionName: "0.1.19-nightly.20261227.23909",
+        fileName: "t3code-nitro-nightly.apk",
+        apkUrl: "http://47.100.0.130/releases/t3code-nitro-nightly-latest-arm64-release.apk",
+        sizeBytes: 96_000_000,
+        updatedAt: "2026-12-27T15:00:00Z",
+        releaseNotes: "- 新增更新日志展示\n- 修复同步问题",
+      }),
+    ).toEqual({
+      versionCode: 2026122720,
+      versionName: "0.1.19-nightly.20261227.23909",
+      fileName: "t3code-nitro-nightly.apk",
+      apkUrl: "http://47.100.0.130/releases/t3code-nitro-nightly-latest-arm64-release.apk",
+      sizeBytes: 96_000_000,
+      updatedAt: "2026-12-27T15:00:00Z",
+      releaseNotes: ["新增更新日志展示", "修复同步问题"],
+    });
   });
 });

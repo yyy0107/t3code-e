@@ -6,6 +6,8 @@ import {
 import {
   isNewerSelfHostedAndroidRelease,
   parseAndroidAppVersion,
+  parseSelfHostedAndroidReleaseManifest,
+  type SelfHostedAndroidRelease,
 } from "@t3tools/client-runtime/relay";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
@@ -18,13 +20,9 @@ import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { cloudAccountAtom, readSelfHostedAccessToken } from "../../state/cloud.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 
-export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
+export type { SelfHostedAndroidRelease };
 
-export interface SelfHostedAndroidRelease {
-  readonly versionCode: number;
-  readonly versionName: string;
-  readonly apkUrl: string;
-}
+export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
 
 /** The newer store release this device can install, or null. */
 export const storeUpdateAtom = Atom.make<string | null>(null).pipe(
@@ -42,10 +40,17 @@ export const selfHostedReleaseAtom = Atom.make<SelfHostedAndroidRelease | null>(
   Atom.withLabel("nitro:self-hosted-release"),
 );
 
+/** The latest self-hosted Android manifest fetched from the relay, even when already installed. */
+export const selfHostedLatestReleaseAtom = Atom.make<SelfHostedAndroidRelease | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:self-hosted-latest-release"),
+);
+
 async function readSelfHostedAndroidUpdate(): Promise<string | null> {
   const relayUrl = getActiveRelayUrl().replace(/\/+$/u, "");
   if (relayUrl.length === 0) {
     appAtomRegistry.set(selfHostedReleaseAtom, null);
+    appAtomRegistry.set(selfHostedLatestReleaseAtom, null);
     return null;
   }
   const accessToken = await readSelfHostedAccessToken().catch(() => null);
@@ -62,30 +67,21 @@ async function readSelfHostedAndroidUpdate(): Promise<string | null> {
       : {}),
   });
   if (!response.ok) return null;
-  const data = (await response.json()) as Partial<SelfHostedAndroidRelease>;
-  if (
-    typeof data.versionCode !== "number" ||
-    typeof data.versionName !== "string" ||
-    typeof data.apkUrl !== "string" ||
-    data.apkUrl.trim().length === 0
-  ) {
+  const release = parseSelfHostedAndroidReleaseManifest(await response.json());
+  if (release === null) {
     return null;
   }
+  appAtomRegistry.set(selfHostedLatestReleaseAtom, release);
   const localVersion = parseAndroidAppVersion(t3Platform().appVersion());
   if (
     !isNewerSelfHostedAndroidRelease(localVersion, {
-      versionCode: data.versionCode,
-      versionName: data.versionName,
+      versionCode: release.versionCode,
+      versionName: release.versionName,
     })
   ) {
     appAtomRegistry.set(selfHostedReleaseAtom, null);
     return null;
   }
-  const release: SelfHostedAndroidRelease = {
-    versionCode: data.versionCode,
-    versionName: data.versionName,
-    apkUrl: data.apkUrl,
-  };
   appAtomRegistry.set(selfHostedReleaseAtom, release);
   return release.versionName;
 }

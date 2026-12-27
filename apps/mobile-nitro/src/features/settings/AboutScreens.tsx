@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
+import { keySelfHostedReleaseNotes } from "@t3tools/client-runtime/relay";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
@@ -33,6 +34,7 @@ import { WebView } from "../../ui/WebView.tsx";
 import {
   checkForStoreUpdateNow,
   openStorePage,
+  selfHostedLatestReleaseAtom,
   selfHostedReleaseAtom,
   storePlatform,
   storeUpdateAtom,
@@ -46,12 +48,22 @@ import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./license
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const theme = useTheme();
   const m = useMessages();
   const storeUpdate = useAtomValue(storeUpdateAtom);
   const installingUpdate = useAtomValue(storeUpdateInstallingAtom);
   const selfHostedRelease = useAtomValue(selfHostedReleaseAtom);
+  const selfHostedLatestRelease = useAtomValue(selfHostedLatestReleaseAtom);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const isAndroid = Platform.OS === "android";
+
+  useEffect(() => {
+    if (!IS_SELF_HOSTED_AUTH || !isAndroid || selfHostedLatestRelease !== null) return;
+    void checkForStoreUpdateNow();
+  }, [isAndroid, selfHostedLatestRelease]);
+
+  const displayedRelease = storeUpdate !== null ? selfHostedRelease : selfHostedLatestRelease;
+  const displayedReleaseNotes = displayedRelease?.releaseNotes ?? [];
 
   const handleManualUpdateCheck = async () => {
     if (checkingUpdate || installingUpdate) return;
@@ -148,6 +160,47 @@ export function AboutScreen() {
           onPress={() => navigation.push("Legal", undefined)}
         />
       </GroupedSection>
+      {displayedRelease !== null && displayedReleaseNotes.length > 0 ? (
+        <GroupedSection
+          title={storeUpdate !== null ? m(msg("Update release notes")) : m(msg("Release notes"))}
+        >
+          <View
+            layout={{
+              gap: 8,
+              paddingLeft: 18,
+              paddingRight: 18,
+              paddingTop: 12,
+              paddingBottom: 14,
+            }}
+          >
+            <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+              {displayedRelease.versionName}
+            </Text>
+            <View layout={{ gap: 6 }}>
+              {keySelfHostedReleaseNotes(displayedReleaseNotes).map(({ item, key }) => (
+                <Text
+                  key={key}
+                  fontSize={14}
+                  lineHeight={20}
+                  color={theme.foreground}
+                  numberOfLines={0}
+                >
+                  {`• ${item}`}
+                </Text>
+              ))}
+            </View>
+          </View>
+          {storeUpdate !== null ? (
+            <GroupedRow
+              icon="arrow.down.circle"
+              title={installingUpdate ? m(msg("Downloading…")) : m(msg("Update"))}
+              tint={theme.primary}
+              chevron
+              onPress={openStorePage}
+            />
+          ) : null}
+        </GroupedSection>
+      ) : null}
       {presentations.size === 0 ? null : (
         <GroupedSection title={m(msg("Environments"))}>
           {[...presentations.entries()].map(([environmentId, presentation]) => (

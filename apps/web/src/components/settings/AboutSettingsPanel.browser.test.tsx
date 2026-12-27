@@ -24,14 +24,20 @@ const upToDateNightly: DesktopUpdateState = {
 };
 
 // This build carries the Stable package version, as a custom frontend does.
-it("reports the running Nightly app, not the custom frontend's Stable build version", async () => {
+it("reports the running Nightly app and displays update release notes", async () => {
+  let emitUpdateState: ((state: DesktopUpdateState) => void) | undefined;
   using _bridge = stubGlobal("desktopBridge", {
     getAppBranding: () => null,
     getLocalEnvironmentBootstraps: () => [],
     getLocalEnvironmentEnabled: () => false,
     getRelayTelemetryEnabled: () => false,
     getUpdateState: async () => upToDateNightly,
-    onUpdateState: () => () => {},
+    onUpdateState: (listener) => {
+      emitUpdateState = listener;
+      return () => {
+        emitUpdateState = undefined;
+      };
+    },
   } satisfies Partial<DesktopBridge>);
   // The app decides whether it runs on desktop when its modules load.
   const { AboutSettingsPanel } = await import("./SettingsPanels");
@@ -42,4 +48,33 @@ it("reports the running Nightly app, not the custom frontend's Stable build vers
     .toHaveTextContent("Nightly");
   expect.soft(screen.container.textContent).toContain(upToDateNightly.currentVersion);
   expect.soft(screen.container.textContent).not.toContain("still runs Stable");
+
+  emitUpdateState?.({
+    ...upToDateNightly,
+    status: "available",
+    availableVersion: "0.1.19-nightly.20261227.23909",
+    releaseNotes: [
+      {
+        version: "0.1.19-nightly.20261227.23909",
+        items: ["Show release notes on desktop and mobile", "Fix reconnect stability"],
+        totalItems: 2,
+      },
+    ],
+  });
+
+  await expect.element(screen.getByText("Show release notes on desktop and mobile")).toBeVisible();
+  expect.soft(screen.container.textContent).toContain("Fix reconnect stability");
+
+  emitUpdateState?.({
+    ...upToDateNightly,
+    currentReleaseNotes: [
+      {
+        version: upToDateNightly.currentVersion,
+        items: ["Current release highlight"],
+        totalItems: 1,
+      },
+    ],
+  });
+
+  await expect.element(screen.getByText("Current release highlight")).toBeVisible();
 });

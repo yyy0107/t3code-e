@@ -1448,13 +1448,6 @@ export const make = Effect.gen(function* () {
           }
 
           const checkedAt = yield* currentIsoTimestamp;
-          if (manualInstall) {
-            yield* setState({
-              ...reduceDesktopUpdateStateOnUpdateAvailable(state, info.version, checkedAt),
-              status: "manual",
-            });
-            return;
-          }
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
             // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
             policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
@@ -1462,6 +1455,19 @@ export const make = Effect.gen(function* () {
             state.channel,
             info.releaseDate,
           );
+          if (manualInstall) {
+            yield* setState({
+              ...reduceDesktopUpdateStateOnUpdateAvailable(
+                state,
+                info.version,
+                checkedAt,
+                releaseNotes,
+                omittedReleaseCount,
+              ),
+              status: "manual",
+            });
+            return;
+          }
           yield* setState(
             reduceDesktopUpdateStateOnUpdateAvailable(
               state,
@@ -1493,13 +1499,33 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const handleUpdateNotAvailable = Effect.gen(function* () {
+  const handleUpdateNotAvailable = Effect.fn("desktop.updates.handleUpdateNotAvailable")(function* (
+    raw?: unknown,
+  ) {
     const checkedAt = yield* currentIsoTimestamp;
     const state = yield* Ref.get(updateStateRef);
-    yield* setState(yield* noOfferState(state, checkedAt));
+    const decoded =
+      raw === undefined ? Option.none() : yield* decodeUpdateInfo(raw).pipe(Effect.option);
+    const currentReleaseNotes = Option.match(decoded, {
+      onNone: () => undefined,
+      onSome: (info) => {
+        if (info.version !== state.currentVersion) return undefined;
+        const normalized = normalizeDesktopUpdateReleaseNotes(
+          policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
+          info.version,
+          state.channel,
+          info.releaseDate,
+        );
+        return normalized.releaseNotes.length > 0 ? normalized.releaseNotes : undefined;
+      },
+    });
+    const nextState = yield* noOfferState(state, checkedAt);
+    yield* setState(
+      currentReleaseNotes === undefined ? nextState : { ...nextState, currentReleaseNotes },
+    );
     yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
     yield* logUpdaterInfo("no updates available");
-  }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
+  });
 
   const handleUpdaterError = Effect.fn("desktop.updates.handleUpdaterError")(function* (
     cause: unknown,
@@ -1761,8 +1787,8 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.on("update-available", (info: unknown) => {
         runEffect(handleUpdateAvailable(info));
       });
-      yield* electronUpdater.on("update-not-available", () => {
-        runEffect(handleUpdateNotAvailable);
+      yield* electronUpdater.on("update-not-available", (info?: unknown) => {
+        runEffect(handleUpdateNotAvailable(info));
       });
       yield* electronUpdater.on("error", (error: unknown) => {
         // A forwarded native error must not restart a backend that is still stopping.

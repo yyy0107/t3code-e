@@ -26,6 +26,88 @@ export interface ParsedAndroidAppVersion {
   readonly versionCode: number;
 }
 
+export interface SelfHostedAndroidRelease {
+  readonly versionCode: number;
+  readonly versionName: string;
+  readonly apkUrl: string;
+  readonly fileName?: string | undefined;
+  readonly sizeBytes?: number | undefined;
+  readonly updatedAt?: string | undefined;
+  readonly releaseNotes: ReadonlyArray<string>;
+}
+
+const RELEASE_NOTE_IGNORED_HEADINGS = new Set(["what's changed", "whats changed", "changelog"]);
+
+/**
+ * Normalizes self-hosted release notes (markdown bullet list or string array) into displayable
+ * plain-text items, preserving author order.
+ */
+export function parseSelfHostedReleaseNotes(raw: unknown): ReadonlyArray<string> {
+  const rawLines =
+    typeof raw === "string"
+      ? raw.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n")
+      : Array.isArray(raw)
+        ? raw.filter((item): item is string => typeof item === "string")
+        : [];
+  const items: string[] = [];
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || /^#{1,6}\s+/u.test(trimmed)) continue;
+    const cleaned = trimmed
+      .replace(/^[-*•]\s+/u, "")
+      .replace(/^\d+[.)]\s+/u, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    if (cleaned.length === 0) continue;
+    if (RELEASE_NOTE_IGNORED_HEADINGS.has(cleaned.toLowerCase())) continue;
+    items.push(cleaned);
+  }
+  return items;
+}
+
+export function keySelfHostedReleaseNotes(
+  items: ReadonlyArray<string>,
+): ReadonlyArray<{ readonly item: string; readonly key: string }> {
+  const occurrences = new Map<string, number>();
+  return items.map((item) => {
+    const occurrence = occurrences.get(item) ?? 0;
+    occurrences.set(item, occurrence + 1);
+    return { item, key: `${occurrence}:${item}` };
+  });
+}
+
+export function parseSelfHostedAndroidReleaseManifest(
+  raw: unknown,
+): SelfHostedAndroidRelease | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.versionCode !== "number" ||
+    !Number.isFinite(record.versionCode) ||
+    typeof record.versionName !== "string" ||
+    record.versionName.trim().length === 0 ||
+    typeof record.apkUrl !== "string" ||
+    record.apkUrl.trim().length === 0
+  ) {
+    return null;
+  }
+  return {
+    versionCode: record.versionCode,
+    versionName: record.versionName.trim(),
+    apkUrl: record.apkUrl.trim(),
+    ...(typeof record.fileName === "string" && record.fileName.trim().length > 0
+      ? { fileName: record.fileName.trim() }
+      : {}),
+    ...(typeof record.sizeBytes === "number" && Number.isFinite(record.sizeBytes)
+      ? { sizeBytes: record.sizeBytes }
+      : {}),
+    ...(typeof record.updatedAt === "string" && record.updatedAt.trim().length > 0
+      ? { updatedAt: record.updatedAt.trim() }
+      : {}),
+    releaseNotes: parseSelfHostedReleaseNotes(record.releaseNotes),
+  };
+}
+
 /** Parses Android `t3Platform().appVersion()` strings like `"0.1.19-nightly.20261227.23902 (2026122713)"`. */
 export function parseAndroidAppVersion(raw: string): ParsedAndroidAppVersion {
   const trimmed = raw.trim();

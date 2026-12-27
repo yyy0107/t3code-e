@@ -1,4 +1,8 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
+import type {
+  DesktopBridge,
+  DesktopUpdateReleaseNote,
+  DesktopUpdateState,
+} from "@t3tools/contracts/ipc";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
@@ -7,6 +11,7 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
+  isCustomDesktopUpdateUrl,
 } from "../desktopUpdate.logic";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
@@ -62,18 +67,31 @@ function ReleaseLink({
 
 export function SidebarUpdateReleaseNotes({
   embedded = false,
+  notes,
+  omittedReleaseCount,
   shell,
   state,
+  title,
+  version: versionOverride,
 }: {
   /** Inside a dialog that already scrolls and sets the width. */
   readonly embedded?: boolean;
+  readonly notes?: ReadonlyArray<DesktopUpdateReleaseNote> | undefined;
+  readonly omittedReleaseCount?: number | undefined;
   readonly shell: DesktopUpdateShell | undefined;
   readonly state: DesktopUpdateState;
+  readonly title?: string | undefined;
+  readonly version?: string | null | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const version = getDesktopUpdateDownloadedVersion(state);
-  const releasedAt = state.releaseNotes.find(
+  const isCustomFeed = isCustomDesktopUpdateUrl();
+  const releaseNotes = notes ?? state.releaseNotes;
+  const hiddenReleaseCount = omittedReleaseCount ?? state.omittedReleaseCount;
+  const version =
+    versionOverride !== undefined ? versionOverride : getDesktopUpdateDownloadedVersion(state);
+  const heading = title ?? getDesktopUpdateCardTitle(state, m);
+  const releasedAt = releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
 
@@ -86,7 +104,7 @@ export function SidebarUpdateReleaseNotes({
       )}
     >
       <div className={cn("shrink-0", !embedded && "px-1")}>
-        <div className="text-sm leading-5 font-medium">{getDesktopUpdateCardTitle(state, m)}</div>
+        <div className="text-sm leading-5 font-medium">{heading}</div>
         {version ? (
           <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
             {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
@@ -99,20 +117,30 @@ export function SidebarUpdateReleaseNotes({
           !embedded && "min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1",
         )}
       >
-        {state.releaseNotes.map((releaseNote, index) => {
+        {releaseNotes.map((releaseNote, index) => {
           const releaseUrl = getDesktopUpdateReleaseUrl(releaseNote.version);
           const omittedItemCount = Math.max(0, releaseNote.totalItems - releaseNote.items.length);
           const linkLabel =
             releaseNote.stats ??
             (omittedItemCount === 0
-              ? gt`View release on GitHub`
-              : gt`${plural(
-                  { count: omittedItemCount },
-                  {
-                    one: part`${{ count: omittedItemCount }} more change on GitHub`,
-                    other: part`${{ count: omittedItemCount }} more changes on GitHub`,
-                  },
-                )}`);
+              ? isCustomFeed
+                ? gt`View release`
+                : gt`View release on GitHub`
+              : isCustomFeed
+                ? gt`${plural(
+                    { count: omittedItemCount },
+                    {
+                      one: part`${{ count: omittedItemCount }} more change`,
+                      other: part`${{ count: omittedItemCount }} more changes`,
+                    },
+                  )}`
+                : gt`${plural(
+                    { count: omittedItemCount },
+                    {
+                      one: part`${{ count: omittedItemCount }} more change on GitHub`,
+                      other: part`${{ count: omittedItemCount }} more changes on GitHub`,
+                    },
+                  )}`);
 
           const generated = releaseNote.stats !== undefined || releaseNote.intro !== undefined;
           return (
@@ -169,16 +197,24 @@ export function SidebarUpdateReleaseNotes({
             </section>
           );
         })}
-        {state.omittedReleaseCount > 0 ? (
+        {hiddenReleaseCount > 0 ? (
           <div className="mt-3">
             <ReleaseLink releaseUrl={getDesktopUpdateReleaseHistoryUrl()} shell={shell}>
-              {gt`${plural(
-                { count: state.omittedReleaseCount },
-                {
-                  one: part`${{ count: state.omittedReleaseCount }} older release on GitHub`,
-                  other: part`${{ count: state.omittedReleaseCount }} older releases on GitHub`,
-                },
-              )}`}
+              {isCustomFeed
+                ? gt`${plural(
+                    { count: hiddenReleaseCount },
+                    {
+                      one: part`${{ count: hiddenReleaseCount }} older release`,
+                      other: part`${{ count: hiddenReleaseCount }} older releases`,
+                    },
+                  )}`
+                : gt`${plural(
+                    { count: hiddenReleaseCount },
+                    {
+                      one: part`${{ count: hiddenReleaseCount }} older release on GitHub`,
+                      other: part`${{ count: hiddenReleaseCount }} older releases on GitHub`,
+                    },
+                  )}`}
             </ReleaseLink>
           </div>
         ) : null}

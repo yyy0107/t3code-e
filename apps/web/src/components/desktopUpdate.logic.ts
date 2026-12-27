@@ -41,6 +41,10 @@ function customDesktopUpdateUrl(): string | null {
   return configured.length > 0 ? configured.replace(/\/+$/u, "") : null;
 }
 
+export function isCustomDesktopUpdateUrl(): boolean {
+  return customDesktopUpdateUrl() !== null;
+}
+
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,

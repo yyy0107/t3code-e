@@ -52,6 +52,7 @@ import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import { SidebarUpdateReleaseNotes } from "../sidebar/SidebarUpdateReleaseNotes";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -334,6 +335,11 @@ function AboutVersionSection() {
       (disabledReason ?? gt`Current version of the application.`)
     );
 
+  const pendingReleaseNotes = updateState?.releaseNotes ?? [];
+  const currentReleaseNotes = updateState?.currentReleaseNotes ?? [];
+  const hasPendingReleaseNotes = pendingReleaseNotes.length > 0;
+  const displayedReleaseNotes = hasPendingReleaseNotes ? pendingReleaseNotes : currentReleaseNotes;
+
   return (
     <>
       <SettingsRow
@@ -359,6 +365,23 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
+      {updateState && displayedReleaseNotes.length > 0 ? (
+        <div data-slot="settings-row" aria-label={gt`Release notes`} className="px-3 py-3 sm:px-4">
+          <SidebarUpdateReleaseNotes
+            embedded
+            notes={displayedReleaseNotes}
+            omittedReleaseCount={hasPendingReleaseNotes ? updateState.omittedReleaseCount : 0}
+            shell={window.desktopBridge}
+            state={updateState}
+            {...(hasPendingReleaseNotes
+              ? {}
+              : {
+                  title: gt`Release notes`,
+                  version: updateState.currentVersion,
+                })}
+          />
+        </div>
+      ) : null}
       {hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}
