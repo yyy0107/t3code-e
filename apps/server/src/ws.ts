@@ -1335,6 +1335,7 @@ const VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS = [
   WS_METHODS.subscribeVcsStatus,
   WS_METHODS.reviewGetDiffPreview,
   WS_METHODS.projectsListEntries,
+  WS_METHODS.projectsSearchContents,
 ] as const;
 export const VcsStatusAndWorkspaceWsRpcGroup = pickServerWsRpcGroup(
   VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
@@ -3368,6 +3369,19 @@ export const layerVcsStatusAndWorkspaceWsRpc = VcsStatusAndWorkspaceWsRpcGroup.t
     return VcsStatusAndWorkspaceWsRpcGroup.of({
       [WS_METHODS.subscribeVcsStatus]: (input) => vcsStatusBroadcaster.streamStatus(input),
       [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
+      [WS_METHODS.projectsSearchContents]: (input) =>
+        workspaceEntries.searchContents(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectSearchContentsError({
+                cwd: input.cwd,
+                queryLength: input.query.length,
+                limit: input.limit,
+                ...projectEntriesFailureContext(cause),
+                cause,
+              }),
+          ),
+        ),
       [WS_METHODS.projectsListEntries]: (input) =>
         workspaceEntries.list(input).pipe(
           Effect.mapError(
@@ -4745,19 +4759,6 @@ const layerWsRpc = (
               Effect.mapError(
                 (cause) =>
                   new ProjectSearchEntriesError({
-                    cwd: input.cwd,
-                    queryLength: input.query.length,
-                    limit: input.limit,
-                    ...projectEntriesFailureContext(cause),
-                    cause,
-                  }),
-              ),
-            ),
-          [WS_METHODS.projectsSearchContents]: (input) =>
-            workspaceEntries.searchContents(input).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProjectSearchContentsError({
                     cwd: input.cwd,
                     queryLength: input.query.length,
                     limit: input.limit,

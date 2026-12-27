@@ -278,6 +278,7 @@ const clientLaunchHarness = (input: {
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,
       requestNamespace: "client:session-1",
+      ...(input.callerThread ? { runtimeModeCeiling: input.runtimeModeCeiling } : {}),
       thread:
         input.callerThread === undefined
           ? undefined
@@ -1130,6 +1131,57 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       });
     }),
   ),
+);
+
+it.effect("file search is confined to the active local full-access caller's checkout", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const worktreePath = yield* fs.makeTempDirectoryScoped();
+    yield* fs.writeFileString(path.join(root, "a.ts"), "needle in root");
+    yield* fs.writeFileString(path.join(worktreePath, "a.ts"), "needle in checkout\n".repeat(45));
+    const live = {
+      ...liveThreadShell(ThreadId.make("thread:search")),
+      projectId: ProjectId.make("project:client-target"),
+      worktreePath,
+    };
+    const search = Effect.fn("test.search")(
+      function* (
+        callerThread: OrchestrationV2ThreadShell | undefined,
+        runtimeModeCeiling: RuntimeMode = "full-access",
+      ) {
+        const { call } = yield* clientLaunchHarness({
+          workspaceRoot: root,
+          launched: [],
+          runtimeModeCeiling,
+          ...(callerThread ? { callerThread } : {}),
+        });
+        const response = yield* call("t3_project_search_contents", { query: "needle" });
+        return response.at(-1)?.result;
+      },
+      (effect) => Effect.scoped(effect),
+    );
+    const allowed = yield* search(live);
+    expect(allowed).toMatchObject({ truncated: true });
+    if (!allowed || !("matches" in allowed)) throw new Error("Missing results");
+    expect(allowed.matches).toHaveLength(40);
+    expect(allowed.matches[0]?.lineContent).toBe("needle in checkout");
+    expect(yield* search(undefined)).toMatchObject({ code: "thread_credential_required" });
+    expect(yield* search({ ...live, activeRunId: null })).toMatchObject({
+      code: "parent_not_active",
+    });
+    expect(yield* search({ ...live, runtimeMode: "approval-required" })).toMatchObject({
+      code: "capability_denied",
+    });
+    expect(yield* search(live, "auto")).toMatchObject({ code: "capability_denied" });
+    expect(
+      yield* search({
+        ...live,
+        linkOrigin: { sessionId: "link", label: "other", access: "approval-required" },
+      }),
+    ).toMatchObject({ code: "capability_denied" });
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a project read reports the automatic pull that Settings applies", () =>

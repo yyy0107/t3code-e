@@ -1,3 +1,6 @@
+import { useAtom } from "@effect/atom-react";
+import { searchFileContentsLabel } from "@t3tools/client-runtime/project-content-search";
+import { FilesContentSearch, fileSearch } from "./FilesContentSearch";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -17,7 +20,7 @@ import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, TextSearchIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
@@ -68,6 +71,9 @@ interface FileBrowserPanelProps {
   selectedPath: string | null;
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
+  onOpenMatch?: (path: string, line: number, tabMode: FileTabMode) => void;
+  searchScope?: string;
+  visible?: boolean;
   onOpenFilePreview?: (relativePath: string) => void;
   onSelectedFilesChange?: (paths: readonly string[]) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
@@ -187,6 +193,9 @@ export default function FileBrowserPanel({
   selectedPath: requestedPath,
   selectedPathRevealId,
   onOpenFile,
+  onOpenMatch,
+  visible = true,
+  searchScope = "",
   onOpenFilePreview,
   onSelectedFilesChange,
   onRefreshSelectedFile,
@@ -217,10 +226,17 @@ export default function FileBrowserPanel({
     loadingDirectories,
   } = useDirectoryEntries(environmentId, cwd);
   const [query, setQuery] = useState("");
+  const [content] = useState(() => fileSearch(environmentId, cwd, searchScope));
+  const [showContent, setShowContent] = useAtom(content.active);
+  const contentMode = !hostFolder && !!onOpenMatch && showContent;
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
   const pathSearch = useProjectPathSearch(
-    { environmentId, cwd: hostFolder ? null : cwd, query: query.trim().slice(0, 256) },
+    {
+      environmentId,
+      cwd: hostFolder || contentMode ? null : cwd,
+      query: query.trim().slice(0, 256),
+    },
     200,
     undefined,
     messages,
@@ -617,6 +633,7 @@ export default function FileBrowserPanel({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
   useEffect(() => {
+    if (contentMode) return;
     if (!selectedPath) {
       handledRevealRef.current = null;
       followedRevealRef.current = null;
@@ -679,7 +696,35 @@ export default function FileBrowserPanel({
     queueMicrotask(() => {
       syncingSelectionRef.current = false;
     });
-  }, [entryKinds, model, selectedPath, selectedPathRevealId]);
+  }, [contentMode, entryKinds, model, selectedPath, selectedPathRevealId]);
+
+  const handleFind = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    stopFollowingReveal();
+    const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+    if (!isModPressed || event.altKey || event.shiftKey || !resolveEventKeys(event).has("f"))
+      return;
+    event.preventDefault();
+    focusSearch();
+  };
+  if (contentMode && onOpenMatch) {
+    return (
+      <div
+        className="flex min-h-0 flex-1 flex-col bg-background"
+        data-file-browser-panel={`${environmentId}:${cwd}`}
+        data-panel-find-responder={answersPanelFind ? "" : undefined}
+        onKeyDown={handleFind}
+      >
+        <FilesContentSearch
+          search={content}
+          visible={visible}
+          inputRef={searchInputRef}
+          workspace={projectName + " · " + cwd}
+          onClose={() => setShowContent(false)}
+          onOpen={onOpenMatch}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -701,14 +746,7 @@ export default function FileBrowserPanel({
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
       onTouchStart={stopFollowingReveal}
-      onKeyDown={(event) => {
-        stopFollowingReveal();
-        const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-        if (!isModPressed || event.altKey || event.shiftKey || !resolveEventKeys(event).has("f"))
-          return;
-        event.preventDefault();
-        focusSearch();
-      }}
+      onKeyDown={handleFind}
     >
       <div
         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
@@ -723,6 +761,21 @@ export default function FileBrowserPanel({
           onValueChange={handleSearchValueChange}
           onClose={closeSearch}
         />
+        {!hostFolder && onOpenMatch && (
+          <SharedTooltipTrigger
+            label={messages(searchFileContentsLabel)}
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={messages(searchFileContentsLabel)}
+                onClick={() => setShowContent(true)}
+              />
+            }
+          >
+            <TextSearchIcon />
+          </SharedTooltipTrigger>
+        )}
         {directoryPaths.length > 0 && !hostFolder ? (
           <SharedTooltipTrigger
             render={

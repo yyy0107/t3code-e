@@ -194,12 +194,14 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadReviewComment: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** A folder of the thread's workspace; `directory` is relative to it, the root when absent. */
   ThreadFiles: {
+    readonly searchContents?: boolean;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly directory?: string;
   };
   /** A file of the thread's workspace, relative to it or absolute. */
   ThreadFile: {
+    readonly revealId?: number;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly path: string;

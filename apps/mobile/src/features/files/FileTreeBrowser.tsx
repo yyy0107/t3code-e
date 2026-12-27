@@ -125,6 +125,7 @@ export function FileTreeBrowser(props: {
   readonly selectedPath: string | null;
   readonly loadingDirectories: ReadonlySet<string>;
   readonly onLoadDirectory: (path: string, retry?: boolean) => void;
+  readonly onSearchContents?: () => void;
   readonly onPreviewFile?: (path: string) => void;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
@@ -272,6 +273,15 @@ export function FileTreeBrowser(props: {
       renderItem={renderItem}
       ListHeaderComponent={
         <>
+          {props.onSearchContents && (
+            <Button
+              tone="text"
+              size="compact"
+              icon="magnifyingglass"
+              label={gt`Search file contents`}
+              onPress={props.onSearchContents}
+            />
+          )}
           {props.error && props.entries.length > 0 ? (
             <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
               {props.error}

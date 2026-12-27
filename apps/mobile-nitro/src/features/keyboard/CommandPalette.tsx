@@ -1,3 +1,4 @@
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -139,6 +140,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   triage: "stethoscope",
   agents: "person.2",
   files: "doc.text",
+  searchFileContents: "magnifyingglass",
   terminal: "terminal",
   review: "doc.plaintext",
   copyThreadReference: "link",
@@ -592,6 +594,11 @@ function OpenCommandPaletteContent() {
     if (activeThreadRef) {
       const threadActions = [
         ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
+        [
+          "searchFileContents",
+          m(msg("Search file contents")),
+          ["search", "contents", "grep", "text"],
+        ],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
         ["review", m(msg("Review changes")), ["diff", "git", "pull request", "merge request"]],
@@ -765,6 +772,8 @@ function OpenCommandPaletteContent() {
       item.kind === "thread" && query.trim() && !query.startsWith(">")
         ? threads.find((candidate) => scopedKey(candidate.environmentId, candidate.id) === item.key)
         : undefined;
+    const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
+    if (messageId) requestThreadMessageJump(item.key, messageId);
     if (thread && !item.secondary) {
       claimThreadOpen(thread.environmentId, thread.id, Date.now());
     }

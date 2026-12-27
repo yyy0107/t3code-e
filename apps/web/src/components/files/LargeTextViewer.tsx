@@ -1,3 +1,4 @@
+import { missingSourceLine } from "@t3tools/client-runtime/project-content-search";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import {
   useEffectEvent,
@@ -92,6 +93,7 @@ export default function LargeTextViewer(props: {
   readonly onDownloadError?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
+  readonly searchResult?: boolean;
   readonly revealLine?: number | null;
   readonly revealRequestId?: number;
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
@@ -384,6 +386,10 @@ export default function LargeTextViewer(props: {
     );
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
   const header = props.delimiter ? pages.get(0)?.[0] : undefined;
+  const missing =
+    props.searchResult && meta.complete && props.revealLine && props.revealLine > meta.count
+      ? props.revealLine
+      : null;
   const rowCount = Math.max(0, meta.count - 1);
   const columnCount = meta.count ? meta.columns : 0;
   return (
@@ -425,6 +431,9 @@ export default function LargeTextViewer(props: {
           <Spinner size="md" tone="muted" />
         </div>
       ) : null}
+      {missing !== null ? (
+        <FileSurfaceNotice>{missingSourceLine(missing, messages)}</FileSurfaceNotice>
+      ) : null}
       {meta.columnsTruncated ? (
         <FileSurfaceNotice>
           <T>Showing the first 1,024 columns. Source and Save retain every column.</T>
@@ -440,7 +449,7 @@ export default function LargeTextViewer(props: {
           header={header}
           source={!props.delimiter}
           wrap={wordWrap}
-          revealLine={meta.complete ? (props.revealLine ?? null) : null}
+          revealLine={meta.complete && missing === null ? (props.revealLine ?? null) : null}
           revealRequestId={props.revealRequestId ?? 0}
           getRows={(page) => pages.get(page)}
           loadPage={(page) => {

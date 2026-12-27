@@ -1416,6 +1416,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           else -> null
         }
       }
+      if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed &&
+        event.isShiftPressed && event.keyCode == KeyEvent.KEYCODE_F) return "searchFileContents"
       if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_I -> "toggleInspector"

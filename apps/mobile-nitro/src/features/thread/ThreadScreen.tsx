@@ -926,8 +926,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     <ThreadFilesInspectorPane
                       environmentId={environmentId}
                       threadId={threadId}
-                      onSelectFile={(path) =>
-                        navigation.push("ThreadFile", { environmentId, threadId, path })
+                      visible={activeInspectorMode === "files"}
+                      onSelectFile={(path, line) =>
+                        navigation.push("ThreadFile", {
+                          environmentId,
+                          threadId,
+                          path,
+                          ...(line === undefined ? {} : { line }),
+                        })
                       }
                     />
                   ),

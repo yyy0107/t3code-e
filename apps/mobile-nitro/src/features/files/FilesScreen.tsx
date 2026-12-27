@@ -1,12 +1,35 @@
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import {
+  contentSearchOptions,
+  contentSearchRuns,
+  contentSearchSummary,
+  contentSearchTruncated,
+  createFilesSearch,
+  idleContentSearch,
+  searchFileContentsLabel,
+  searchFileNamesLabel,
+} from "@t3tools/client-runtime/project-content-search";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
+import type {
+  ProjectContentMatch,
+  ProjectEntry,
+  ProjectListEntriesResult,
+} from "@t3tools/contracts/project";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -15,12 +38,18 @@ import {
   type ListItem,
   type ListRenderers,
   Text,
+  TextInput,
+  type TextInputRef,
   View,
 } from "nitro-ui-renderer";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { environmentSession, serverEnvironment } from "../../state/server.ts";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
@@ -44,8 +73,21 @@ import {
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 
 const SEARCH_LIMIT = 200;
+const fileSearch = createFilesSearch({
+  projectEnvironment,
+  environmentSession,
+  serverEnvironment,
+  environmentPresentations,
+});
+type OpenFile = (path: string, line?: number) => void;
 
 type Rows = {
+  match: {
+    readonly match: ProjectContentMatch;
+    readonly resultIndex: number;
+    readonly selected?: boolean;
+  };
+  mode: { readonly label: string };
   entry: {
     readonly node: FileTreeNode;
     readonly depth: number;
@@ -58,11 +100,15 @@ type Rows = {
 };
 
 interface FileTreeHandlers {
+  readonly onOpenMatch: (row: Rows["match"]) => void;
+  readonly onSearchContents: () => void;
   readonly onToggleDirectory: (path: string, expand: boolean) => void;
   readonly onOpenFile: (path: string) => void;
 }
 
 const FileTreeHandlersContext = createContext<FileTreeHandlers>({
+  onOpenMatch: () => {},
+  onSearchContents: () => {},
   onToggleDirectory: () => {},
   onOpenFile: () => {},
 });
@@ -142,7 +188,66 @@ function Note(props: Rows["note"]) {
   );
 }
 
+function MatchRow(props: Rows["match"]) {
+  const handlers = useContext(FileTreeHandlersContext);
+  const theme = useTheme();
+  const m = useMessages();
+  const { match } = props;
+  const runs = contentSearchRuns(match);
+  return (
+    <Pressable
+      onPress={() => handlers.onOpenMatch(props)}
+      style={{ background: props.selected ? theme.splitSelection : theme.screenClear }}
+      accessibilityTitle={m(
+        msg`${{ path: match.path }}, line ${{ line: match.lineNumber }}, ${{ text: match.lineContent }}`,
+      )}
+      layout={{ flexDirection: "row", alignItems: "center", minHeight: 46, paddingHorizontal: 16 }}
+    >
+      <Text fontSize={12} color={theme.muted} layout={{ paddingRight: 10 }}>
+        {String(match.lineNumber)}
+      </Text>
+      <View layout={{ flexDirection: "row", flex: 1, overflow: "hidden" }}>
+        {runs.slice(0, 16).map((run) => (
+          <Text
+            key={run.start}
+            fontSize={13}
+            numberOfLines={1}
+            color={run.matched ? theme.primaryText : theme.secondary}
+            fontWeight={run.matched ? "bold" : "regular"}
+          >
+            {run.text}
+          </Text>
+        ))}
+      </View>
+    </Pressable>
+  );
+}
+
+function SearchModeRow(props: Rows["mode"]) {
+  const theme = useTheme();
+  const handlers = useContext(FileTreeHandlersContext);
+  return (
+    <Pressable
+      onPress={handlers.onSearchContents}
+      layout={{
+        minHeight: 46,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingHorizontal: 16,
+      }}
+    >
+      <Icon name="magnifyingglass" size={15} color={theme.primaryText} />
+      <Text fontSize={14} color={theme.primaryText}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
 const renderers: ListRenderers<Rows> = {
+  match: ({ item }) => <MatchRow {...item.data} />,
+  mode: ({ item }) => <SearchModeRow {...item.data} />,
   entry: ({ item }) => <EntryRow {...item.data} />,
   note: ({ item }) => <Note {...item.data} />,
   message: ({ item }) => <ListMessage {...item.data} />,
@@ -160,11 +265,13 @@ export function ThreadFilesScreen() {
       environmentId={params.environmentId}
       threadId={params.threadId}
       initialDirectory={params.directory ?? ""}
-      onOpenFile={(path) =>
+      searchContents={params.searchContents}
+      onOpenFile={(path, line) =>
         navigation.push("ThreadFile", {
           environmentId: params.environmentId,
           threadId: params.threadId,
           path,
+          ...(line === undefined ? {} : { line }),
         })
       }
     />
@@ -180,7 +287,8 @@ export function ThreadFilesInspectorPane(props: {
   readonly threadId: ThreadId;
   readonly initialDirectory?: string;
   readonly selectedPath?: string | null;
-  readonly onSelectFile: (path: string) => void;
+  readonly visible?: boolean;
+  readonly onSelectFile: OpenFile;
 }) {
   const inspectorPane = useInspectorPane();
   return (
@@ -189,11 +297,12 @@ export function ThreadFilesInspectorPane(props: {
       threadId={props.threadId}
       initialDirectory={props.initialDirectory ?? ""}
       selectedPath={props.selectedPath ? projectEntryPath(props.selectedPath) : null}
-      onOpenFile={(path) => {
+      visible={props.visible !== false && inspectorPane?.active !== false}
+      onOpenFile={(path, line) => {
         if (inspectorPane?.presentedInSheet) {
-          inspectorPane.closeAndRun(() => props.onSelectFile(path));
+          inspectorPane.closeAndRun(() => props.onSelectFile(path, line));
         } else {
-          props.onSelectFile(path);
+          props.onSelectFile(path, line);
         }
       }}
     />
@@ -217,21 +326,62 @@ function ThreadFilesBrowser(props: {
   readonly threadId: ThreadId;
   readonly initialDirectory: string;
   readonly selectedPath?: string | null;
-  readonly onOpenFile: (path: string) => void;
+  readonly onOpenFile: OpenFile;
+  readonly searchContents?: boolean | undefined;
+  readonly visible?: boolean;
 }) {
   const theme = useTheme();
   const inspectorPane = useInspectorPane();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("left", "right", "top");
   const listBottomPadding = useListBottomPadding(16);
-  const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-  }));
+  const threadRef = useMemo<ScopedThreadRef>(
+    () => ({
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+    }),
+    [props.environmentId, props.threadId],
+  );
   const { cwd, projectName } = useThreadWorkspace(threadRef);
   const m = useMessages();
   const access = useFilesystemReadAccess(props.environmentId);
   const [query, setQuery] = useState("");
-  const search = query.trim().slice(0, 256);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const visible = foreground && focused && props.visible !== false;
+  const scope = (inspectorPane ? "inspector:" : "files:") + props.threadId;
+  const content = useMemo(
+    () => fileSearch(props.environmentId, cwd, scope),
+    [props.environmentId, cwd, scope],
+  );
+  const [contentMode, setContentMode] = useAtom(content.active);
+  const input = useRef<TextInputRef | null>(null);
+  const draft = useAtomValue(content.draft);
+  const result = useAtomValue(contentMode && visible ? content.results : idleContentSearch);
+  const cursor = useAtomValue(content.cursor);
+  const search = contentMode ? "" : query.trim().slice(0, 256);
+  const enter = () => {
+    setContentMode(true);
+    input.current?.focus();
+  };
+  useHardwareKeyboardCommand(visible ? "searchFileContents" : [], () => {
+    enter();
+    return true;
+  });
+  useHardwareKeyboardCommand(visible && contentMode ? ["back", "paletteDismiss"] : [], () => {
+    setContentMode(false);
+    return true;
+  });
+  useLayoutEffect(() => {
+    if (props.searchContents && cwd) setContentMode(true);
+  }, [cwd, props.searchContents, setContentMode]);
+  useLayoutEffect(() => {
+    if (!contentMode || !visible) return;
+    input.current?.focus();
+    if (Platform.OS !== "android") return;
+    navigation.setOptions({ onAndroidBackPress: () => setContentMode(false) });
+    return () => navigation.setOptions({ onAndroidBackPress: undefined });
+  }, [contentMode, navigation, visible, setContentMode]);
   const readable = access.canReadFiles ? cwd : null;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 
@@ -417,6 +567,11 @@ function ThreadFilesBrowser(props: {
   );
 
   const handlers: FileTreeHandlers = {
+    onSearchContents: enter,
+    onOpenMatch: ({ match }) => {
+      if (!visible || !contentMode || !content.select(appAtomRegistry, match)) return;
+      props.onOpenFile(projectPanelPath(match.path), match.lineNumber);
+    },
     onToggleDirectory: (path, expand) => {
       if (expand) loadDirectory(path);
       setTreeState((current) => {
@@ -426,19 +581,52 @@ function ThreadFilesBrowser(props: {
         return { ...current, expandedPaths: next };
       });
     },
-    onOpenFile: (path) => props.onOpenFile(projectPanelPath(path)),
+    onOpenFile: (path) => {
+      if (visible && !contentMode) props.onOpenFile(projectPanelPath(path));
+    },
   };
+  useHardwareKeyboardCommand(
+    visible && contentMode && result.rows.length
+      ? ["paletteNext", "palettePrevious", "paletteSubmit"]
+      : [],
+    (command) => {
+      const row = content.move(
+        appAtomRegistry,
+        command === "paletteSubmit" ? 0 : command === "paletteNext" ? 1 : -1,
+      );
+      if (row && command === "paletteSubmit") handlers.onOpenMatch(row);
+      return !!row;
+    },
+  );
   const handlersRef = useRef(handlers);
   useLayoutEffect(() => {
     handlersRef.current = handlers;
   });
   const [rowHandlers] = useState<FileTreeHandlers>(() => ({
+    onOpenMatch: (row) => handlersRef.current.onOpenMatch(row),
+    onSearchContents: () => handlersRef.current.onSearchContents(),
     onToggleDirectory: (path, expand) => handlersRef.current.onToggleDirectory(path, expand),
     onOpenFile: (path) => handlersRef.current.onOpenFile(path),
   }));
 
-  // The native List owns its rows outside React.
-  useEffect(() => {
+  // The native List owns its rows outside React. Withdraw obsolete matches before the next frame.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    if (contentMode) {
+      const items: Array<ListItem<Rows>> = [];
+      for (const group of result.groups) {
+        items.push({ type: "note", key: "file:" + group.path, data: { text: group.path } });
+        for (const row of group.matches) {
+          items.push({
+            type: "match",
+            key: JSON.stringify([row.match.path, row.match.lineNumber, row.resultIndex]),
+            data: { ...row, selected: cursor === row.resultIndex },
+          });
+        }
+      }
+      rows.replaceData(items);
+      return;
+    }
     const message = (icon: string, title: string, detail = ""): ListItem<Rows> => ({
       type: "message",
       key: "message",
@@ -537,8 +725,17 @@ function ThreadFilesBrowser(props: {
         },
       });
     }
+    items.unshift({
+      type: "mode",
+      key: "search-contents",
+      data: { label: m(searchFileContentsLabel) },
+    });
     rows.replaceData(items);
   }, [
+    visible,
+    contentMode,
+    cursor,
+    result,
     access.canReadFiles,
     access.isPending,
     access.error,
@@ -555,11 +752,16 @@ function ThreadFilesBrowser(props: {
   ]);
 
   const refresh = () => {
+    if (contentMode) {
+      if (result.query) appAtomRegistry.refresh(result.query);
+      return;
+    }
     if (rootAtom !== null) appAtomRegistry.refresh(rootAtom);
     if (searchAtom !== null) appAtomRegistry.refresh(searchAtom);
     for (const dir of expandedPaths) loadDirectory(dir, true);
   };
 
+  const anchor = result.rows.find((row) => row.resultIndex === cursor);
   const title =
     props.initialDirectory !== "" && inspectorPane === null
       ? fileBasename(props.initialDirectory)
@@ -577,9 +779,116 @@ function ThreadFilesBrowser(props: {
       >
         <NavigationBar
           title={{ text: title, subtitle }}
-          search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
+          {...(!contentMode
+            ? {
+                search: {
+                  placeholder: m(msg("Search files")),
+                  onChange: setQuery,
+                  debounceMs: 200,
+                },
+              }
+            : {})}
         />
+        {contentMode && (
+          <View
+            layout={{
+              paddingTop: insets.top,
+              paddingLeft: insets.left + 16,
+              paddingRight: insets.right + 16,
+              gap: 4,
+            }}
+          >
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <Pressable
+                accessibilityTitle={m(searchFileNamesLabel)}
+                onPress={() => setContentMode(false)}
+                layout={{ minHeight: 44, minWidth: 36, justifyContent: "center" }}
+              >
+                <Icon name="chevron.left" size={18} color={theme.primaryText} />
+              </Pressable>
+              <TextInput
+                ref={input}
+                key={workspaceKey}
+                defaultValue={draft.query}
+                verbatim
+                placeholder={m(searchFileContentsLabel)}
+                onTextChanged={(change) =>
+                  content.change(appAtomRegistry, {
+                    query: change.text,
+                    composing: change.markedTextRange !== undefined,
+                  })
+                }
+                layout={{ flex: 1, height: 44 }}
+              />
+            </View>
+            <View layout={{ flexDirection: "row", alignItems: "center" }}>
+              <Text fontSize={12} numberOfLines={1} color={theme.muted} layout={{ flex: 1 }}>
+                {cwd ?? projectName}
+              </Text>
+              {contentSearchOptions.map(({ key, symbol, label }) => (
+                <Pressable
+                  key={key}
+                  accessibilityTitle={m(label)}
+                  onPress={() => content.change(appAtomRegistry, { [key]: !draft[key] })}
+                  layout={{
+                    minWidth: 44,
+                    minHeight: 44,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                  style={{
+                    background: draft[key] ? theme.secondaryFill : theme.sheet,
+                    cornerRadius: 10,
+                  }}
+                >
+                  <Text
+                    fontSize={14}
+                    fontWeight={draft[key] ? "bold" : "regular"}
+                    color={draft[key] ? theme.primaryText : theme.secondary}
+                  >
+                    {symbol}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              disabled={result.status !== "regex" && !result.query}
+              onPress={() => {
+                if (result.status === "regex") content.change(appAtomRegistry, { useRegex: false });
+                else refresh();
+              }}
+              layout={{ flexDirection: "row", alignItems: "center", minHeight: 36 }}
+            >
+              <Text
+                fontSize={13}
+                layout={{ flex: 1 }}
+                color={result.status === "regex" ? theme.primaryText : theme.secondary}
+              >
+                {contentSearchSummary(result, m)}
+              </Text>
+              {result.query && <Icon name="arrow.clockwise" size={15} color={theme.primaryText} />}
+            </Pressable>
+            {result.truncated && (
+              <Text fontSize={12} color={theme.muted}>
+                {m(contentSearchTruncated)}
+              </Text>
+            )}
+          </View>
+        )}
         <List
+          {...(anchor
+            ? {
+                anchorItem: {
+                  type: "match" as const,
+                  key: JSON.stringify([
+                    anchor.match.path,
+                    anchor.match.lineNumber,
+                    anchor.resultIndex,
+                  ]),
+                  alignment: 0.5,
+                },
+              }
+            : {})}
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={Platform.OS === "android" ? 48 : 46}

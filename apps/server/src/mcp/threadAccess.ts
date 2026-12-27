@@ -11,6 +11,10 @@ import {
   OrchestratorMcpFailure,
   orchestratorMcpReadOnlySubagentSend,
 } from "@t3tools/contracts/orchestratorMcp";
+import {
+  PROJECT_CONTENT_COMPACT_MAX_ROWS,
+  type ProjectSearchContentsInput,
+} from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isRuntimeModeAbove,
@@ -32,6 +36,8 @@ import * as Option from "effect/Option";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
@@ -330,6 +336,48 @@ export const assertBroadestAccess = (context: Caller, what: string) => {
         }),
       );
 };
+
+const localSearchWorkspace = Effect.fn("mcp.localSearchWorkspace")(function* () {
+  const context = yield* readCaller();
+  const { caller, scope } = context;
+  yield* assertLiveCaller(context);
+  const denied = "Only a local full-access thread can search workspace files.";
+  yield* assertFullAccess(context, denied);
+  if (
+    !caller ||
+    scope.client ||
+    caller.linkOrigin ||
+    (scope.runtimeModeCeiling ?? "full-access") !== "full-access"
+  ) {
+    return yield* new OrchestratorMcpFailure({ code: "capability_denied", message: denied });
+  }
+  const projects = yield* ProjectService.ProjectService;
+  const project = yield* projects.getById(caller.projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(project) || project.value.deletedAt !== null) return yield* unavailable();
+  return caller.worktreePath ?? project.value.workspaceRoot;
+});
+
+export const searchCallerContents = Effect.fn("mcp.searchCallerContents")(function* (
+  input: Pick<ProjectSearchContentsInput, "query"> &
+    Partial<Pick<ProjectSearchContentsInput, "caseSensitive" | "wholeWord" | "useRegex" | "limit">>,
+) {
+  const cwd = yield* localSearchWorkspace();
+  const entries = yield* WorkspaceEntries.WorkspaceEntries;
+  const result = yield* entries
+    .searchContents({
+      cwd,
+      query: input.query,
+      compact: true,
+      limit: input.limit ?? PROJECT_CONTENT_COMPACT_MAX_ROWS,
+      caseSensitive: input.caseSensitive ?? false,
+      wholeWord: input.wholeWord ?? false,
+      useRegex: input.useRegex ?? false,
+    })
+    .pipe(Effect.mapError(unavailable));
+  // A cold scan can outlive a mode change, a handoff or the calling run.
+  if ((yield* localSearchWorkspace()) !== cwd) return yield* unavailable();
+  return result;
+});
 
 /** A linked caller may be an agent in a thread of its own, which cannot supply a target here. */
 export const targetRequired = (

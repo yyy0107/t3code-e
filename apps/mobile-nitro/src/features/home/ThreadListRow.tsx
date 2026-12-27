@@ -105,7 +105,7 @@ import {
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
-import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
+import { selectThreadSearchResult } from "./threadSearchHistory.ts";
 import {
   HighlightedTitle,
   renderThreadRowToken,
@@ -1755,7 +1755,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
-    rememberActiveThreadSearch();
+    selectThreadSearchResult(context.searchMatch);
     const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
     selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
       environmentId: thread.environmentId,

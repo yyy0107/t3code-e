@@ -2294,6 +2294,33 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           totals: diffWebSocketTransferTotals(wsWorkspace.recorder.totals(), beforeEntries),
         }),
       );
+      yield* fs.writeFileString(
+        path.join(terminalCwd, "dense.txt"),
+        ('中"\\' + "x ".repeat(240) + "\n").repeat(60),
+      );
+      const beforeContents = wsWorkspace.recorder.totals();
+      const contents = yield* wsWorkspace.client[WS_METHODS.projectsSearchContents]({
+        cwd: terminalCwd,
+        query: "x",
+        compact: true,
+        limit: 40,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      }).pipe(Effect.orDie);
+      assert.isTrue(contents.truncated);
+      assert.isAbove(contents.matches.length, 0);
+      assert.isBelow(contents.matches.length, 40);
+      assert.isAtMost(new TextEncoder().encode(JSON.stringify(contents)).length, 65_536);
+      yield* wsWorkspace.recorder.awaitFlushed;
+      scenarios.push(
+        wsScenarioInput({
+          bucket: "terminal-vcs-diff-sse",
+          id: "projects-search-contents",
+          label: "WS compact file search with dense ranges",
+          totals: diffWebSocketTransferTotals(wsWorkspace.recorder.totals(), beforeContents),
+        }),
+      );
       yield* wsWorkspace.close;
 
       // Real PullRequestHttp.layer POST /api/pull-requests/diff.

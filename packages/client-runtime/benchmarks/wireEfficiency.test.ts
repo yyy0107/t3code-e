@@ -74,6 +74,7 @@ import { v2Now, v2Projection, v2ThreadId } from "../src/state/orchestrationV2Tes
 import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
 import { createOrchestrationEnvironmentAtoms } from "../src/state/orchestration.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "../src/state/pullRequests.ts";
+import { createProjectEnvironmentAtoms } from "../src/state/projectCommands.ts";
 import { createReviewEnvironmentAtoms } from "../src/state/review.ts";
 import { environmentSessionGenerationAtom } from "../src/state/runtime.ts";
 import { createServerEnvironmentAtoms } from "../src/state/server.ts";
@@ -103,6 +104,7 @@ const CLIENT_WIRE_CEILINGS = {
   "pr-unrelated-refresh-refetches": 0,
   "gitlab-linked-issue-reads": 2,
   "thread-link-lookups-per-message": 1,
+  "compact-file-search-reads": 1,
 } as const;
 
 const CLIENT_WIRE_REPORT_PATH_ENV = "T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
@@ -1136,6 +1138,54 @@ const measureThreadLinkLookups = Effect.fn("WireEfficiency.measureThreadLinkLook
   return lookups;
 });
 
+const measureFileSearchReads = Effect.fn("WireEfficiency.measureFileSearchReads")(function* () {
+  const host = makeWireHost();
+  let reads = 0;
+  yield* Story.make({ name: "wire-compact-file-search", hosts: [host] })(
+    Story.Host.configure(host, "serve a compact search", (h) => {
+      h.setRpcHandler(WS_METHODS.projectsSearchContents, ({ socket, request }) =>
+        Effect.sync(() => {
+          reads++;
+          expect(request.payload).toMatchObject({ compact: true, limit: 40, query: " needle " });
+          socket.sendExitSuccess(request.id, { matches: [], truncated: false });
+        }),
+      );
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("two Files panes share a request within one grant", (state) =>
+      Effect.gen(function* () {
+        const runtime = Atom.runtime(state.runtimeLayer());
+        const projects = createProjectEnvironmentAtoms(runtime, {
+          projectAtom: () => Atom.make(null),
+        });
+        const target = {
+          environmentId: ENV_ID,
+          input: {
+            cwd: "/workspace/wire-efficiency",
+            query: " needle ",
+            compact: true,
+            limit: 40,
+            caseSensitive: false,
+            wholeWord: false,
+            useRegex: false,
+          },
+        } as const;
+        const grant = {};
+        const first = projects.searchContents(target, grant);
+        const other = projects.searchContents({ ...target, input: { ...target.input } }, grant);
+        expect(projects.searchContents(target, {})).not.toBe(first);
+        yield* Effect.all(
+          [readAtomValue(state.atomRegistry, first), readAtomValue(state.atomRegistry, other)],
+          { concurrency: 2 },
+        );
+        expect(reads).toBe(1);
+      }),
+    ),
+  );
+  return reads;
+});
+
 describe("client wire efficiency benchmark", () => {
   it.effect("measures client wire efficiency metrics and enforces regression ceilings", () =>
     Effect.gen(function* () {
@@ -1147,8 +1197,16 @@ describe("client wire efficiency benchmark", () => {
       const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches();
       const gitLabLinkedIssueReads = yield* measureGitLabLinkedIssueReads();
       const threadLinkLookups = yield* measureThreadLinkLookups();
+      const fileSearchReads = yield* measureFileSearchReads();
 
       const metrics: ReadonlyArray<ClientWireEfficiencyMetric> = [
+        {
+          id: "compact-file-search-reads",
+          label: "Compact search reads for two Files panes",
+          unit: "count",
+          observed: fileSearchReads,
+          ceiling: CLIENT_WIRE_CEILINGS["compact-file-search-reads"],
+        },
         {
           id: "lifecycle-subscriptions-on-connect",
           label: "Lifecycle streams opened on connect",

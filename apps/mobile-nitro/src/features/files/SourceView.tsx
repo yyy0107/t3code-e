@@ -46,6 +46,7 @@ export function SourceView(props: {
   readonly notice?: string;
   /** A 1-based line to open at and draw selected, like apps/mobile's linked line. */
   readonly initialLine?: number;
+  readonly revealId?: number;
   readonly selectedRowIds?: ReadonlyArray<string>;
   readonly onPressLine?: (rowId: string, gesture: "tap" | "longPress") => void;
   readonly extraBottomInset?: number;
@@ -99,7 +100,7 @@ export function SourceView(props: {
     <ReviewDiffView
       data={data}
       source
-      contentResetKey={`source:${path}:${contents.length}`}
+      contentResetKey={`source:${path}:${contents.length}:${props.revealId ?? 0}:${initialLine ?? ""}`}
       collapsedFileIds={[]}
       viewedFileIds={[]}
       {...(targetIndex === null

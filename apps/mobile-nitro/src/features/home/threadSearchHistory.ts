@@ -1,3 +1,6 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { rememberSearchQuery } from "@t3tools/client-runtime/search-query-history";
 
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
@@ -16,7 +19,7 @@ export function rememberThreadSearch(query: string): void {
   void savePreferences({ threadSearchHistory: rememberSearchQuery(history, trimmed) });
 }
 
-/** apps/mobile remembers a search when one of its results is opened. */
-export function rememberActiveThreadSearch(): void {
+export function selectThreadSearchResult(match: EnvironmentThreadSearchMatch | undefined): void {
   rememberThreadSearch(activeQuery);
+  if (match?.messageId) requestThreadMessageJump(scopedThreadKey(match), match.messageId);
 }

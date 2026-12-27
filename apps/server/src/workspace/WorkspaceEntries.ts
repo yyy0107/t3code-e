@@ -12,6 +12,10 @@ import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 
 import type { FilesystemBrowseInput, FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
+import {
+  PROJECT_CONTENT_COMPACT_MAX_BYTES,
+  PROJECT_CONTENT_COMPACT_MAX_ROWS,
+} from "@t3tools/contracts/project";
 import type {
   ProjectEntry,
   ProjectListEntriesInput,
@@ -31,6 +35,22 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
+
+function compactContentResult(result: ProjectSearchContentsResult): ProjectSearchContentsResult {
+  if (result.regexFallbackError !== undefined) {
+    return { matches: [], truncated: result.truncated, regexFallbackError: "invalid_regex" };
+  }
+  const matches: Array<ProjectSearchContentsResult["matches"][number]> = [];
+  // Include the envelope and commas. false costs one more byte than true.
+  let bytes = Buffer.byteLength(JSON.stringify({ matches, truncated: false }));
+  for (const match of result.matches) {
+    if (matches.length === PROJECT_CONTENT_COMPACT_MAX_ROWS) break;
+    bytes += Buffer.byteLength(JSON.stringify(match)) + Number(matches.length > 0);
+    if (bytes > PROJECT_CONTENT_COMPACT_MAX_BYTES) break;
+    matches.push(match);
+  }
+  return { matches, truncated: result.truncated || matches.length < result.matches.length };
+}
 
 export class WorkspaceEntriesWindowsPathUnsupportedError extends Schema.TaggedError<WorkspaceEntriesWindowsPathUnsupportedError>()(
   "WorkspaceEntriesWindowsPathUnsupportedError",
@@ -500,7 +520,14 @@ export const make = Effect.gen(function* () {
     markSearched(indexKey, yield* Clock.currentTimeMillis);
     return yield* Effect.gen(function* () {
       const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-      return yield* searchIndex.searchContents(input);
+      const { compact, ...search } = input;
+      if (!compact) return yield* searchIndex.searchContents(search);
+      return compactContentResult(
+        yield* searchIndex.searchContents({
+          ...search,
+          limit: Math.min(search.limit, PROJECT_CONTENT_COMPACT_MAX_ROWS),
+        }),
+      );
     }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
   });
 

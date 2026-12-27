@@ -3,7 +3,27 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ReceivedProjectIcon } from "./project.ts";
+import { ProjectFaviconPath, ProjectSearchContentsInput, ReceivedProjectIcon } from "./project.ts";
+
+effectIt.effect(
+  "content search preserves significant spaces and only opts in to compact results explicitly",
+  () =>
+    Effect.gen(function* () {
+      const legacy = {
+        cwd: "/project",
+        query: " x ",
+        limit: 500,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      };
+      const decode = Schema.decodeUnknownEffect(ProjectSearchContentsInput);
+      const encode = Schema.encodeEffect(ProjectSearchContentsInput);
+      assert.deepStrictEqual(yield* encode(yield* decode(legacy)), legacy);
+      const compact = { ...legacy, compact: true as const };
+      assert.deepStrictEqual(yield* encode(yield* decode(compact)), compact);
+    }),
+);
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 

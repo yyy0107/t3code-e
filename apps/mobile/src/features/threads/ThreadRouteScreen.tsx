@@ -1016,13 +1016,14 @@ function ThreadRouteContent(
       return true;
     },
   );
-  const handleSelectInspectorFile = (path: string) => {
+  const handleSelectInspectorFile = (path: string, line?: number) => {
     if (selectedThread === null) {
       return;
     }
     const params = {
       environmentId: String(selectedThread.environmentId),
       threadId: String(selectedThread.id),
+      ...(line === undefined ? {} : { line: String(line) }),
       path: projectPanelPath(path)
         .split("/")
         .filter((segment) => segment.length > 0),
@@ -1050,13 +1051,15 @@ function ThreadRouteContent(
         {(closeInspectorSheet) => (
           <ThreadFileNavigatorPane
             cwd={selectedThreadCwd}
+            threadId={selectedThread.id}
+            visible={inspectorMode === "files"}
             environmentId={selectedThread.environmentId}
             projectName={selectedThreadProject?.title ?? gt`Files`}
             selectedPath={null}
-            onSelectFile={(path) =>
+            onSelectFile={(path, line) =>
               closeInspectorSheet
-                ? closeInspectorSheet(() => handleSelectInspectorFile(path))
-                : handleSelectInspectorFile(path)
+                ? closeInspectorSheet(() => handleSelectInspectorFile(path, line))
+                : handleSelectInspectorFile(path, line)
             }
           />
         )}

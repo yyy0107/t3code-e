@@ -20,6 +20,8 @@ import {
 
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
+export const PROJECT_CONTENT_COMPACT_MAX_ROWS = 40;
+export const PROJECT_CONTENT_COMPACT_MAX_BYTES = 64 * 1024;
 export const PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH = 256;
 const PROJECT_FILE_PATH_MAX_LENGTH = 4096;
 
@@ -304,6 +306,7 @@ export const ProjectSearchEntriesResult = Schema.Struct({
 export type ProjectSearchEntriesResult = typeof ProjectSearchEntriesResult.Type;
 
 export const ProjectSearchContentsInput = Schema.Struct({
+  compact: Schema.optionalKey(Schema.Literal(true)),
   cwd: TrimmedNonEmptyString,
   // Preserve whitespace because it is significant in content queries.
   query: Schema.String.check(

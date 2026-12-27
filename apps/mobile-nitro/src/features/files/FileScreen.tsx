@@ -1,4 +1,10 @@
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
+import {
+  missingSourceLine,
+  checkSourceLine,
+  sourceChanged,
+  searchLineAtom,
+} from "@t3tools/client-runtime/project-content-search";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -150,7 +156,7 @@ export function ThreadFileScreen() {
         ? null
         : {
             active: "files",
-            revision: params.path,
+            revision: JSON.stringify([params.path, params.revealId]),
             panes: [
               {
                 key: "files",
@@ -161,15 +167,19 @@ export function ThreadFileScreen() {
                     threadId={threadRef.threadId}
                     initialDirectory={isAbsolutePath(params.path) ? "" : parent}
                     selectedPath={params.path}
-                    onSelectFile={(nextPath) =>
-                      navigation.setParams({ path: nextPath, line: undefined })
+                    onSelectFile={(nextPath, line) =>
+                      navigation.setParams({
+                        path: nextPath,
+                        line,
+                        revealId: (params.revealId ?? 0) + 1,
+                      })
                     }
                   />
                 ),
               },
             ],
           },
-    [canUseInspector, cwd, m, navigation, params.path, parent, threadRef],
+    [canUseInspector, cwd, m, navigation, params.path, params.revealId, parent, threadRef],
   );
   const onToggleFilesInspector =
     inspectorConfig === null || split === null
@@ -223,6 +233,7 @@ export function ThreadFileScreen() {
           key={params.path}
           {...fileProps}
           kind={view}
+          revealId={params.revealId ?? 0}
           {...(params.line === undefined ? {} : { line: params.line })}
         />
       )}
@@ -294,7 +305,9 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
 }
 
 /** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
-function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: number }) {
+function TextFile(
+  props: FileProps & { readonly kind: TextView; readonly line?: number; readonly revealId: number },
+) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -302,7 +315,13 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const sourceBarBottom = useFloatingBottom(12);
   const actionBarBottom = useFloatingBottom(16);
   const { threadRef, cwd, path } = props;
+  const expected = useAtomValue(searchLineAtom(threadRef.environmentId, cwd, path, props.line));
   const [rendered, setRendered] = useState(props.line === undefined);
+  const [lastReveal, setLastReveal] = useState(props.revealId);
+  if (props.revealId !== lastReveal) {
+    setLastReveal(props.revealId);
+    setRendered(props.line === undefined);
+  }
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
@@ -516,16 +535,25 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         </ScrollView>
       );
     }
+    const check =
+      props.line !== undefined && expected
+        ? checkSourceLine(file.contents, props.line, file.truncated, expected)
+        : null;
     return (
       <View layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}>
         <SourceView
           path={path}
           contents={file.contents}
           wordWrap={wordWrap}
-          {...(file.truncated
-            ? { notice: m(msg("Preview limited to the first 1 MB of a truncated file.")) }
-            : {})}
-          {...(props.line === undefined ? {} : { initialLine: props.line })}
+          revealId={props.revealId}
+          {...(check === "changed"
+            ? { notice: m(sourceChanged) }
+            : check === "missing" && props.line !== undefined
+              ? { notice: missingSourceLine(props.line, m) }
+              : file.truncated
+                ? { notice: m(msg("Preview limited to the first 1 MB of a truncated file.")) }
+                : {})}
+          {...(props.line !== undefined && check !== "missing" ? { initialLine: props.line } : {})}
           selectedRowIds={selectedRowIds}
           onPressLine={onPressSourceLine}
           extraBottomInset={activeTarget !== null ? 120 : 0}

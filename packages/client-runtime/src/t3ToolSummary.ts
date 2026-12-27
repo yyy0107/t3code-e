@@ -638,6 +638,11 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "project-search":
+      label = done
+        ? resolve(msg("Searched file contents"))
+        : resolve(msg("Tried to search file contents"));
+      break;
     case "project-read": {
       const count = countEntities(projectIds);
       label = done
