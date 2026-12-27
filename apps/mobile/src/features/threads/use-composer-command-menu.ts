@@ -481,7 +481,10 @@ export function useComposerCommandMenu({
   const threadSearch = useThreadSearch(
     trigger?.kind === "path" && environmentId ? [environmentId, ...linkedEnvironments.keys()] : [],
     pathQuery,
-    { titlesOnly: true },
+    {
+      titlesOnly: true,
+      ...(environmentId === null ? {} : { selectionKey: `composer-mention:${environmentId}` }),
+    },
   );
   const pullRequestSearch = useComposerPullRequestSearch({
     environmentId,
@@ -991,7 +994,10 @@ export function useComposerCommandMenu({
         ? pullRequestProjectId === null || pullRequestRepository === null
           ? gt`Pull requests are unavailable for this project.`
           : pullRequestSearch.error
-        : null,
+        : trigger?.kind === "path" && threadSearch.failed
+          ? gt`Couldn't search older threads.`
+          : null,
+    threadSearchStatus: threadSearch.status,
     onSelect,
   };
 }

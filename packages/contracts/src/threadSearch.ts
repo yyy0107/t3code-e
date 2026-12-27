@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  ForwardCompatibleOptional,
   IsoDateTime,
   MessageId,
   ProjectId,
@@ -46,8 +47,21 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 
+const limited = Schema.optionalKey(Schema.Literal(true));
+
+/** Limits observed during this search. Even "within" only describes the global index window. */
+export const ThreadSearchCoverage = Schema.Struct({
+  messages: Schema.Literals(["skipped", "trigram", "cjk", "scan"]),
+  window: Schema.optionalKey(Schema.Literals(["within", "overflow", "unknown"])),
+  hitCap: limited,
+  resultsLimited: limited,
+  olderTitlesLimited: limited,
+});
+export type ThreadSearchCoverage = typeof ThreadSearchCoverage.Type;
+
 export const OrchestrationSearchThreadsResult = Schema.Struct({
   matches: Schema.Array(OrchestrationThreadSearchMatch),
+  coverage: ForwardCompatibleOptional(ThreadSearchCoverage),
 });
 export type OrchestrationSearchThreadsResult = typeof OrchestrationSearchThreadsResult.Type;
 

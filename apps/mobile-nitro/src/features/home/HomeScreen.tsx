@@ -53,14 +53,17 @@ import {
   type ThreadSelectionState,
 } from "@t3tools/client-runtime/state/thread-selection";
 import {
+  describeThreadSearchStatus,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
+  isShortQueryWithoutMessageTokens,
   leadFor,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
+  type ThreadSearchStatus,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
   deriveHomeEmptyState,
@@ -177,6 +180,7 @@ import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
+import { ThreadSearchCoverageNotice } from "./ThreadSearchCoverageNotice.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
   openAppLink,
@@ -305,6 +309,12 @@ type Rows = {
     readonly sidebarPane: boolean;
     readonly cardPosition?: CardPosition | undefined;
   };
+  searchNotice: {
+    readonly status: ThreadSearchStatus | null;
+    readonly isPending: boolean;
+    readonly query: string;
+    readonly horizontalPadding: number;
+  };
   empty: { readonly title: string; readonly detail: string };
 };
 
@@ -367,6 +377,14 @@ const chatRenderers: ListRenderers<Rows> = {
       onPress={item.data.onPress}
       sidebarPane={item.data.sidebarPane}
       cardPosition={item.data.cardPosition}
+    />
+  ),
+  searchNotice: ({ item }) => (
+    <ThreadSearchCoverageNotice
+      status={item.data.status}
+      isPending={item.data.isPending}
+      query={item.data.query}
+      horizontalPadding={item.data.horizontalPadding}
     />
   ),
   empty: ({ item }) => <ListEmptyCard title={item.data.title} detail={item.data.detail} />,
@@ -538,6 +556,11 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane &&
     left.data.cardPosition === right.data.cardPosition,
+  searchNotice: (left, right) =>
+    left.data.status === right.data.status &&
+    left.data.isPending === right.data.isPending &&
+    left.data.query === right.data.query &&
+    left.data.horizontalPadding === right.data.horizontalPadding,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
 };
@@ -572,20 +595,45 @@ function useThreadListSearchMatches(input: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
   }> | null;
+  readonly selectionKey: string;
+  readonly selectedEnvironmentId: EnvironmentId | null;
   readonly query: string;
   readonly selectedThreadKey: string | null;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined;
 }) {
-  const { threads, projectRefs, projectTitleByKey, environmentLabelById } = input;
+  const {
+    threads,
+    projectRefs,
+    projectTitleByKey,
+    environmentLabelById,
+    selectionKey,
+    selectedEnvironmentId,
+  } = input;
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-  const scope = useMemo(
+  const environmentLabels = useMemo(
     () =>
-      projectRefs === null
+      environmentLabelById === undefined
+        ? undefined
+        : Object.fromEntries(
+            input.environmentIds.flatMap((environmentId) => {
+              const label = environmentLabelById.get(environmentId);
+              return label === undefined ? [] : [[environmentId, label] as const];
+            }),
+          ),
+    [environmentLabelById, input.environmentIds],
+  );
+  const scope = useMemo(
+    () => ({
+      selectionKey,
+      ...(selectedEnvironmentId === null ? {} : { selectedEnvironmentId }),
+      ...(projectRefs === null
         ? {}
-        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
-    [projectRefs],
+        : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) }),
+      ...(environmentLabels === undefined ? {} : { environmentLabels }),
+    }),
+    [environmentLabels, projectRefs, selectedEnvironmentId, selectionKey],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
   const hasMatches = search.matches.length > 0;
@@ -970,6 +1018,8 @@ function ChatsContent() {
     threads,
     environmentIds: searchEnvironmentIds,
     projectRefs,
+    selectionKey: `${environmentFilter}:${projectFilter}`,
+    selectedEnvironmentId: environmentFilter === "all" ? null : environmentFilter,
     query,
     selectedThreadKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -2039,6 +2089,28 @@ function ChatsContent() {
         data: { title: emptyTitle, detail: emptyDetail },
       });
     }
+    if (
+      searching &&
+      describeThreadSearchStatus(
+        {
+          status: threadSearch.status,
+          isPending: threadSearch.isPending,
+          messagesSkippedForShortQuery: isShortQueryWithoutMessageTokens(searchQuery),
+        },
+        m,
+      ) !== null
+    ) {
+      pushGrouped(null, {
+        type: "searchNotice",
+        key: "search-notice",
+        data: {
+          status: threadSearch.status,
+          isPending: threadSearch.isPending,
+          query: searchQuery,
+          horizontalPadding: inSidebar ? 12 : 16,
+        },
+      });
+    }
     if (settledShelfExpanded && hiddenSettledCount > 0) {
       pushGrouped("shelf:settled", {
         type: "showMore",
@@ -2162,6 +2234,10 @@ function ChatsContent() {
     toggleShelf,
     emptyTitle,
     emptyDetail,
+    searchQuery,
+    threadSearch.status,
+    threadSearch.isPending,
+    m,
     settledShelfExpanded,
     hiddenSettledCount,
     olderSettledState,

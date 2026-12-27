@@ -14,6 +14,8 @@ import {
 import {
   authScopeResponse,
   AuthAccessStreamError,
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -3803,19 +3805,23 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
             ThreadSearch.searchThreadsWithOlderSettledRows({
               request: input,
-              search: threadSearch.search,
+              search: (request) =>
+                threadSearch.search(request, {
+                  allowGlobalProbe:
+                    currentSession.scopes.includes(AuthOrchestrationReadScope) &&
+                    currentSession.scopes.includes(AuthFilesystemReadScope),
+                }),
               searchOlderSettled: threadSearch.searchOlderSettled,
               sql,
               readThreads: (threadIds) =>
                 threadManagement.readShellSnapshot({ location: "active", threadIds }),
               latestSequence: applicationEvents.latestApplicationSequence,
             }).pipe(
+              Effect.tapError((error) =>
+                Effect.logWarning("Failed to search threads", { reason: error._tag }),
+              ),
               Effect.mapError(
-                (cause) =>
-                  new OrchestrationSearchThreadsError({
-                    message: "Failed to search threads",
-                    cause,
-                  }),
+                () => new OrchestrationSearchThreadsError({ message: "Failed to search threads" }),
               ),
             ),
           [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (input) =>

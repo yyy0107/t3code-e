@@ -131,11 +131,10 @@ function useConnectedThreadSearch(query: string) {
           }),
         )
       : undefined;
-  return useThreadSearch(
-    environmentIds,
-    query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  return useThreadSearch(environmentIds, query, {
+    selectionKey: "command-palette",
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
 }
 
 type PaletteActiveThread = {
@@ -334,5 +333,7 @@ export function useCommandPaletteThreadItems(input: {
     now,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,
+    searchStatus: messageSearch.status,
+    isDisplayLimited: order.keys.length > order.shown,
   };
 }

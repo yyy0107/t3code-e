@@ -77,6 +77,7 @@ import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { ThreadSearchCoverageNotice } from "./ThreadSearchCoverageNotice";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
@@ -293,6 +294,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
     projectRefs: selectedProjectScope?.projectRefs ?? null,
+    selectionKey: `${options.selectedEnvironmentId ?? "all"}:${options.selectedProjectKey ?? "all"}`,
+    selectedEnvironmentId: options.selectedEnvironmentId,
     query: props.searchQuery,
     selectedThreadKey,
   });
@@ -947,6 +950,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 ? gt`No threads in ${{ project: selectedProjectScope.title }}`
                 : gt`No threads yet`}
       </Text>
+      {props.searchQuery.trim().length > 0 && !threadSearch.isPending ? (
+        <ThreadSearchCoverageNotice
+          status={threadSearch.status}
+          isPending={threadSearch.isPending}
+          query={props.searchQuery}
+          compact
+        />
+      ) : null}
       {showAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
           <Button
@@ -1015,6 +1026,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListFooterComponent={
+                  props.searchQuery.trim().length > 0 && listItems.length > 0 ? (
+                    <ThreadSearchCoverageNotice
+                      status={threadSearch.status}
+                      isPending={threadSearch.isPending}
+                      query={props.searchQuery}
+                      compact
+                    />
+                  ) : null
+                }
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -1079,6 +1100,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListFooterComponent={
+                  props.searchQuery.trim().length > 0 && listItems.length > 0 ? (
+                    <ThreadSearchCoverageNotice
+                      status={threadSearch.status}
+                      isPending={threadSearch.isPending}
+                      query={props.searchQuery}
+                      compact
+                    />
+                  ) : null
+                }
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

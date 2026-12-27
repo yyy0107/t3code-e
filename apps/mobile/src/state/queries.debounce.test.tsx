@@ -27,6 +27,9 @@ vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => mocks.sessionAtom },
 }));
 vi.mock("./presentation", () => ({
+  environmentPresentations: {
+    presentationAtom: () => Atom.make(undefined),
+  },
   useEnvironmentConnection: () => ({
     isReady: true,
     connection: { phase: "connected", error: null },
@@ -38,13 +41,29 @@ vi.mock("./pull-requests", () => ({
 vi.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));
-vi.mock("./atom-registry", () => ({ appAtomRegistry: { refresh: mocks.refresh } }));
+vi.mock("./atom-registry", () => ({
+  appAtomRegistry: {
+    get: <A,>(atom: Atom.Atom<A>) => {
+      const registry = AtomRegistry.make();
+      try {
+        return registry.get(atom);
+      } finally {
+        registry.dispose();
+      }
+    },
+    refresh: mocks.refresh,
+  },
+}));
 vi.mock("./orchestration", () => ({
   orchestrationEnvironment: { threadSearch: mocks.threadSearch },
 }));
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
 vi.mock("./threads", () => ({
-  olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
+  olderSettledThreads: {
+    olderSettledAtom: () => Atom.make(null),
+    searchRevisionAtom: () => Atom.make("0"),
+    retrySearch: vi.fn(),
+  },
   threadFamilies: { mountRows: () => () => {} },
 }));
 vi.mock("./query", () => ({

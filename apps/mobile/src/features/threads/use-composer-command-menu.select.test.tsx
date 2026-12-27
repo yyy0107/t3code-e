@@ -26,7 +26,13 @@ vi.mock("../../state/queries", () => ({
     isPending: false,
   }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
-  useThreadSearch: () => ({ query: "", isPending: false, isSettled: false }),
+  useThreadSearch: () => ({
+    query: "",
+    isPending: false,
+    isSettled: false,
+    failed: false,
+    status: null,
+  }),
 }));
 vi.mock("../../state/use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");

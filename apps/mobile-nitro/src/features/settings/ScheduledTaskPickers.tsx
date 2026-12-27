@@ -23,6 +23,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
+import { ThreadSearchCoverageNotice } from "../home/ThreadSearchCoverageNotice.tsx";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -311,12 +312,17 @@ export function ScheduledTaskThreadScreen() {
   const threadId = session?.draft.threadId ?? null;
   const currentLabel = useScheduledTaskDestinationLabel(environmentId, threadId);
 
-  useThreadSearch(
+  const threadSearch = useThreadSearch(
     environmentId !== null && projectId !== null ? [environmentId] : [],
     query,
     environmentId === null || projectId === null
       ? { titlesOnly: true }
-      : { titlesOnly: true, projectIdsByEnvironment: { [environmentId]: [projectId] } },
+      : {
+          titlesOnly: true,
+          selectionKey: `scheduled-task-destination:${environmentId}:${projectId}`,
+          selectedEnvironmentId: environmentId,
+          projectIdsByEnvironment: { [environmentId]: [projectId] },
+        },
   );
 
   if (session === null) return <MissingDraft />;
@@ -369,6 +375,15 @@ export function ScheduledTaskThreadScreen() {
             </GroupedSection>
           </View>
         )}
+        {query.trim().length > 0 ? (
+          <ThreadSearchCoverageNotice
+            key="search-coverage"
+            status={threadSearch.status}
+            isPending={threadSearch.isPending}
+            query={query}
+            titlesOnly
+          />
+        ) : null}
       </ScrollPage>
     </View>
   );

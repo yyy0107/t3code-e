@@ -174,6 +174,7 @@ vi.mock("../state/queries", async (original) => ({
     isPending: false,
     isSettled: true,
     failed: false,
+    status: null,
   }),
 }));
 vi.mock("../state/session", async (original) => ({

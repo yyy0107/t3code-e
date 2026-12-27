@@ -17,6 +17,7 @@ import {
   OrchestrationThreadSearchSource,
   type OrchestrationSearchThreadsInput,
   type OrchestrationSearchThreadsResult,
+  type ThreadSearchCoverage,
 } from "@t3tools/contracts/threadSearch";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -110,8 +111,11 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  allowGlobalProbe: Schema.optionalKey(Schema.Boolean),
 });
+const PastCap = Schema.Literals([0, 1]);
 const SearchRow = Schema.Struct({
+  pastCap: Schema.NullOr(PastCap),
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -216,7 +220,7 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds" | "allowGlobalProbe"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   const quoted = (tokens: ReadonlyArray<string>) =>
@@ -470,6 +474,14 @@ export const olderSettledTitleCandidatesQuery = (
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;
 
+// The window precedes project and visibility filters. Only an environment-wide reader
+// may learn whether there is another candidate, including when no visible row survives.
+const pastCandidateLimit = (sql: SqlClient.SqlClient, match: string) => sql`EXISTS (
+  SELECT rowid FROM orchestration_v2_message_search
+  WHERE orchestration_v2_message_search MATCH ${match}
+  ORDER BY rowid DESC LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT}
+)`;
+
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without an index that serves the query, scan the same eligible messages;
@@ -484,6 +496,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    allowGlobalProbe,
   }: typeof SearchRequest.Encoded,
 ) => {
   const index = sql.literal(
@@ -567,7 +580,8 @@ export const messageHitsQuery = (
             messages.role AS source,
             COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
             messages.search_text IS NOT NULL AS "hasSearchText",
-            messages.created_at AS "messageCreatedAt"
+            messages.created_at AS "messageCreatedAt",
+            NULL AS "pastCap"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${indexedMessageCondition(sql)}
@@ -595,7 +609,13 @@ export const messageHitsQuery = (
             messages.role AS source,
             COALESCE(messages.search_text, json_extract(messages.payload_json, '$.text')) AS text,
             messages.search_text IS NOT NULL AS "hasSearchText",
-            messages.created_at AS "messageCreatedAt"
+            messages.created_at AS "messageCreatedAt",
+            ${
+              allowGlobalProbe && match !== null
+                ? sql`(SELECT CASE WHEN (SELECT count(*) FROM few_hits) <= ${HIT_THREAD_PROBE_LIMIT}
+                THEN 0 ELSE ${pastCandidateLimit(sql, match)} END)`
+                : sql`NULL`
+            } AS "pastCap"
           FROM fts_hits
           CROSS JOIN orchestration_v2_projection_messages AS messages
             ON messages.rowid = fts_hits.rowid
@@ -682,6 +702,15 @@ export interface ThreadSearchHit {
   readonly messageCreatedAt?: string | null;
 }
 
+interface SearchPolicy {
+  readonly allowGlobalProbe: boolean;
+}
+
+interface OlderSettledSearch {
+  readonly threadIds: ReadonlyArray<ThreadId>;
+  readonly olderTitlesLimited: boolean;
+}
+
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
   {
@@ -689,6 +718,7 @@ export class ThreadSearch extends Context.Service<
     readonly search: (
       input: OrchestrationSearchThreadsInput &
         Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
+      policy?: SearchPolicy,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -696,7 +726,11 @@ export class ThreadSearch extends Context.Service<
      */
     readonly searchThreads: (
       input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
-    ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
+      policy?: SearchPolicy,
+    ) => Effect.Effect<
+      { readonly matches: ReadonlyArray<ThreadSearchHit>; readonly coverage: ThreadSearchCoverage },
+      ThreadSearchError
+    >;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
      * receive for a query: the best title, branch, pull request and project matches, ranked as
@@ -709,7 +743,7 @@ export class ThreadSearch extends Context.Service<
       /** The caller's name for this environment, which its palette also matches. */
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
-    }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
+    }) => Effect.Effect<OlderSettledSearch, ThreadSearchError>;
   }
 >()("t3/orchestration-v2/ThreadSearch") {}
 
@@ -878,6 +912,36 @@ export const make = Effect.gen(function* () {
     execute: (request) => messageHitsQuery(sql, request),
   });
 
+  const probeWindow = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ pastCap: PastCap }),
+    execute: (match) => sql`SELECT ${pastCandidateLimit(sql, match)} AS "pastCap"`,
+  });
+
+  const readMessageCoverage = Effect.fn("ThreadSearch.readMessageCoverage")(function* (
+    search: typeof SearchRequest.Type,
+    rows: ReadonlyArray<typeof SearchRow.Type>,
+  ) {
+    const cap = rows.length === search.hitLimit ? { hitCap: true as const } : {};
+    if (search.match === null) {
+      return { messages: search.cjkMatch === null ? "scan" : "cjk", ...cap } as const;
+    }
+    let pastCap = rows[0]?.pastCap;
+    if (search.allowGlobalProbe && rows.length === 0) {
+      // A zero-row SELECT cannot carry the scalar. Only a transient lock on this
+      // optional read may degrade coverage; transaction and decode errors still fail.
+      const probe = yield* probeWindow(search.match).pipe(
+        Effect.catchReason("SqlError", "LockTimeoutError", () => Effect.succeed([])),
+      );
+      pastCap = probe[0]?.pastCap;
+    }
+    return {
+      messages: "trigram",
+      window: pastCap === 1 ? "overflow" : pastCap === 0 ? "within" : "unknown",
+      ...cap,
+    } as const;
+  });
+
   const threadOpens = SqlSchema.findAll({
     Request: Schema.Struct({ threadIds: TokenList }),
     Result: ThreadOpensRow,
@@ -983,6 +1047,7 @@ export const make = Effect.gen(function* () {
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
     },
+    policy?: SearchPolicy,
   ) {
     // One message per thread: the best word match, then what the user wrote,
     // since that is what they remember asking, then the newest by when it was
@@ -995,7 +1060,7 @@ export const make = Effect.gen(function* () {
       readonly offset: number;
     };
     const limit = input.limit ?? 50;
-    const rows = yield* read(
+    const { rows, coverage } = yield* read(
       Effect.gen(function* () {
         const indexes = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
@@ -1007,12 +1072,15 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_search"),
           has("orchestration_v2_message_cjk_search"),
         );
-        if (messageSearch === null) return [];
-        return yield* searchRows({
+        if (messageSearch === null) return { rows: [], coverage: { messages: "skipped" } as const };
+        const request = {
           ...messageSearch,
+          allowGlobalProbe: policy?.allowGlobalProbe === true,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        };
+        const rows = yield* searchRows(request);
+        return { rows, coverage: yield* readMessageCoverage(request, rows) };
       }),
     );
     const best = new Map<ThreadId, Hit>();
@@ -1086,6 +1154,10 @@ export const make = Effect.gen(function* () {
       { picks: input.picks ?? true },
     );
     return {
+      coverage: {
+        ...coverage,
+        ...(ranked.length > limit ? { resultsLimited: true as const } : {}),
+      },
       matches: ranked.slice(0, limit).map(({ row, text, quality, offset }) => ({
         hits: hitCount(row.threadId),
         threadId: row.threadId,
@@ -1099,8 +1171,8 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectIds: input.projectIds ?? null });
+  const search: ThreadSearch["Service"]["search"] = (input, policy) =>
+    searchMessages({ ...input, projectIds: input.projectIds ?? null }, policy);
 
   const rankTitles = Effect.fn("ThreadSearch.rankTitles")(function* <
     Row extends CachedSubject,
@@ -1198,7 +1270,7 @@ export const make = Effect.gen(function* () {
 
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
-  )(function* (input) {
+  )(function* (input, policy) {
     const limit = input.limit ?? 50;
     const normalizedQuery = foldSearchQuery(input.query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -1231,13 +1303,16 @@ export const make = Effect.gen(function* () {
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
     const shown = new Set(titleRanked.map(({ item }) => item.base.id));
-    const { matches } = yield* searchMessages({
-      query: input.query,
-      limit: 50,
-      projectIds: input.projectId === undefined ? null : [input.projectId],
-      excludedThreadIds: shown,
-      picks: false,
-    });
+    const { matches, coverage } = yield* searchMessages(
+      {
+        query: input.query,
+        limit: 50,
+        projectIds: input.projectId === undefined ? null : [input.projectId],
+        excludedThreadIds: shown,
+        picks: false,
+      },
+      policy,
+    );
     const messageHits = matches
       .filter((match) => titleById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
@@ -1248,6 +1323,10 @@ export const make = Effect.gen(function* () {
     // as the palette keeps its "In messages" section.
     const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
     return {
+      coverage:
+        titleRanked.length + messageHits.length > limit
+          ? { ...coverage, resultsLimited: true as const }
+          : coverage,
       matches: [...titleHits.slice(0, limit - messageSlots), ...messageHits].slice(0, limit),
     };
   });
@@ -1393,7 +1472,10 @@ export const make = Effect.gen(function* () {
               }),
             )).map((row) => row.id),
           );
-    return [...titleIds, ...messageCandidates.filter((id) => older.has(id))];
+    return {
+      threadIds: [...titleIds, ...messageCandidates.filter((id) => older.has(id))],
+      olderTitlesLimited: ranked.length > OLDER_SETTLED_TITLE_ROWS,
+    };
   });
 
   return ThreadSearch.of({ search, searchThreads, searchOlderSettled });
@@ -1414,7 +1496,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   ) => Effect.Effect<OrchestrationSearchThreadsResult, E1>;
   readonly searchOlderSettled: (
     input: Parameters<ThreadSearch["Service"]["searchOlderSettled"]>[0],
-  ) => Effect.Effect<ReadonlyArray<ThreadId>, E2>;
+  ) => Effect.Effect<OlderSettledSearch, E2>;
   readonly sql: SqlClient.SqlClient;
   readonly readThreads: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -1423,10 +1505,12 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
 }) {
   const { olderSettledBefore, environmentLabel, titlesOnly, ...request } = input.request;
   const messages: OrchestrationV2SearchThreadsResult =
-    titlesOnly === true ? { matches: [] } : yield* input.search(request);
+    titlesOnly === true
+      ? { matches: [], coverage: { messages: "skipped" } }
+      : yield* input.search(request);
   if (olderSettledBefore === undefined) return messages;
   // Ranked before the rows' transaction, so scoring never holds the shared reader.
-  const threadIds = yield* input.searchOlderSettled({
+  const { threadIds, olderTitlesLimited } = yield* input.searchOlderSettled({
     query: request.query,
     before: olderSettledBefore,
     projectIds: request.projectIds,
@@ -1439,5 +1523,12 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
     readThreads: input.readThreads,
     latestSequence: input.latestSequence,
   });
-  return { ...messages, snapshotSequence: older.snapshotSequence, threads: older.threads };
+  return {
+    ...messages,
+    ...(olderTitlesLimited && messages.coverage
+      ? { coverage: { ...messages.coverage, olderTitlesLimited: true as const } }
+      : {}),
+    snapshotSequence: older.snapshotSequence,
+    threads: older.threads,
+  };
 });

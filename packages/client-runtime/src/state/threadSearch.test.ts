@@ -14,15 +14,21 @@ import { searchThreadList } from "./threadList.ts";
 
 import {
   createThreadSearchResultsAtomFamily,
+  describeThreadSearchStatus,
   makeThreadOpenLedger,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
+  mergeThreadSearchStatuses,
+  nextThreadSearchRound,
   leadFor,
   nextShownOrder,
+  summarizeThreadSearch,
   type ShownOrder,
+  type ThreadSearchStatus,
   threadSearchMatchKey,
   threadTitleMatchesQuery,
+  visibleThreadSearch,
 } from "./threadSearch.ts";
 
 const envA = EnvironmentId.make("env-a");
@@ -79,6 +85,10 @@ it("merges successful environments, and reports a failure only when none answere
 
   const state = registry.get(searchAtom(makeThreadSearchKey([envB, envA], "needle")));
   expect(state).toEqual({
+    outcomes: [
+      { environmentId: envA, state: "answered" },
+      { environmentId: envB, state: "failed", retrying: false },
+    ],
     matches: [{ ...result.matches[0], environmentId: envA }],
     isLoading: false,
     failed: false,
@@ -87,6 +97,7 @@ it("merges successful environments, and reports a failure only when none answere
   expect(threadSearchMatchKey(state.matches[0]!)).toBe('["env-a","thread-a"]');
   // With no environment answering, an empty result must not read as "no matches".
   expect(registry.get(searchAtom(makeThreadSearchKey([envB], "needle")))).toEqual({
+    outcomes: [{ environmentId: envB, state: "failed", retrying: false }],
     matches: [],
     isLoading: false,
     failed: true,
@@ -98,19 +109,28 @@ it("merges successful environments, and reports a failure only when none answere
 
 it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {
   const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
-  const row = { id: ThreadId.make("thread-old") } as OrchestrationV2ThreadShell;
+  const projectA = ProjectId.make("project-a");
+  const projectB = ProjectId.make("project-b");
+  const row = {
+    id: ThreadId.make("thread-old"),
+    projectId: projectA,
+  } as OrchestrationV2ThreadShell;
+  const outOfScopeRow = {
+    id: ThreadId.make("thread-other-project"),
+    projectId: projectB,
+  } as OrchestrationV2ThreadShell;
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
-      return Atom.make(AsyncResult.success({ matches: [], snapshotSequence: 9, threads: [row] }));
+      return Atom.make(
+        AsyncResult.success({ matches: [], snapshotSequence: 9, threads: [row, outOfScopeRow] }),
+      );
     },
     olderSettledBefore: (environmentId) =>
       Atom.make(environmentId === envA ? "2026-10-01T00:00:00.000Z" : null),
     labelPrefix: "test:thread-search",
   });
   const registry = AtomRegistry.make();
-  const projectA = ProjectId.make("project-a");
-  const projectB = ProjectId.make("project-b");
   const scope = {
     projectIdsByEnvironment: { [envA]: [projectA], [envB]: [projectB] },
     environmentLabels: { [envA]: "Laptop" },
@@ -418,4 +438,178 @@ it("rebuilds only the opened thread's subject after a local open", () => {
   expect(ledger.subject(a, "App")).toBe(subjectA);
   expect(ledger.subject(b, "App")).not.toBe(subjectB);
   expect(ledger.recency(b)).not.toEqual(ledger.recency(a));
+});
+
+it("retains disconnected participants in a round and retries only the failed environment", () => {
+  let countA = 0;
+  let countB = 0;
+  let failB = true;
+  const searchAtomA = Atom.make(() => {
+    countA += 1;
+    return AsyncResult.success<OrchestrationSearchThreadsResult>({
+      matches: [
+        {
+          threadId: ThreadId.make("thread-a"),
+          projectId: ProjectId.make("project-a"),
+          source: "user",
+          snippet: "needle",
+          messageCreatedAt: "2026-07-30T00:00:00.000Z",
+        },
+      ],
+      coverage: { messages: "trigram", window: "overflow" },
+    });
+  });
+  const searchAtomB = Atom.make(() => {
+    countB += 1;
+    return failB
+      ? AsyncResult.failure<OrchestrationSearchThreadsResult, Error>(Cause.fail(new Error("down")))
+      : AsyncResult.success<OrchestrationSearchThreadsResult>({
+          matches: [],
+          coverage: { messages: "trigram", window: "within" },
+        });
+  });
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: (environmentId) => (environmentId === envA ? searchAtomA : searchAtomB),
+    labelPrefix: "test:thread-search-retry",
+  });
+  const registry = AtomRegistry.make();
+  try {
+    const scope = { selectionKey: "all" };
+    const first = search.prepare([envA, envB], "needle", scope, null);
+    const firstPlan = registry.get(first.plan);
+    const round = nextThreadSearchRound(null, first.selection, firstPlan.participants);
+    const initial = registry.get(search.results(first.key));
+    expect(initial.outcomes).toEqual([
+      {
+        environmentId: envA,
+        state: "answered",
+        coverage: { messages: "trigram", window: "overflow" },
+      },
+      { environmentId: envB, state: "failed", retrying: false },
+    ]);
+    expect(summarizeThreadSearch(initial.outcomes)).toEqual({
+      planned: 2,
+      pending: 0,
+      answered: 1,
+      missing: 1,
+      failed: false,
+      partial: true,
+    });
+    expect(countA).toBe(1);
+    expect(countB).toBe(1);
+
+    // Retrying envB refreshes only envB without re-querying envA.
+    failB = false;
+    search.retry(registry, first.key, firstPlan.scopeKey, envB);
+    const retried = registry.get(search.results(first.key));
+    expect(countA).toBe(1);
+    expect(countB).toBe(2);
+    expect(retried.outcomes).toEqual([
+      {
+        environmentId: envA,
+        state: "answered",
+        coverage: { messages: "trigram", window: "overflow" },
+      },
+      {
+        environmentId: envB,
+        state: "answered",
+        coverage: { messages: "trigram", window: "within" },
+      },
+    ]);
+
+    // If envB disconnects mid-round, it stays in the denominator as unavailable.
+    const disconnected = search.prepare([envA], "needle", scope, round);
+    const afterDrop = registry.get(search.results(disconnected.key));
+    expect(afterDrop.outcomes).toEqual([
+      {
+        environmentId: envA,
+        state: "answered",
+        coverage: { messages: "trigram", window: "overflow" },
+      },
+      { environmentId: envB, state: "unavailable" },
+    ]);
+  } finally {
+    registry.dispose();
+  }
+});
+
+it("describes partial failures alongside coverage limits, respects titlesOnly, and scopes visibleThreadSearch", () => {
+  const status: ThreadSearchStatus = {
+    key: "k1",
+    outcomes: [
+      {
+        environmentId: envA,
+        state: "answered",
+        coverage: { messages: "trigram", window: "overflow", hitCap: true },
+      },
+      { environmentId: envB, state: "failed", retrying: false },
+    ],
+    summary: summarizeThreadSearch([
+      {
+        environmentId: envA,
+        state: "answered",
+        coverage: { messages: "trigram", window: "overflow", hitCap: true },
+      },
+      { environmentId: envB, state: "failed", retrying: false },
+    ]),
+    labels: new Map([
+      [envA, "MacBook"],
+      [envB, "BuildBox"],
+    ]),
+    titlesOnly: false,
+    queryLimited: false,
+    retry: () => {},
+  };
+  const notice = describeThreadSearchStatus({ status, isPending: false });
+  expect(notice).not.toBeNull();
+  expect(notice?.tone).toBe("warning");
+  expect(notice?.summary).toContain("1 of 2 environments");
+  expect(notice?.retryableEnvironmentIds).toEqual([envB]);
+  expect(notice?.details).toHaveLength(2);
+  expect(notice?.details[0]?.text).toContain("Older message candidates were skipped");
+  expect(notice?.details[0]?.text).toContain("Reached the message hit limit");
+  expect(notice?.details[1]?.canRetry).toBe(true);
+
+  // titlesOnly suppresses message-window warnings and missing-coverage warnings.
+  const titlesOnlyStatus: ThreadSearchStatus = {
+    ...status,
+    outcomes: [{ environmentId: envA, state: "answered" }],
+    summary: summarizeThreadSearch([{ environmentId: envA, state: "answered" }]),
+    titlesOnly: true,
+  };
+  expect(
+    describeThreadSearchStatus({ status: titlesOnlyStatus, isPending: false, titlesOnly: true }),
+  ).toBeNull();
+
+  // Merging two statuses combines their outcomes and retry routing.
+  const merged = mergeThreadSearchStatuses([
+    { ...titlesOnlyStatus, key: "a" },
+    {
+      ...titlesOnlyStatus,
+      key: "b",
+      outcomes: [
+        {
+          environmentId: envB,
+          state: "answered",
+          coverage: { messages: "skipped", olderTitlesLimited: true },
+        },
+      ],
+      summary: summarizeThreadSearch([
+        {
+          environmentId: envB,
+          state: "answered",
+          coverage: { messages: "skipped", olderTitlesLimited: true },
+        },
+      ]),
+    },
+  ]);
+  expect(merged?.outcomes.map((item) => item.environmentId)).toEqual([envA, envB]);
+  expect(
+    describeThreadSearchStatus({ status: merged, isPending: false, titlesOnly: true })?.summary,
+  ).toContain("Older settled thread titles were capped");
+
+  // visibleThreadSearch refuses to reuse results from a different scopeKey.
+  const prev = { key: "k1", scopeKey: "scope-1", query: "egret", matches: [] };
+  expect(visibleThreadSearch("egret nest", null, prev, "scope-1")).toBe(prev);
+  expect(visibleThreadSearch("egret nest", null, prev, "scope-2")).toBeNull();
 });

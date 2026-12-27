@@ -17,12 +17,15 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
+  describeThreadSearchStatus,
   filterSearchableThreads,
+  isShortQueryWithoutMessageTokens,
   leadFor,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
+  type ThreadSearchStatus,
 } from "@t3tools/client-runtime/state/thread-search";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -92,6 +95,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { ThreadSearchCoverageNotice } from "../home/ThreadSearchCoverageNotice.tsx";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -169,6 +173,12 @@ type PaletteListRow = {
   };
   /** `footer` is the note under results that more may still arrive. */
   status: { readonly text: string; readonly footer: boolean };
+  coverage: {
+    readonly status: ThreadSearchStatus | null;
+    readonly isPending: boolean;
+    readonly query: string;
+    readonly displayLimited: boolean;
+  };
 };
 
 type PaletteHandlers = {
@@ -261,6 +271,15 @@ const renderers: ListRenderers<PaletteListRow> = {
   section: ({ item }) => <PaletteSectionHeader title={item.data.title} />,
   item: ({ item }) => <PaletteRowView {...item.data} />,
   status: ({ item }) => <PaletteStatusRow {...item.data} />,
+  coverage: ({ item }) => (
+    <ThreadSearchCoverageNotice
+      status={item.data.status}
+      isPending={item.data.isPending}
+      query={item.data.query}
+      displayLimited={item.data.displayLimited}
+      horizontalPadding={20}
+    />
+  ),
 };
 
 function PaletteSectionHeader(props: { readonly title: string }) {
@@ -368,11 +387,10 @@ function OpenCommandPaletteContent() {
     [labelByEnvironmentId, presentations.length, searchEnvironmentIds],
   );
 
-  const search = useThreadSearch(
-    searchEnvironmentIds,
-    query.startsWith(">") ? "" : query,
-    environmentLabels ? { environmentLabels } : {},
-  );
+  const search = useThreadSearch(searchEnvironmentIds, query.startsWith(">") ? "" : query, {
+    selectionKey: "command-palette",
+    ...(environmentLabels ? { environmentLabels } : {}),
+  });
 
   const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
   const triageEnvironmentId = pickTriageEnvironment({
@@ -841,6 +859,11 @@ function OpenCommandPaletteContent() {
           section: (left, right) => left.data.title === right.data.title,
           status: (left, right) =>
             left.data.text === right.data.text && left.data.footer === right.data.footer,
+          coverage: (left, right) =>
+            left.data.status === right.data.status &&
+            left.data.isPending === right.data.isPending &&
+            left.data.query === right.data.query &&
+            left.data.displayLimited === right.data.displayLimited,
           item: (left, right) =>
             left.data.item.key === right.data.item.key &&
             left.data.item.title === right.data.item.title &&
@@ -851,12 +874,30 @@ function OpenCommandPaletteContent() {
       }),
   );
 
+  const isDisplayLimited = messageOrder.keys.length > messageOrder.shown;
   const listItems = useMemo(() => {
     const rows: Array<
       | { readonly type: "section"; readonly key: string; readonly data: PaletteListRow["section"] }
       | { readonly type: "item"; readonly key: string; readonly data: PaletteListRow["item"] }
       | { readonly type: "status"; readonly key: string; readonly data: PaletteListRow["status"] }
+      | {
+          readonly type: "coverage";
+          readonly key: string;
+          readonly data: PaletteListRow["coverage"];
+        }
     > = [];
+    const showCoverage =
+      query.trim().length > 0 &&
+      !query.startsWith(">") &&
+      describeThreadSearchStatus(
+        {
+          status: search.status,
+          isPending: search.isPending,
+          displayLimited: isDisplayLimited,
+          messagesSkippedForShortQuery: isShortQueryWithoutMessageTokens(query),
+        },
+        m,
+      ) !== null;
     if (results.length === 0) {
       rows.push({
         type: "status",
@@ -870,6 +911,18 @@ function OpenCommandPaletteContent() {
           footer: false,
         },
       });
+      if (showCoverage && !search.isPending) {
+        rows.push({
+          type: "coverage",
+          key: "search-coverage",
+          data: {
+            status: search.status,
+            isPending: search.isPending,
+            query,
+            displayLimited: isDisplayLimited,
+          },
+        });
+      }
     } else {
       results.forEach((item, index) => {
         if (item.fromMessages && !item.leads && !results[index - 1]?.fromMessages) {
@@ -896,16 +949,31 @@ function OpenCommandPaletteContent() {
           },
         });
       });
-      if (search.isPending && !query.startsWith(">")) {
+      if (showCoverage) {
         rows.push({
-          type: "status",
-          key: "searching-messages",
-          data: { text: m(msg("Searching messages…")), footer: true },
+          type: "coverage",
+          key: "search-coverage",
+          data: {
+            status: search.status,
+            isPending: search.isPending,
+            query,
+            displayLimited: isDisplayLimited,
+          },
         });
       }
     }
     return rows;
-  }, [contentMatchByKey, m, query, results, search.failed, search.isPending, selectedIndex]);
+  }, [
+    contentMatchByKey,
+    isDisplayLimited,
+    m,
+    query,
+    results,
+    search.failed,
+    search.isPending,
+    search.status,
+    selectedIndex,
+  ]);
 
   useEffect(() => {
     dataSource.replaceData(listItems);

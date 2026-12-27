@@ -10,7 +10,7 @@ import {
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
-import { useEnvironmentConnection } from "./presentation";
+import { environmentPresentations, useEnvironmentConnection } from "./presentation";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import {
   type EnvironmentId,
@@ -22,15 +22,17 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orches
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   createThreadSearchResultsAtomFamily,
-  makeThreadSearchKey,
+  isQueryLimitedByLength,
+  nextThreadSearchRound,
+  summarizeThreadSearch,
   THREAD_SEARCH_SETTLE_MS,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
   type SettledThreadSearch,
-  type ThreadSearchResultsState,
+  type ThreadSearchRound,
   type ThreadSearchScope,
+  type ThreadSearchStatus,
 } from "@t3tools/client-runtime/state/thread-search";
-import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
@@ -62,25 +64,11 @@ const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
 const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
-const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
-  matches: EMPTY_THREAD_SEARCH_MATCHES,
-  isLoading: false,
-  failed: false,
-  rows: [],
-}).pipe(Atom.withLabel("mobile:thread-search:empty"));
 
 const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => get(olderSettledThreads.olderSettledAtom(environmentId))?.before ?? null).pipe(
     Atom.withLabel(`mobile:older-settled-before:${environmentId}`),
   ),
-);
-// Whether any of these environments leaves older settled threads out, so short queries matter.
-const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
-  Atom.make((get) =>
-    (JSON.parse(environmentIdsKey) as ReadonlyArray<EnvironmentId>).some(
-      (environmentId) => get(olderSettledBeforeAtom(environmentId)) !== null,
-    ),
-  ).pipe(Atom.withLabel(`mobile:any-older-settled:${environmentIdsKey}`)),
 );
 const threadSearch = createThreadSearchResultsAtomFamily({
   getSearchAtom: (environmentId, input) =>
@@ -88,6 +76,9 @@ const threadSearch = createThreadSearchResultsAtomFamily({
       ? orchestrationEnvironment.threadSearch({ environmentId, input })
       : olderSettledThreads.searchAtom(environmentId, input),
   olderSettledBefore: olderSettledBeforeAtom,
+  presentation: environmentPresentations.presentationAtom,
+  revision: olderSettledThreads.searchRevisionAtom,
+  retryOlder: olderSettledThreads.retrySearch,
   labelPrefix: "mobile:thread-search",
 });
 
@@ -237,6 +228,8 @@ export function useThreadSearch(
   readonly isSettled: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
+  /** Coverage, partial failures, and per-environment retry for the current search key. */
+  readonly status: ThreadSearchStatus | null;
 } {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = normalizeThreadSearchQuery(query);
@@ -252,56 +245,65 @@ export function useThreadSearch(
       ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
       : THREAD_SEARCH_DEBOUNCE_MS,
   );
-  const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
-  // Messages need a word of three or more letters; older settled titles match from two.
-  const canSearch =
-    scopedEnvironmentIds.length > 0 &&
-    ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
-      (anyOlderSettled && normalizedQuery.length >= 2));
-  const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
-  const searchKeyOf = (searchQuery: string) =>
-    makeThreadSearchKey(environmentIds, searchQuery, scope);
-  const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
+  const [round, setRound] = useState<ThreadSearchRound | null>(null);
+  const prepared =
+    normalizedQuery.length >= 2
+      ? threadSearch.prepare(environmentIds, normalizedQuery, scope, round)
+      : null;
+  const plan = useAtomValue(prepared === null ? threadSearch.emptyPlan : prepared.plan);
+  const hasPlan = plan.targets.length > 0 || plan.unavailable.length > 0;
+  const settledQuery = hasPlan && normalizedQuery === debouncedQuery ? debouncedQuery : null;
+  const searchKey = settledQuery !== null && prepared !== null ? prepared.key : null;
+  if (prepared === null) {
+    if (round !== null) setRound(null);
+  } else if (searchKey !== null && plan.participants.length > 0) {
+    const nextRound = nextThreadSearchRound(round, prepared.selection, plan.participants);
+    if (nextRound !== round) setRound(nextRound);
+  }
   const result = useAtomValue(
-    searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
+    searchKey === null ? threadSearch.empty : threadSearch.results(searchKey),
   );
-  const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
     settledQuery !== null &&
+    searchKey !== null &&
     (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
-      ? { query: settledQuery, matches: result.matches }
+      ? { key: searchKey, scopeKey: plan.scopeKey, query: settledQuery, matches: result.matches }
       : null;
   // Kept from earlier renders: React's pattern for information from previous renders.
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
-  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
-  const visible = canSearch
-    ? visibleThreadSearch(normalizedQuery, ready, previous)
-    : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
+  if (ready !== null && (previous?.matches !== ready.matches || previous?.key !== ready.key)) {
+    setPrevious(ready);
+  }
+  const visible = hasPlan
+    ? visibleThreadSearch(normalizedQuery, ready, previous, plan.scopeKey)
+    : null;
   // The shown results' rows stay mounted until newer results replace them.
-  const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  const shownKey = visible?.key ?? null;
+  const shownScopeKey = visible?.scopeKey ?? "";
+  const [mountedKey, setMountedKey] = useState<string | null>(null);
+  // Rows reach callers' shells only once mounted, so the search stays pending until then.
+  const isPending =
+    hasPlan &&
+    (normalizedQuery !== debouncedQuery ||
+      result.isLoading ||
+      (result.rows.length > 0 && mountedKey !== searchKey));
   const [settledKey, setSettledKey] = useState<string | null>(null);
   if (settledKey !== null && settledKey !== shownKey) {
     setSettledKey(null);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the shared thread registry until newer results replace them
   useEffect(() => {
-    if (shownKey === null) return;
-    const environments = (JSON.parse(shownKey) as [ReadonlyArray<EnvironmentId>])[0];
-    const releases = environments.map((environmentId) =>
-      threadFamilies.mountRows(
-        appAtomRegistry,
-        environmentId,
-        `search:${shownKey}`,
-        threadSearch.rows(shownKey, environmentId),
-      ),
-    );
+    if (shownKey === null || shownScopeKey === "") return;
+    const mounted = threadSearch.mount(appAtomRegistry, shownKey, threadFamilies.mountRows);
+    // oxlint-disable-next-line react/set-state-in-effect -- Records that the rows reached the registry, which the effect just did.
+    setMountedKey(shownKey);
     return () => {
-      for (const release of releases) release();
+      mounted.release();
     };
-  }, [shownKey]);
+  }, [shownKey, shownScopeKey]);
   const isShowingCurrentSearch = shownKey !== null && shownKey === searchKey;
   // Lock lags by one macrotask after loading ends (so the final environment and
   // any mounted older-settled rows rank unlocked first) or after the settle window.
@@ -322,12 +324,26 @@ export function useThreadSearch(
     };
   }, [settleDelayMs, shownKey]);
   const isSettled = shownKey !== null && settledKey === shownKey;
+  const status: ThreadSearchStatus | null =
+    searchKey !== null && (result.rows.length === 0 || mountedKey === searchKey)
+      ? {
+          key: searchKey,
+          outcomes: result.outcomes,
+          summary: summarizeThreadSearch(result.outcomes),
+          labels: plan.labels,
+          titlesOnly: scope.titlesOnly === true,
+          queryLimited: isQueryLimitedByLength(query),
+          retry: (environmentId) =>
+            threadSearch.retry(appAtomRegistry, searchKey, plan.scopeKey, environmentId),
+        }
+      : null;
   return {
-    matches: visible.matches,
-    query: visible.query,
+    matches: visible?.matches ?? EMPTY_THREAD_SEARCH_MATCHES,
+    query: visible?.query ?? "",
     isPending,
     isSettled,
     failed,
+    status,
   };
 }
 

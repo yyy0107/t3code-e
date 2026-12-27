@@ -145,10 +145,14 @@ export function useComposerMenuItems({
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
-  const { isPending: isThreadSearchPending } = useThreadSearch(
+  const {
+    isPending: isThreadSearchPending,
+    failed: isThreadSearchFailed,
+    status: threadSearchStatus,
+  } = useThreadSearch(
     isPathTrigger ? [environmentId, ...linkedEnvironments.keys()] : [],
     pathTriggerQuery,
-    { titlesOnly: true },
+    { titlesOnly: true, selectionKey: `composer-mention:${environmentId}` },
   );
   // The user's machines feed `@` machine matches; the catalog summary is cheap and stable.
   const environmentIdentities = useEnvironmentIdentities();
@@ -509,10 +513,13 @@ export function useComposerMenuItems({
         ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
         : gt`No pull requests found in this repository.`;
     }
-    return composerTriggerKind === "path"
-      ? gt`No matching files or folders.`
-      : gt`No matching command.`;
+    if (composerTriggerKind === "path") {
+      return isThreadSearchFailed
+        ? gt`Couldn't search older threads.`
+        : gt`No matching files or folders.`;
+    }
+    return gt`No matching command.`;
   })();
 
-  return { items, settledTrigger, isLoading, emptyState };
+  return { items, settledTrigger, isLoading, emptyState, threadSearchStatus };
 }

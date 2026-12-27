@@ -8,13 +8,19 @@ import {
 import {
   OrchestrationSearchThreadsInput,
   type OrchestrationThreadSearchMatch,
+  type ThreadSearchCoverage,
 } from "@t3tools/contracts/threadSearch";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { type M, mSource, msg, part, plural } from "gt-i18n";
 import {
   foldSearchQuery,
   foldWords,
@@ -25,6 +31,7 @@ import {
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
@@ -137,7 +144,475 @@ export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchM
   readonly environmentId: EnvironmentId;
 }
 
+export type SearchOutcome = { readonly environmentId: EnvironmentId } & (
+  | { readonly state: "pending" }
+  | { readonly state: "failed"; readonly retrying: boolean; readonly denied?: true }
+  | { readonly state: "unavailable" }
+  | { readonly state: "answered"; readonly coverage?: ThreadSearchCoverage }
+);
+
+export function summarizeThreadSearch(outcomes: ReadonlyArray<SearchOutcome>) {
+  let pending = 0;
+  let answered = 0;
+  for (const outcome of outcomes) {
+    if (outcome.state === "pending") pending++;
+    if (outcome.state === "answered") answered++;
+  }
+  const planned = outcomes.length;
+  const missing = planned - pending - answered;
+  return {
+    planned,
+    pending,
+    answered,
+    missing,
+    failed: planned > 0 && pending === 0 && answered === 0,
+    partial: answered > 0 && missing > 0,
+  };
+}
+
+export interface ThreadSearchStatus {
+  readonly key: string;
+  readonly outcomes: ReadonlyArray<SearchOutcome>;
+  readonly summary: ReturnType<typeof summarizeThreadSearch>;
+  readonly labels: ReadonlyMap<EnvironmentId, string>;
+  readonly titlesOnly: boolean;
+  readonly queryLimited: boolean;
+  readonly retry: (environmentId: EnvironmentId) => void;
+}
+
+export type ThreadSearchNoticeTone = "info" | "warning" | "error";
+
+export interface ThreadSearchEnvironmentNotice {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly state: SearchOutcome["state"];
+  readonly text: string;
+  readonly canRetry: boolean;
+  readonly retrying: boolean;
+  readonly denied: boolean;
+}
+
+export interface ThreadSearchCoveragePresentation {
+  readonly summary: string;
+  readonly tone: ThreadSearchNoticeTone;
+  readonly details: ReadonlyArray<ThreadSearchEnvironmentNotice>;
+  readonly retryableEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  readonly notes: ReadonlyArray<string>;
+}
+
+export interface ThreadSearchStatusInput {
+  readonly status: ThreadSearchStatus | null | undefined;
+  readonly isPending: boolean;
+  readonly displayLimited?: boolean;
+  readonly messagesSkippedForShortQuery?: boolean;
+  readonly titlesOnly?: boolean;
+}
+
+export function isQueryLimitedByLength(query: string): boolean {
+  const trimmed = query.trim();
+  return trimmed.length > 0 && normalizeThreadSearchQuery(query) !== trimmed;
+}
+
+export function isShortQueryWithoutMessageTokens(query: string, titlesOnly?: boolean): boolean {
+  if (titlesOnly === true) return false;
+  const normalized = normalizeThreadSearchQuery(query);
+  return normalized.length > 0 && messageSearchTokens(normalized).long.length === 0;
+}
+
+export function mergeThreadSearchStatuses(
+  statuses: ReadonlyArray<ThreadSearchStatus | null | undefined>,
+): ThreadSearchStatus | null {
+  const active = statuses.filter((item): item is ThreadSearchStatus => item != null);
+  if (active.length === 0) return null;
+  if (active.length === 1) return active[0]!;
+  const outcomeByEnv = new Map<EnvironmentId, SearchOutcome>();
+  const labels = new Map<EnvironmentId, string>();
+  const ownerByEnv = new Map<EnvironmentId, ThreadSearchStatus>();
+  for (const status of active) {
+    for (const [envId, label] of status.labels) {
+      if (!labels.has(envId)) labels.set(envId, label);
+    }
+    for (const outcome of status.outcomes) {
+      outcomeByEnv.set(outcome.environmentId, outcome);
+      ownerByEnv.set(outcome.environmentId, status);
+    }
+  }
+  const outcomes = [...outcomeByEnv.values()].sort((left, right) =>
+    left.environmentId.localeCompare(right.environmentId),
+  );
+  return {
+    key: active.map((status) => status.key).join("|"),
+    outcomes,
+    summary: summarizeThreadSearch(outcomes),
+    labels,
+    titlesOnly: active.every((status) => status.titlesOnly),
+    queryLimited: active.some((status) => status.queryLimited),
+    retry: (environmentId) => ownerByEnv.get(environmentId)?.retry(environmentId),
+  };
+}
+
+function coverageLimitMessages(
+  coverage: ThreadSearchCoverage | undefined,
+  titlesOnly: boolean,
+  m: M,
+): Array<string> {
+  const reasons: Array<string> = [];
+  if (titlesOnly) {
+    if (coverage?.olderTitlesLimited === true) {
+      reasons.push(m(msg("Older settled thread titles were capped")));
+    }
+    return reasons;
+  }
+  if (coverage === undefined) {
+    reasons.push(m(msg("Didn't report search coverage")));
+    return reasons;
+  }
+  if (coverage.window === "overflow") {
+    reasons.push(m(msg("Older message candidates were skipped")));
+  }
+  if (coverage.hitCap === true) {
+    reasons.push(m(msg("Reached the message hit limit")));
+  }
+  if (coverage.messages === "scan") {
+    reasons.push(m(msg("Only recently written messages were scanned")));
+  }
+  if (coverage.olderTitlesLimited === true) {
+    reasons.push(m(msg("Older settled thread titles were capped")));
+  }
+  if (coverage.resultsLimited === true) {
+    reasons.push(m(msg("More threads matched than returned")));
+  }
+  if (coverage.messages === "trigram" && coverage.window === "unknown") {
+    reasons.push(m(msg("Couldn't confirm whether earlier candidates exist")));
+  }
+  return reasons;
+}
+
+/**
+ * Shared user-facing search coverage summary and per-environment details.
+ * Returns `null` when the search finished cleanly with no missing environments or limits.
+ */
+export function describeThreadSearchStatus(
+  input: ThreadSearchStatusInput,
+  m: M = mSource,
+): ThreadSearchCoveragePresentation | null {
+  const status = input.status ?? null;
+  const titlesOnly = input.titlesOnly ?? status?.titlesOnly ?? false;
+  const displayLimited = input.displayLimited === true;
+  const queryLimited = status?.queryLimited === true;
+  const shortQuerySkipped = input.messagesSkippedForShortQuery === true && !titlesOnly;
+
+  const notes: Array<string> = [];
+  if (queryLimited) notes.push(m(msg("Only the start of the query was searched")));
+  if (displayLimited) notes.push(m(msg("Only the top matching threads are shown")));
+  if (shortQuerySkipped && (status === null || status.summary.planned === 0)) {
+    notes.push(m(msg("Message text isn't searched for short queries")));
+  }
+
+  const outcomes = status?.outcomes ?? [];
+  const summary = status?.summary ?? summarizeThreadSearch([]);
+  const details: Array<ThreadSearchEnvironmentNotice> = [];
+  const retryableEnvironmentIds: Array<EnvironmentId> = [];
+
+  let anyOverflow = false;
+  let anyHitCap = false;
+  let anyScan = false;
+  let anyOlderTitlesLimited = false;
+  let anyResultsLimited = false;
+  let anyUnknownWindow = false;
+  let anyMissingCoverage = false;
+  let unavailableCount = 0;
+  let deniedCount = 0;
+
+  for (const outcome of outcomes) {
+    const label = status?.labels.get(outcome.environmentId) ?? outcome.environmentId;
+    if (outcome.state === "unavailable") {
+      unavailableCount += 1;
+      details.push({
+        environmentId: outcome.environmentId,
+        label,
+        state: outcome.state,
+        text: m(msg("Offline")),
+        canRetry: false,
+        retrying: false,
+        denied: false,
+      });
+      continue;
+    }
+    if (outcome.state === "failed") {
+      if (outcome.denied === true) deniedCount += 1;
+      const canRetry = !outcome.retrying && outcome.denied !== true;
+      if (canRetry) retryableEnvironmentIds.push(outcome.environmentId);
+      details.push({
+        environmentId: outcome.environmentId,
+        label,
+        state: outcome.state,
+        text:
+          outcome.denied === true
+            ? m(msg("Permission required to search"))
+            : outcome.retrying
+              ? m(msg("Retrying…"))
+              : m(msg("Didn't return results")),
+        canRetry,
+        retrying: outcome.retrying,
+        denied: outcome.denied === true,
+      });
+      continue;
+    }
+    if (outcome.state === "pending") {
+      continue;
+    }
+    const coverage = outcome.coverage;
+    if (!titlesOnly) {
+      if (coverage === undefined) {
+        anyMissingCoverage = true;
+      } else {
+        if (coverage.window === "overflow") anyOverflow = true;
+        if (coverage.hitCap === true) anyHitCap = true;
+        if (coverage.messages === "scan") anyScan = true;
+        if (coverage.resultsLimited === true) anyResultsLimited = true;
+        if (coverage.messages === "trigram" && coverage.window === "unknown") {
+          anyUnknownWindow = true;
+        }
+      }
+    }
+    if (coverage?.olderTitlesLimited === true) anyOlderTitlesLimited = true;
+    const reasons = coverageLimitMessages(coverage, titlesOnly, m);
+    if (reasons.length > 0) {
+      details.push({
+        environmentId: outcome.environmentId,
+        label,
+        state: outcome.state,
+        text: reasons.join(" · "),
+        canRetry: false,
+        retrying: false,
+        denied: false,
+      });
+    }
+  }
+
+  if (input.isPending) {
+    if (summary.planned > 1 && summary.missing > 0) {
+      return {
+        summary: m(
+          msg`Searching ${plural(
+            { count: summary.planned },
+            {
+              one: part`${{ count: summary.planned }} environment`,
+              other: part`${{ count: summary.planned }} environments`,
+            },
+          )} (${{ answered: summary.answered }} answered, ${{ missing: summary.missing }} unavailable)…`,
+        ),
+        tone: "warning",
+        details,
+        retryableEnvironmentIds,
+        notes,
+      };
+    }
+    if (summary.planned > 1 && summary.answered > 0) {
+      return {
+        summary: m(
+          msg`Searching remaining environments (${{ answered: summary.answered }}/${{ planned: summary.planned }})…`,
+        ),
+        tone: "info",
+        details,
+        retryableEnvironmentIds,
+        notes,
+      };
+    }
+    return {
+      summary: titlesOnly
+        ? m(msg("Searching older threads…"))
+        : m(msg("Searching thread messages…")),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+
+  if (summary.planned === 0) {
+    if (shortQuerySkipped) {
+      return {
+        summary: m(msg("Message text isn't searched for short queries")),
+        tone: "info",
+        details: [],
+        retryableEnvironmentIds: [],
+        notes: [],
+      };
+    }
+    if (displayLimited) {
+      return {
+        summary: m(msg("Only the top matching threads are shown")),
+        tone: "info",
+        details: [],
+        retryableEnvironmentIds: [],
+        notes: [],
+      };
+    }
+    return null;
+  }
+
+  if (summary.failed) {
+    let text: string;
+    if (unavailableCount === summary.planned) {
+      const onlyLabel = summary.planned === 1 ? details[0]?.label : undefined;
+      text =
+        onlyLabel !== undefined
+          ? m(msg`${{ label: onlyLabel }} is offline`)
+          : m(
+              msg`${plural(
+                { count: summary.planned },
+                {
+                  one: part`${{ count: summary.planned }} environment went offline during search`,
+                  other: part`${{ count: summary.planned }} environments went offline during search`,
+                },
+              )}`,
+            );
+    } else if (deniedCount === summary.planned) {
+      text = m(msg("Permission required to search"));
+    } else {
+      text = titlesOnly
+        ? m(msg("Couldn't search older threads"))
+        : m(msg("Couldn't get search results from any environment"));
+    }
+    return {
+      summary: text,
+      tone: "error",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+
+  if (summary.partial) {
+    return {
+      summary: m(
+        msg`${{ missing: summary.missing }} of ${plural(
+          { count: summary.planned },
+          {
+            one: part`${{ count: summary.planned }} environment`,
+            other: part`${{ count: summary.planned }} environments`,
+          },
+        )} didn't return results`,
+      ),
+      tone: "warning",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+
+  if (anyOverflow) {
+    return {
+      summary: m(msg("Older message candidates were skipped. Try a more specific keyword.")),
+      tone: "warning",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (anyHitCap) {
+    return {
+      summary: m(msg("Reached the message hit limit. Try a more specific keyword.")),
+      tone: "warning",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (anyScan) {
+    return {
+      summary: m(
+        msg("Only recently written messages were scanned; earlier messages may not be covered."),
+      ),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (anyOlderTitlesLimited) {
+    return {
+      summary: m(msg("Older settled thread titles were capped.")),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (anyResultsLimited) {
+    return {
+      summary: m(msg("More threads matched than shown. Try a more specific keyword.")),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (displayLimited) {
+    return {
+      summary: m(msg("Only the top matching threads are shown.")),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (queryLimited) {
+    return {
+      summary: m(msg("Only the start of the query was searched.")),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (anyUnknownWindow) {
+    return {
+      summary: m(
+        msg("Search checked a fixed window; couldn't confirm whether earlier candidates exist."),
+      ),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  if (anyMissingCoverage) {
+    return {
+      summary: m(msg("An environment didn't report search coverage.")),
+      tone: "info",
+      details,
+      retryableEnvironmentIds,
+      notes,
+    };
+  }
+  return null;
+}
+
+const isDenied = Schema.is(EnvironmentAuthorizationError);
+function classifySearchResult<E>(
+  environmentId: EnvironmentId,
+  result: AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, E>,
+): SearchOutcome {
+  if (AsyncResult.isFailure(result)) {
+    const denied = Option.exists(Cause.findErrorOption(result.cause), isDenied);
+    return {
+      environmentId,
+      state: "failed",
+      retrying: result.waiting,
+      ...(denied ? { denied: true } : {}),
+    };
+  }
+  if (result.waiting) return { environmentId, state: "pending" };
+  if (!AsyncResult.isSuccess(result)) return { environmentId, state: "unavailable" };
+  const coverage = result.value.coverage;
+  return { environmentId, state: "answered", ...(coverage ? { coverage } : {}) };
+}
+
 export interface ThreadSearchResultsState {
+  readonly outcomes: ReadonlyArray<SearchOutcome>;
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly isLoading: boolean;
   /**
@@ -209,6 +684,9 @@ export const ThreadSearchScope = Schema.Struct({
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  /** User selection, independent of which environments are online right now. */
+  selectionKey: Schema.optionalKey(Schema.String),
+  selectedEnvironmentId: Schema.optionalKey(EnvironmentId),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
@@ -234,30 +712,140 @@ export function groupProjectIdsByEnvironment(
 }
 
 const ThreadSearchKey = Schema.fromJsonString(
-  Schema.Union([
-    Schema.Tuple([Schema.Array(EnvironmentId), OrchestrationSearchThreadsInput.fields.query]),
-    Schema.Tuple([
-      Schema.Array(EnvironmentId),
-      OrchestrationSearchThreadsInput.fields.query,
-      ThreadSearchScope,
-    ]),
+  Schema.Tuple([
+    Schema.Array(EnvironmentId),
+    OrchestrationSearchThreadsInput.fields.query,
+    ThreadSearchScope,
+    Schema.Array(EnvironmentId),
   ]),
 );
 const decodeThreadSearchKey = Schema.decodeUnknownOption(ThreadSearchKey);
 const EMPTY_SEARCH_ROWS: ThreadSearchResultsState["rows"] = [];
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
+const EMPTY_RESULT: ThreadSearchResultsState = {
+  outcomes: [],
+  matches: [],
+  isLoading: false,
+  failed: false,
+  rows: EMPTY_SEARCH_ROWS,
+};
+
+const sortedIds = <T extends string>(ids: ReadonlyArray<T>) => [...new Set(ids)].sort();
 
 export function makeThreadSearchKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
   query: string,
   scope: ThreadSearchScope = {},
+  retained: ReadonlyArray<EnvironmentId> = [],
 ): string {
-  const sorted = [...environmentIds].sort((left, right) => left.localeCompare(right));
-  return JSON.stringify(Object.keys(scope).length === 0 ? [sorted, query] : [sorted, query, scope]);
+  const ids = sortedIds(environmentIds);
+  return JSON.stringify([
+    ids,
+    normalizeThreadSearchQuery(query),
+    scope,
+    sortedIds(retained.filter((id) => !ids.includes(id))),
+  ]);
 }
 
-function parseThreadSearchKey(key: string) {
-  return decodeThreadSearchKey(key);
+export interface ThreadSearchRound {
+  readonly selection: string;
+  readonly participants: ReadonlyArray<EnvironmentId>;
+}
+
+export function nextThreadSearchRound(
+  previous: ThreadSearchRound | null,
+  selection: string,
+  participants: ReadonlyArray<EnvironmentId>,
+): ThreadSearchRound {
+  if (previous?.selection === selection) {
+    if (participants.every((id) => previous.participants.includes(id))) {
+      return previous;
+    }
+    return {
+      selection,
+      participants: sortedIds([...previous.participants, ...participants]),
+    };
+  }
+  return { selection, participants };
+}
+
+interface SearchTarget {
+  readonly environmentId: EnvironmentId;
+  readonly input: OrchestrationV2SearchThreadsInput;
+}
+
+function planThreadSearch(
+  key: string,
+  context: (id: EnvironmentId) => {
+    readonly before: string | null;
+    readonly revision: string;
+    readonly presentation: EnvironmentPresentation | null | undefined;
+  },
+) {
+  const parsed = decodeThreadSearchKey(key);
+  const targets: SearchTarget[] = [];
+  const unavailable: SearchOutcome[] = [];
+  const labels = new Map<EnvironmentId, string>();
+  const revisions: string[] = [];
+  if (Option.isNone(parsed))
+    return {
+      targets,
+      unavailable,
+      participants: [] as ReadonlyArray<EnvironmentId>,
+      labels,
+      scopeKey: "",
+    };
+  const [ids, query, scope, retained] = parsed.value;
+  const searchMessages = !scope.titlesOnly && messageSearchTokens(query).long.length > 0;
+  const selected = scope.selectedEnvironmentId;
+  for (const environmentId of sortedIds([...ids, ...retained, ...(selected ? [selected] : [])])) {
+    const projects = scope.projectIdsByEnvironment?.[environmentId];
+    if (scope.projectIdsByEnvironment && !projects?.length && !retained.includes(environmentId))
+      continue;
+    const { before, revision, presentation } = context(environmentId);
+    if (presentation === null || presentation?.connection.signInMissing) continue;
+    const connected =
+      ids.includes(environmentId) &&
+      (!presentation || presentation.connection.phase === "connected");
+    if (!searchMessages && before === null && (connected || !retained.includes(environmentId)))
+      continue;
+    const label = scope.environmentLabels?.[environmentId];
+    labels.set(environmentId, presentation?.entry.target.label ?? label ?? environmentId);
+    if (!connected) {
+      if (retained.includes(environmentId) || selected === environmentId) {
+        unavailable.push({ environmentId, state: "unavailable" });
+      }
+      continue;
+    }
+    revisions.push(revision);
+    targets.push({
+      environmentId,
+      input: {
+        query,
+        ...(projects ? { projectIds: sortedIds(projects) } : {}),
+        ...(before === null
+          ? {}
+          : {
+              olderSettledBefore: before,
+              ...(label === undefined ? {} : { environmentLabel: label }),
+              ...(searchMessages ? {} : { titlesOnly: true }),
+            }),
+      },
+    });
+  }
+  const scopeKey = JSON.stringify([
+    scope.selectionKey,
+    scope.selectedEnvironmentId,
+    scope.titlesOnly,
+    targets.map(({ environmentId, input: { query: _query, ...input } }) => [environmentId, input]),
+    revisions,
+    unavailable,
+  ]);
+  const participants = sortedIds([
+    ...targets.map(({ environmentId }) => environmentId),
+    ...unavailable.map(({ environmentId }) => environmentId),
+  ]);
+  return { targets, unavailable, participants, labels, scopeKey };
 }
 
 export function threadSearchMatchKey(
@@ -277,70 +865,65 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
     input: OrchestrationV2SearchThreadsInput,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2SearchThreadsResult, E>>;
   readonly olderSettledBefore?: (environmentId: EnvironmentId) => Atom.Atom<string | null>;
+  readonly presentation?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentPresentation | null>;
+  readonly revision?: (environmentId: EnvironmentId) => Atom.Atom<string>;
+  readonly retryOlder?: (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    input: OrchestrationV2SearchThreadsInput,
+  ) => void;
   readonly labelPrefix: string;
 }) {
+  const plans = Atom.family((key: string) =>
+    Atom.make((get) =>
+      planThreadSearch(key, (id) => ({
+        before: options.olderSettledBefore ? get(options.olderSettledBefore(id)) : null,
+        revision: options.revision ? get(options.revision(id)) : "",
+        presentation: options.presentation ? get(options.presentation(id)) : undefined,
+      })),
+    ),
+  );
   const results = Atom.family((key: string) =>
     Atom.make((get): ThreadSearchResultsState => {
-      const parsedKey = parseThreadSearchKey(key);
-      if (Option.isNone(parsedKey)) {
-        return { matches: [], isLoading: false, failed: false, rows: EMPTY_SEARCH_ROWS };
-      }
-
-      const [environmentIds, query, scope = {}] = parsedKey.value;
-      // The server needs a word of three or more letters to match messages.
-      const searchMessages =
-        scope.titlesOnly !== true && messageSearchTokens(query).long.length > 0;
+      const { targets, unavailable } = get(plans(key));
+      const outcomes = [...unavailable];
       const matches: EnvironmentThreadSearchMatch[] = [];
       const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
-      let isLoading = false;
-      let asked = 0;
-      let failures = 0;
-
-      for (const environmentId of environmentIds) {
-        const before = options.olderSettledBefore
-          ? get(options.olderSettledBefore(environmentId))
-          : null;
-        if (!searchMessages && before === null) continue;
-        const label = scope.environmentLabels?.[environmentId];
-        const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
-        if (scope.projectIdsByEnvironment !== undefined && (envProjectIds?.length ?? 0) === 0) {
-          continue;
-        }
-        const result = get(
-          options.getSearchAtom(environmentId, {
-            query,
-            ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
-            ...(before === null
-              ? {}
-              : {
-                  olderSettledBefore: before,
-                  ...(label === undefined ? {} : { environmentLabel: label }),
-                  ...(searchMessages ? {} : { titlesOnly: true }),
-                }),
-          }),
-        );
-        isLoading ||= result.waiting;
-        asked += 1;
-        if (AsyncResult.isFailure(result)) failures += 1;
-        const value = AsyncResult.getOrElse(result, () => null);
-        if (value !== null) {
-          matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
-          if (value.threads !== undefined && value.threads.length > 0) {
-            rows.push({
-              environmentId,
-              read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
-            });
+      for (const { environmentId, input } of targets) {
+        const result = get(options.getSearchAtom(environmentId, input));
+        outcomes.push(classifySearchResult(environmentId, result));
+        if (!AsyncResult.isSuccess(result) || result.waiting) continue;
+        const value = result.value;
+        // Old servers ignore projectIds. A retry must never broaden a project's results.
+        const projects = input.projectIds;
+        if (!input.titlesOnly) {
+          for (const match of value.matches) {
+            if (!projects || projects.includes(match.projectId))
+              matches.push({ ...match, environmentId });
           }
         }
+        const threads = projects
+          ? value.threads?.filter((thread) => projects.includes(thread.projectId))
+          : value.threads;
+        if (threads?.length) {
+          rows.push({
+            environmentId,
+            read: { snapshotSequence: value.snapshotSequence ?? 0, threads },
+          });
+        }
       }
-
+      outcomes.sort((left, right) => left.environmentId.localeCompare(right.environmentId));
+      const { pending, failed } = summarizeThreadSearch(outcomes);
       return {
+        outcomes,
         matches,
-        isLoading,
-        failed: asked > 0 && failures === asked,
+        isLoading: pending > 0,
+        failed,
         rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
       };
-    }).pipe(Atom.withLabel(`${options.labelPrefix}:${key}`)),
+    }).pipe(Atom.withLabel(options.labelPrefix)),
   );
   const rowsAtom = Atom.family((rowsKey: string) => {
     const [key, environmentId] = JSON.parse(rowsKey) as [string, EnvironmentId];
@@ -355,7 +938,85 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       return previous;
     }).pipe(Atom.withLabel(`${options.labelPrefix}-rows:${rowsKey}`));
   });
+  const retry = (
+    registry: AtomRegistry.AtomRegistry,
+    key: string,
+    scopeKey: string,
+    environmentId: EnvironmentId,
+  ) => {
+    const plan = registry.get(plans(key));
+    if (plan.scopeKey !== scopeKey) return;
+    const target = plan.targets.find((item) => item.environmentId === environmentId);
+    if (!target) return;
+    const atom = options.getSearchAtom(environmentId, target.input);
+    const outcome = classifySearchResult(environmentId, registry.get(atom));
+    if (outcome.state !== "failed" || outcome.retrying || outcome.denied) return;
+    if (target.input.olderSettledBefore !== undefined) {
+      options.retryOlder?.(registry, environmentId, target.input);
+    } else {
+      registry.refresh(atom);
+    }
+  };
+  const emptyPlan = Atom.make({
+    targets: [] as ReadonlyArray<SearchTarget>,
+    unavailable: [] as ReadonlyArray<SearchOutcome>,
+    participants: [] as ReadonlyArray<EnvironmentId>,
+    labels: new Map<EnvironmentId, string>() as ReadonlyMap<EnvironmentId, string>,
+    scopeKey: "",
+  });
   return {
+    empty: Atom.make(EMPTY_RESULT),
+    emptyPlan,
+    prepare: (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+      query: string,
+      scope: ThreadSearchScope,
+      previous: ThreadSearchRound | null,
+    ) => {
+      const selection = JSON.stringify([
+        query,
+        scope.selectionKey ?? scope.projectIdsByEnvironment,
+        scope.selectedEnvironmentId,
+        scope.titlesOnly,
+      ]);
+      const retained = previous?.selection === selection ? previous.participants : [];
+      const key = makeThreadSearchKey(environmentIds, query, scope, retained);
+      return { selection, key, plan: plans(key) };
+    },
+    retry,
+    mount: (
+      registry: AtomRegistry.AtomRegistry,
+      key: string,
+      mountRows: (
+        registry: AtomRegistry.AtomRegistry,
+        environmentId: EnvironmentId,
+        name: string,
+        rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>,
+      ) => () => void,
+    ) => {
+      const plan = registry.get(plans(key));
+      const releases = plan.targets.map(({ environmentId }) =>
+        mountRows(
+          registry,
+          environmentId,
+          `search:${key}`,
+          rowsAtom(JSON.stringify([key, environmentId])),
+        ),
+      );
+      let mounted = true;
+      return {
+        key,
+        scopeKey: plan.scopeKey,
+        release: () => {
+          mounted = false;
+          for (const release of releases) release();
+        },
+        retry: (environmentId: EnvironmentId) => {
+          if (!mounted) return;
+          retry(registry, key, plan.scopeKey, environmentId);
+        },
+      };
+    },
     results,
     /** One environment's older settled rows for a search key, for `mountRows`. */
     rows: (key: string, environmentId: EnvironmentId) =>
@@ -534,6 +1195,8 @@ export function nextShownOrder(
 }
 
 export interface SettledThreadSearch {
+  readonly key: string;
+  readonly scopeKey: string;
   readonly query: string;
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
 }
@@ -548,14 +1211,16 @@ export function visibleThreadSearch(
   query: string,
   ready: SettledThreadSearch | null,
   previous: SettledThreadSearch | null,
-): SettledThreadSearch {
+  scopeKey: string,
+): SettledThreadSearch | null {
   if (ready !== null) return ready;
   const current = foldSearchQuery(query);
   const before = foldSearchQuery(previous?.query ?? "");
   return previous !== null &&
+    previous.scopeKey === scopeKey &&
     current.length > 0 &&
     before.length > 0 &&
     (current.startsWith(before) || before.startsWith(current))
     ? previous
-    : { query: "", matches: [] };
+    : null;
 }
