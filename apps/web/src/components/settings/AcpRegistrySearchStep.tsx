@@ -19,16 +19,24 @@ import {
   isConfiguredAcpRegistryAgent,
   isFirstClassAcpAgent,
 } from "@t3tools/client-runtime/acp-agents";
-import { ChevronDownIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
+import {
+  acpPresetOptions,
+  filterAcpPresets,
+  type AcpPreset,
+} from "@t3tools/client-runtime/new-provider";
+import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { type M, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type FormEvent, type Ref, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
+import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
@@ -109,6 +117,11 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
       setInput({ text: trimmed, submitted: trimmed, typedAt: null });
       if (trimmed === submittedQuery) search.refresh();
     },
+    searchFor: (term: string) => {
+      const trimmed = term.trim().slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH);
+      setPrepareError(null);
+      setInput({ text: trimmed, submitted: trimmed, typedAt: null });
+    },
     prepare: async (
       agent: AcpRegistrySearchAgent,
       onPrepared: (agent: AcpRegistrySearchAgent) => void,
@@ -141,6 +154,7 @@ interface AcpRegistrySearchStepProps {
   readonly onPrepared: (agent: AcpRegistrySearchAgent) => void;
   readonly onManualConfiguration: () => void;
   readonly onLocalConfiguration: () => void;
+  readonly onLocalPreset?: (preset: Extract<AcpPreset, { readonly kind: "local" }>) => void;
   readonly searchInputRef?: Ref<HTMLInputElement>;
 }
 
@@ -151,11 +165,16 @@ export function AcpRegistrySearchStep({
   onPrepared,
   onManualConfiguration,
   onLocalConfiguration,
+  onLocalPreset,
   searchInputRef,
 }: AcpRegistrySearchStepProps) {
   const gt = useGT();
+  const m = useMessages();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const { query, search, preparingId, prepareError } = registry;
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [presetQuery, setPresetQuery] = useState("");
+  const visiblePresets = filterAcpPresets(presetQuery, acpPresetOptions);
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -190,7 +209,7 @@ export function AcpRegistrySearchStep({
             <ChevronDownIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuItem onClick={onLocalConfiguration}>
+            <MenuItem onClick={() => onLocalConfiguration()}>
               <T>Run a local command</T>
             </MenuItem>
             <MenuItem onClick={onManualConfiguration}>
@@ -199,6 +218,85 @@ export function AcpRegistrySearchStep({
           </MenuPopup>
         </Menu>
       </div>
+
+      {onLocalPreset ? (
+        <Collapsible open={presetsOpen} onOpenChange={setPresetsOpen}>
+          <CollapsibleTrigger
+            render={
+              <Button size="sm" variant="ghost" className="w-fit" disabled={preparingId !== null} />
+            }
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn("transition-transform", presetsOpen && "rotate-90")}
+            />
+            <T>ACP quick add</T>
+          </CollapsibleTrigger>
+          <CollapsiblePanel animate={false}>
+            <div className="mt-2 grid gap-2 rounded-xl border border-border/60 bg-card/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  <T>Local command examples</T>
+                </p>
+                <Input
+                  aria-label={gt`Filter ACP quick add`}
+                  size="sm"
+                  className="w-full sm:w-48"
+                  placeholder={gt`Filter presets…`}
+                  value={presetQuery}
+                  onChange={(event) => setPresetQuery(event.target.value)}
+                />
+              </div>
+              <div className="divide-y divide-border/50">
+                {visiblePresets.map((option) => {
+                  const preset = option.preset;
+                  if (!preset) return null;
+                  return (
+                    <div
+                      key={option.key}
+                      className="flex min-w-0 items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {m(option.label)}
+                        </p>
+                        {option.note ? (
+                          <p
+                            dir={preset.kind === "local" ? "ltr" : "auto"}
+                            className={cn(
+                              "mt-0.5 truncate text-xs text-muted-foreground",
+                              preset.kind === "local" && "font-mono",
+                            )}
+                          >
+                            {m(option.note)}
+                          </p>
+                        ) : null}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canManageProviders || preparingId !== null}
+                        onClick={() => {
+                          if (preset.kind === "local") {
+                            onLocalPreset(preset);
+                          } else {
+                            registry.searchFor(preset.agentId);
+                            setPresetsOpen(false);
+                          }
+                        }}
+                      >
+                        {preset.kind === "local"
+                          ? gt({ context: "verb, picks an agent" })`Choose`
+                          : gt`Search`}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
+      ) : null}
 
       <form onSubmit={handleSearch}>
         <InputGroup>

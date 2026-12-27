@@ -2104,6 +2104,23 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     updateSettings,
     mutateProviderInstance: updateSettings,
+    probeAcpCapabilities: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:acp-registry:probe-capabilities",
+      tag: WS_METHODS.serverProbeAcpCapabilities,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+    }),
+    loadAcpConfiguration: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:acp-registry:load-configuration",
+      tag: WS_METHODS.serverLoadAcpConfiguration,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.revision]),
+      },
+    }),
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:prepare",
       tag: WS_METHODS.serverPrepareAcpRegistryAgent,

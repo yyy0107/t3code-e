@@ -702,7 +702,66 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("drops cached and session-reported models when its caches are invalidated", () =>
+  const load = Effect.fn("test.loadAcpConfiguration")(function* (
+    instance: Effect.Success<ReturnType<typeof AcpRegistryDriver.create>>,
+  ) {
+    yield* instance.snapshot.refresh;
+    const manager = instance.acpSessionManagement!;
+    const result = yield* manager.loadConfiguration!((yield* manager.readEvidence!).revision);
+    expect(result.outcome).toBe("loaded");
+    expect((yield* manager.readEvidence!).handshake?.origin).toBe("setup");
+  });
+
+  it.effect(
+    "does not resolve, launch or discover methods on cold start, subscription or repeated refresh",
+    () =>
+      Effect.gen(function* () {
+        let resolutions = 0;
+        const instance = yield* AcpRegistryDriver.create({
+          instanceId: identity.instanceId,
+          displayName: identity.displayName,
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ source: "local", commandPath: "hermes", commandArgs: ["acp"] }),
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+            ...catalogWithInspection({
+              status: "ready",
+              agentId: "hermes",
+              version: null,
+              distribution: "local",
+              launchIdentity: "test",
+            }),
+            resolve: () =>
+              Effect.sync(() => {
+                resolutions++;
+                throw new Error("unexpected resolution");
+              }),
+            resolvePrepared: () =>
+              Effect.sync(() => {
+                resolutions++;
+                return undefined;
+              }),
+          }),
+        );
+        const owner = instance.auth!;
+        yield* owner.subscribe("owner").pipe(Stream.runHead);
+        yield* instance.snapshot.refresh;
+        yield* instance.invalidateCaches ?? Effect.void;
+        yield* instance.snapshot.refresh;
+        const sample = yield* instance.acpSessionManagement!.readEvidence!;
+        expect(sample).toMatchObject({
+          executable: { state: "found" },
+          handshake: null,
+          catalog: null,
+          auth: "unknown",
+        });
+        expect((yield* instance.snapshot.getSnapshot).models[0]?.slug).toBe("default");
+        expect(resolutions).toBe(0);
+      }),
+  );
+
+  it.effect("preserves the catalog on refresh and replaces it only after explicit setup", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -726,8 +785,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             agentId: "test-agent",
             version: "1.0.0",
             distribution: "npx",
+            launchIdentity: "fixture",
           }),
-          resolve: () =>
+          resolvePrepared: () =>
             Effect.succeed({
               distribution: "npx" as const,
               spawn: { command: process.execPath, args: [agentPath, modelsPath] },
@@ -746,7 +806,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitForModels(["old-model", "other-model"]).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* load(instance);
       yield* Fiber.join(probed);
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
@@ -765,6 +825,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       );
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
+      expect((yield* instance.snapshot.getSnapshot).models.map((model) => model.slug)).toContain(
+        "session-model",
+      );
+      yield* load(instance);
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
     }),
   );
@@ -793,8 +857,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             agentId: "test-agent",
             version: "1.0.0",
             distribution: "npx",
+            launchIdentity: "fixture",
           }),
-          resolve: () =>
+          resolvePrepared: () =>
             Effect.succeed({
               distribution: "npx" as const,
               spawn: { command: process.execPath, args: [agentPath, modelsPath] },
@@ -841,12 +906,16 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitFor("model-a:,model-b:").pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* load(instance);
       yield* Fiber.join(probed);
       const learned = yield* waitFor("model-a:effort,model-b:effort").pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
+      const first = yield* waitFor("model-a:,model-b:effort").pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
       yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-b"));
+      yield* Fiber.join(first);
       yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-a"));
       yield* Fiber.join(learned);
 
@@ -900,8 +969,14 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
               agentId: "test-agent",
               version: "1.0.0",
               distribution: "npx",
+              launchIdentity: "fixture",
             }),
             resolve: () =>
+              Effect.succeed({
+                distribution: "npx",
+                spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+              }),
+            resolvePrepared: () =>
               Effect.succeed({
                 distribution: "npx" as const,
                 spawn: { command: process.execPath, args: [agentPath, modelsPath] },
@@ -918,7 +993,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           );
 
         const probed = yield* waitForDefault("probe-default");
-        yield* instance.snapshot.refresh;
+        yield* load(instance);
         yield* Fiber.join(probed);
 
         // A project thread's live session runs on another model.
@@ -935,16 +1010,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         yield* Fiber.join(live);
 
-        // The probe cache expires and the next refresh probes again.
+        // The last catalog ages out before the user explicitly loads it again.
         offsetMs = 16 * 60 * 1_000;
-        const probedAgain = yield* instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
-          Stream.take(2),
-          Stream.runCollect,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* instance.snapshot.refresh;
-        yield* Fiber.join(probedAgain);
+        yield* load(instance);
 
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("project-model");
 
@@ -962,14 +1030,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         yield* Fiber.join(switched);
         yield* instance.invalidateCaches ?? Effect.void;
-        const rediscovered = yield* instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
-          Stream.take(2),
-          Stream.runCollect,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* instance.snapshot.refresh;
-        yield* Fiber.join(rediscovered);
+        yield* load(instance);
 
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("probe-default");
 
@@ -987,14 +1048,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         yield* Fiber.join(liveAgain);
         offsetMs = 32 * 60 * 1_000;
-        const expiredAgain = yield* instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
-          Stream.take(2),
-          Stream.runCollect,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* instance.snapshot.refresh;
-        yield* Fiber.join(expiredAgain);
+        yield* load(instance);
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("project-model");
 
         const switchedAgain = yield* waitForDefault("probe-default");
@@ -1015,14 +1069,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           apiType: "openai",
           baseUrl: "https://example.test/v1",
         });
-        const reconfigured = yield* instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.checkedAt !== undefined),
-          Stream.take(2),
-          Stream.runCollect,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* instance.snapshot.refresh;
-        yield* Fiber.join(reconfigured);
+        yield* load(instance);
 
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("probe-default");
       }).pipe(Effect.provideService(Clock.Clock, clock));
@@ -1066,8 +1113,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           agentId: "test-agent",
           version,
           distribution: "npx",
+          launchIdentity: "fixture",
         }),
-        resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
+        resolvePrepared: () => Effect.succeed({ distribution: "npx" as const, spawn }),
       }),
     );
   const effortLevels = (snapshot: ServerProvider) =>
@@ -1090,7 +1138,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* load(instance);
       yield* Fiber.join(reached);
     });
 
@@ -1119,7 +1167,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       },
     ]);
 
-  it.effect("reads each visible model's own reasoning levels before its first session", () =>
+  it.effect("does not switch models during explicit setup and learns from later sessions", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acpRegistry_discovery");
       yield* (yield* TestProviderHost.TestProviderHostSettings).set({
@@ -1136,20 +1184,15 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       });
       const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
 
-      yield* refreshUntilEffortLevels(
-        instance,
-        "default:medium+high,plain:,other:low+high,hidden:,fav:none+max",
-      );
-      // Favorites first, hidden models skipped, then the agent's own model restored.
-      expect(yield* agent.modelSwitches).toEqual(["fav", "plain", "other", "default"]);
+      yield* refreshUntilEffortLevels(instance, "default:medium+high,plain:,other:,hidden:,fav:");
+      expect(yield* agent.modelSwitches).toEqual([]);
 
       // What a live session reports for a model outranks what discovery read for it.
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
       const models = ["default", "plain", "other", "hidden", "fav"];
       const live = yield* instance.snapshot.streamChanges.pipe(
         Stream.filter(
-          (snapshot) =>
-            effortLevels(snapshot) === "default:high,plain:,other:xhigh,hidden:,fav:none+max",
+          (snapshot) => effortLevels(snapshot) === "default:high,plain:,other:xhigh,hidden:,fav:",
         ),
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
@@ -1239,12 +1282,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
 
         const waitForVersion = (version: string) =>
           instance.snapshot.streamChanges.pipe(
-            Stream.filter(
-              (snapshot) =>
-                snapshot.installed &&
-                snapshot.version === version &&
-                snapshot.models.some((model) => model.slug === `model-v${version[0]}`),
-            ),
+            Stream.filter((snapshot) => snapshot.installed && snapshot.version === version),
             Stream.runHead,
             Effect.forkScoped({ startImmediately: true }),
           );
@@ -1253,6 +1291,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.snapshot.refresh;
         expect(Option.isSome(yield* Fiber.join(recovered))).toBe(true);
         expect(refreshes).toBeGreaterThanOrEqual(1);
+        const revision = (yield* instance.acpSessionManagement!.readEvidence!).revision;
 
         yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["model-v2", "other-model"]));
         const upgraded = yield* waitForVersion("2.0.0");
@@ -1260,6 +1299,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(invalidations).toBe(1);
         yield* instance.snapshot.refresh;
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
+        expect((yield* instance.acpSessionManagement!.loadConfiguration!(revision)).outcome).toBe(
+          "changed",
+        );
       }),
   );
 });

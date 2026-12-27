@@ -198,7 +198,9 @@ const makeHarness = (
         .subscribe("owner")
         .pipe(Stream.filter(predicate), Stream.runHead, Effect.map(Option.getOrThrow));
     const phase = (phase: ProviderAuthState["phase"]) => state((value) => value.phase === phase);
-    yield* state((value) => (value.methods?.length ?? 0) > 0);
+    yield* controller.refreshMethods ?? Effect.void;
+    assert.isTrue((yield* phase("idle")).methodsPendingDiscovery);
+    assert.strictEqual(runtimes, 0);
     return {
       controller,
       verify,
@@ -243,13 +245,13 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
 );
 
 it.effect(
-  "discovers methods without signing in, then waits for browser consent and session verification",
+  "discovers methods only on explicit sign-in, then waits for browser consent and session verification",
   () =>
     Effect.gen(function* () {
       const h = yield* makeHarness(browserMethod);
       assert.deepEqual(h.authenticated, []);
       assert.deepEqual(h.started, []);
-      assert.deepEqual(h.closed, [1]);
+      assert.deepEqual(h.closed, []);
       const flow = yield* h.controller.start("owner", Effect.void, "browser");
       const waiting = yield* h.phase("waiting");
       assert.deepEqual(waiting.interaction, {

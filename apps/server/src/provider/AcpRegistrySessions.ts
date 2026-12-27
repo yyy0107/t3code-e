@@ -1,4 +1,7 @@
 import {
+  AcpCapabilityProbeError,
+  type AcpLoadConfigurationInput,
+  type AcpLoadConfigurationResult,
   AcpRegistryOperationError,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDeleteSessionResult,
@@ -47,6 +50,9 @@ export class AcpRegistrySessions extends Context.Service<
   AcpRegistrySessions,
   {
     readonly project: (projectId: ProjectId) => Effect.Effect<Project, AcpRegistryOperationError>;
+    readonly loadConfiguration: (
+      input: AcpLoadConfigurationInput,
+    ) => Effect.Effect<AcpLoadConfigurationResult, AcpCapabilityProbeError>;
     readonly sessionManager: (instanceId: ProviderInstanceId) => Effect.Effect<
       {
         readonly instance: ProviderInstance;
@@ -401,7 +407,23 @@ const make = Effect.gen(function* () {
     return { deleted: true } as const;
   }, coordinator.withSessionMutation);
 
+  const loadConfiguration = Effect.fn("AcpRegistrySessions.loadConfiguration")(function* (
+    input: AcpLoadConfigurationInput,
+  ) {
+    const selected = yield* Effect.result(sessionManager(input.instanceId));
+    if (Result.isFailure(selected))
+      return yield* new AcpCapabilityProbeError({ reason: "unavailable" });
+    const { instance, manager } = selected.success;
+    if (!instance.enabled || instance.driverKind !== "acpRegistry" || !manager.loadConfiguration)
+      return yield* new AcpCapabilityProbeError({ reason: "unavailable" });
+    const result = yield* manager.loadConfiguration(input.revision);
+    if ((yield* providerInstances.getInstance(input.instanceId)) !== instance)
+      return yield* new AcpCapabilityProbeError({ reason: "changed" });
+    return result;
+  });
+
   return AcpRegistrySessions.of({
+    loadConfiguration,
     project,
     sessionManager,
     findOwner,

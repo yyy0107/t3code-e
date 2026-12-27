@@ -54,6 +54,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly credentialBinding: NonNullable<ProviderAuth.ProviderAuthController["credentialBinding"]>;
   readonly methods: Effect.Effect<ReadonlyArray<ProviderAuthMethod>, ProviderSetupError>;
+  readonly methodsOnStart?: Effect.Effect<ReadonlyArray<ProviderAuthMethod>, ProviderSetupError>;
   readonly defaultMethodId?: string;
   readonly refreshMethodsAfterAuth?: boolean;
   /** Fail with ProviderSetupError containing safe text for the user, never native token data. */
@@ -312,8 +313,19 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
             });
           }
           flow.fiber = yield* Effect.gen(function* () {
-            const methods = yield* options.methods;
+            const methods = yield* options.methodsOnStart ?? options.methods;
             yield* publish(flow, { methods });
+            if (
+              options.methodsOnStart &&
+              methods.length > 1 &&
+              !selectedMethodId &&
+              !options.defaultMethodId
+            )
+              return yield* new ProviderSetupError({
+                instanceId: options.instanceId,
+                operation: "start",
+                detail: "Choose a sign-in method.",
+              });
             const methodId = selectedMethodId ?? options.defaultMethodId ?? methods[0]?.id;
             if (!methodId || !methods.some((method) => method.id === methodId))
               return yield* new ProviderSetupError({

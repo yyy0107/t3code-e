@@ -4,13 +4,16 @@ import { acpRegistryAgentConfig } from "@t3tools/client-runtime/acp-agents";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   acpManualProblems,
+  acpPresetStatus,
   defaultNewProviderName,
+  localAcpPresetDraft,
   NEW_PROVIDER_DEFINITIONS,
   newProviderInstance,
   newProviderInstanceId,
   newProviderInstanceIdProblem,
   newProviderNameProblem,
   takenProviderInstanceIds,
+  type AcpPreset,
 } from "@t3tools/client-runtime/new-provider";
 import {
   deriveProviderInstanceRows,
@@ -88,7 +91,10 @@ const ACP_ID_ADVANCED_FORM = pickAcpFields("commandPath", "authMethodId");
 type Choice =
   | { readonly kind: "provider"; readonly driver: ProviderDriverKind }
   | { readonly kind: "agent"; readonly agent: AcpRegistrySearchAgent }
-  | { readonly kind: "command" }
+  | {
+      readonly kind: "command";
+      readonly preset?: Extract<AcpPreset, { readonly kind: "local" }> | undefined;
+    }
   | { readonly kind: "agentId" };
 
 const choiceKey = (choice: Choice): string =>
@@ -96,7 +102,9 @@ const choiceKey = (choice: Choice): string =>
     ? choice.driver
     : choice.kind === "agent"
       ? `agent:${choice.agent.id}`
-      : choice.kind;
+      : choice.kind === "command" && choice.preset
+        ? choice.preset.key
+        : choice.kind;
 
 interface Draft {
   /** Null while the name is the suggested one. */
@@ -116,7 +124,9 @@ const newDraft = (choice: Choice): Draft => ({
     choice.kind === "agent"
       ? acpRegistryAgentConfig(choice.agent)
       : choice.kind === "command"
-        ? { source: "local", commandArgs: [] }
+        ? choice.preset
+          ? localAcpPresetDraft(choice.preset.key).config
+          : { source: "local", commandArgs: [] }
         : undefined,
   environment: [],
 });
@@ -364,7 +374,9 @@ export function AddProviderInstanceDialog({
       ? defaultNewProviderName(driver, taken)
       : choice.kind === "agent"
         ? choice.agent.name
-        : "";
+        : choice.kind === "command" && choice.preset
+          ? choice.preset.label
+          : "";
   const label = draft.label ?? suggestedLabel;
   const instanceId = newProviderInstanceId(
     {
@@ -384,13 +396,19 @@ export function AddProviderInstanceDialog({
         ? gt`Enter a name.`
         : null;
   const shownNameProblem = attempted ? nameProblem : null;
+  const presetStatus =
+    choice.kind === "command" && choice.preset
+      ? acpPresetStatus(choice.preset.key, draft.config)
+      : null;
   const requiredProblem =
     choice.kind === "command" || choice.kind === "agentId"
-      ? acpManualProblems({ config: draft.config }).length === 0
-        ? null
-        : choice.kind === "command"
+      ? acpManualProblems({ config: draft.config }).length > 0
+        ? choice.kind === "command"
           ? gt`Enter the command that starts the agent.`
           : gt`Enter the agent's ID as the ACP Registry lists it, such as ${{ example: "devin" }}.`
+        : presetStatus && !presetStatus.valid
+          ? gt`Check the program path and arguments on the selected environment.`
+          : null
       : null;
 
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
@@ -521,7 +539,7 @@ export function AddProviderInstanceDialog({
       : choice.kind === "agent"
         ? choice.agent.name
         : choice.kind === "command"
-          ? gt`Local command`
+          ? (choice.preset?.label ?? gt`Local command`)
           : gt`Registry ID`;
   const managedFields = driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason };
   const setConfig = (config: Record<string, unknown> | undefined) => updateDraft({ config });
@@ -604,6 +622,7 @@ export function AddProviderInstanceDialog({
                       onPrepared={(agent) => openDetails({ kind: "agent", agent })}
                       onManualConfiguration={() => openDetails({ kind: "agentId" })}
                       onLocalConfiguration={() => openDetails({ kind: "command" })}
+                      onLocalPreset={(preset) => openDetails({ kind: "command", preset })}
                       searchInputRef={searchRef}
                     />
                   ) : null}
@@ -643,6 +662,11 @@ export function AddProviderInstanceDialog({
                   />
                 ) : null}
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                {presetStatus ? (
+                  <Alert variant={presetStatus.edited ? "warning" : "info"} role="note">
+                    <AlertDescription>{m(presetStatus.note)}</AlertDescription>
+                  </Alert>
+                ) : null}
 
                 {usesChatGpt ? null : (
                   <>

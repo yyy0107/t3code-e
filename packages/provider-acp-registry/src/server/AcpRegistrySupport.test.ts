@@ -257,7 +257,8 @@ describe("AcpRegistrySupport", () => {
       });
 
       expect(yield* resolver.inspect(localSettings)).toMatchObject({ status: "missing_runner" });
-      expect(yield* resolver.inspect(localSettings, environment)).toEqual({
+      const inspected = yield* resolver.inspect(localSettings, environment);
+      expect(inspected).toMatchObject({
         status: "ready",
         agentId: "dsh",
         version: null,
@@ -274,6 +275,19 @@ describe("AcpRegistrySupport", () => {
           shell: false,
         },
       });
+      if (inspected.status !== "ready" || !inspected.launchIdentity)
+        throw new Error("Missing identity");
+      expect(
+        yield* resolver.resolvePrepared!(
+          localSettings,
+          "/workspace",
+          environment,
+          inspected.launchIdentity,
+        ),
+      ).toEqual(resolved);
+      expect(
+        yield* resolver.resolvePrepared!(localSettings, "/workspace", environment, "changed"),
+      ).toBeUndefined();
       const homeSettings = decodeAcpRegistrySettings({ source: "local", commandPath: "~/dsh" });
       expect((yield* resolver.resolve(homeSettings, "/workspace")).spawn.command).toBe(commandPath);
       expect(requests).toEqual([]);

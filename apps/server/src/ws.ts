@@ -262,6 +262,7 @@ import {
 } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
+import * as AcpCapabilityProbe from "./provider/AcpCapabilityProbe.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -2485,6 +2486,7 @@ export const layerServerConfigWsRpc = (options: {
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
           ...(refusedUpdates.length === 0 ? {} : { refusedUpdates }),
+          acpDiagnosticsV1: true,
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
@@ -3559,6 +3561,7 @@ const layerWsRpc = (
         const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
         const acpRegistryRuntimeCoordinator =
           yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+        const acpCapabilityProbe = yield* AcpCapabilityProbe.AcpCapabilityProbe;
         const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
         const providerMaintenanceRunner =
           yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -4164,6 +4167,8 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
             ),
+          [WS_METHODS.serverProbeAcpCapabilities]: acpCapabilityProbe.read,
+          [WS_METHODS.serverLoadAcpConfiguration]: acpRegistrySessions.loadConfiguration,
           [WS_METHODS.serverSearchAcpRegistry]: (input) =>
             acpRegistryCatalog
               .search(input)
@@ -5381,6 +5386,7 @@ export const layer = Layer.unwrap(
             ).pipe(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
+              Layer.provide(AcpCapabilityProbe.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.

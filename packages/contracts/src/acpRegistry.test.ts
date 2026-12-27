@@ -2,6 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import {
+  AcpCapabilityProbeInput,
+  AcpLoadConfigurationInput,
+  isDirectAcpCommand,
   AcpRegistryManagedBinaryUninstallInput,
   AcpRegistryManagedBinaryUninstallResult,
   officialAcpRegistryIconUrlForAgentId,
@@ -12,6 +15,43 @@ const decodeUninstallInput = Schema.decodeUnknownSync(AcpRegistryManagedBinaryUn
 const decodeUninstallResult = Schema.decodeUnknownSync(AcpRegistryManagedBinaryUninstallResult);
 
 describe("ACP Registry contracts", () => {
+  it("rejects extra execution fields on both ACP requests and wrappers on quick setup", () => {
+    const read = Schema.decodeUnknownSync(AcpCapabilityProbeInput);
+    const setup = Schema.decodeUnknownSync(AcpLoadConfigurationInput);
+    const target = { instanceId: "acp-test" };
+    const confirmed = { ...target, revision: "7733812b-496e-4927-a775-62e330f85b27" };
+    expect(read(target)).toEqual(target);
+    expect(setup(confirmed)).toEqual(confirmed);
+    for (const key of [
+      "command",
+      "args",
+      "env",
+      "cwd",
+      "force",
+      "agentId",
+      "timeout",
+      "environmentId",
+    ]) {
+      expect(() => read({ ...target, [key]: "forbidden" })).toThrow();
+      expect(() => setup({ ...confirmed, [key]: "forbidden" })).toThrow();
+    }
+    expect(isDirectAcpCommand("/Applications/My Agent/agent", ["", " $HOME ", "'quoted'"])).toBe(
+      true,
+    );
+    for (const command of [
+      "sh",
+      "/bin/bash",
+      "../other",
+      "cmd.exe",
+      "pwsh",
+      "npx",
+      "hermes acp",
+      "agent.cmd",
+      "python3",
+    ]) {
+      expect(isDirectAcpCommand(command, ["-c", "fake"])).toBe(false);
+    }
+  });
   it("accepts only official Registry icon URLs and safe agent IDs", () => {
     expect(officialAcpRegistryIconUrlForAgentId("antigravity-acp")).toBe(
       "https://cdn.agentclientprotocol.com/registry/v1/latest/antigravity-acp.svg",

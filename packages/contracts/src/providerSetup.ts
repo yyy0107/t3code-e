@@ -138,6 +138,7 @@ export const ProviderAuthState = Schema.Struct({
   authorizationUrl: Schema.NullOr(SignInUrl),
   expiresAt: Schema.NullOr(IsoDateTime),
   message: Schema.NullOr(Schema.String),
+  methodsPendingDiscovery: Schema.optionalKey(Schema.Boolean),
   // Drop unknown auth methods rather than rejecting the entire state.
   methods: Schema.optionalKey(
     ForwardCompatibleArray(ProviderAuthMethod).check(Schema.isMaxLength(32)),

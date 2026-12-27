@@ -63,6 +63,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
+import { AcpCapabilitiesSection } from "./AcpCapabilitiesSection";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import {
   type CustomModelSave,
@@ -736,6 +737,14 @@ export function ProviderInstanceDetail({
           }
         />
       </SettingsSection>
+
+      {instance.driver === "acpRegistry" ? (
+        <AcpCapabilitiesSection
+          environmentId={environmentId}
+          instanceId={instanceId}
+          readOnly={readOnly}
+        />
+      ) : null}
 
       {provider?.driver === "acpRegistry" ? (
         <AcpSessionManagementSection

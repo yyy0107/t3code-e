@@ -1,4 +1,5 @@
 import {
+  isDirectAcpCommand,
   ACP_REGISTRY_MAX_AGENTS,
   AcpRegistryOperationError,
   AcpRegistryOperationErrorReason,
@@ -586,6 +587,12 @@ export class AcpRegistryCatalog extends Context.Service<
       settings: AcpRegistrySettings,
       environment?: NodeJS.ProcessEnv,
     ) => Effect.Effect<AcpRegistryInspection, AcpRegistryError>;
+    readonly resolvePrepared?: (
+      settings: AcpRegistrySettings,
+      cwd: string,
+      environment: NodeJS.ProcessEnv,
+      expectedIdentity: string,
+    ) => Effect.Effect<ResolvedAcpRegistryAgent | undefined, AcpRegistryError, Scope.Scope>;
     readonly resolve: (
       settings: AcpRegistrySettings,
       cwd: string,
@@ -2277,6 +2284,21 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         )
       : Effect.void;
 
+  const executableIdentity = Effect.fn("AcpRegistryCatalog.executableIdentity")(function* (
+    command: string,
+  ) {
+    if (!path.isAbsolute(command)) return undefined;
+    const real = yield* fileSystem.realPath(command).pipe(Effect.option);
+    const stat = yield* fileSystem.stat(command).pipe(Effect.option);
+    if (Option.isNone(real) || Option.isNone(stat) || stat.value.type !== "File") return undefined;
+    return [
+      command,
+      real.value,
+      String(stat.value.ino),
+      String(stat.value.size),
+      Option.getOrNull(stat.value.mtime)?.getTime(),
+    ].join("\0");
+  });
   const inspect: AcpRegistryCatalog["Service"]["inspect"] = Effect.fn("AcpRegistryCatalog.inspect")(
     function* (settings, environment) {
       if (settings.source === "local") {
@@ -2284,13 +2306,20 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         if (!command) return { status: "unconfigured" } as const;
         const executable = yield* resolveExecutable(command, environment ?? hostEnvironment);
         if (executable !== undefined) yield* validateLocalExecutable(executable);
+        const identity = executable && (yield* executableIdentity(executable));
         return executable === undefined
           ? ({
               status: "missing_runner",
               version: null,
               distribution: "local",
             } as const)
-          : ({ status: "ready", agentId: command, version: null, distribution: "local" } as const);
+          : ({
+              status: "ready",
+              agentId: command,
+              version: null,
+              distribution: "local",
+              ...(identity ? { launchIdentity: identity } : {}),
+            } as const);
       }
       const agentId = settings.agentId.trim();
       if (agentId.length === 0) return { status: "unconfigured" } as const;
@@ -2402,11 +2431,41 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  const unavailable = new AcpRegistryError({
+    reason: "runner_unavailable",
+    detail: "Prepare the ACP agent before loading its configuration.",
+  });
+  const preparedPackage = Effect.fn("AcpRegistryCatalog.preparedPackage")(function* (
+    agent: AcpRegistryAgent,
+    kind: "npx" | "uvx",
+    spec: string,
+    env: NodeJS.ProcessEnv,
+  ) {
+    const manager = yield* resolveExecutable(packageManagerFor(kind)!, env);
+    if (!manager) return yield* unavailable;
+    return yield* Effect.fromOption(
+      yield* readPackageReceipt(agent, kind, spec, manager),
+      () => unavailable,
+    );
+  });
+  const preparedBinary = Effect.fn("AcpRegistryCatalog.preparedBinary")(function* (
+    agent: AcpRegistryAgent,
+    target: typeof AcpRegistryBinaryTarget.Type,
+  ) {
+    const paths = binaryPaths(agent, target);
+    if (!paths) return yield* unavailable;
+    yield* assertExecutableInRoot(paths.installRoot, paths.executablePath).pipe(
+      Effect.mapError(() => unavailable),
+    );
+    return paths.executablePath;
+  });
+
   const resolveWithRegistry = Effect.fn("AcpRegistryCatalog.resolveWithRegistry")(function* (
     settings: AcpRegistrySettings,
     cwd: string,
     environment: NodeJS.ProcessEnv | undefined,
     registry: AcpRegistryIndex,
+    preparedOnly = false,
   ) {
     const agentId = settings.agentId.trim();
     if (agentId.length === 0) {
@@ -2442,17 +2501,26 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
       // The lease is taken under the install permit so a concurrent upgrade cannot prune this version first.
       const installed = yield* withInstallPermit(agent.id)(
-        ensureGlobalPackage(
-          agent,
-          distribution.kind,
-          distribution.packageName!,
-          effectiveEnvironment,
+        (preparedOnly
+          ? preparedPackage(
+              agent,
+              distribution.kind,
+              distribution.packageName!,
+              effectiveEnvironment,
+            )
+          : ensureGlobalPackage(
+              agent,
+              distribution.kind,
+              distribution.packageName!,
+              effectiveEnvironment,
+            )
         ).pipe(
           Effect.tap(
             Effect.fnUntraced(function* (receipt) {
               if (distribution.kind !== "npx") return;
               const leaseScope = yield* Scope.fork(scope);
               yield* leaseNpmInstall(agent).pipe(Scope.provide(leaseScope));
+              if (preparedOnly) return;
               // Read under the permit, so a launch from before a concurrent repair may still retry.
               const previousRepairs = npmRepairCounts.get(packageInstallRoot(agent, "npx")) ?? 0;
               if (previousRepairs >= 3) return;
@@ -2480,7 +2548,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     } else {
       const target = distribution.binaryTarget!;
       command = yield* withInstallPermit(agent.id)(
-        installBinary(agent, target).pipe(
+        (preparedOnly ? preparedBinary(agent, target) : installBinary(agent, target)).pipe(
           Effect.tap(() => consumePreparedBinaryReservation(agent.id)),
         ),
       );
@@ -2511,6 +2579,35 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       },
       ...(repairInstall === undefined ? {} : { repairInstall }),
     } satisfies ResolvedAcpRegistryAgent;
+  });
+
+  const resolvePrepared = Effect.fn("AcpRegistryCatalog.resolvePrepared")(function* (
+    settings: AcpRegistrySettings,
+    cwd: string,
+    environment: NodeJS.ProcessEnv,
+    expectedIdentity: string,
+  ) {
+    if (settings.source === "local") {
+      if (!isDirectAcpCommand(settings.commandPath, settings.commandArgs))
+        return yield* unavailable;
+      const command = yield* resolveExecutable(settings.commandPath, environment);
+      if (!command || (yield* executableIdentity(command)) !== expectedIdentity) return undefined;
+      if (!isDirectAcpCommand(command, settings.commandArgs)) return yield* unavailable;
+      return {
+        distribution: "local",
+        spawn: { command, args: settings.commandArgs, cwd, env: environment, shell: false },
+      } satisfies ResolvedAcpRegistryAgent;
+    }
+    // A command override has no registry-owned identity to bind to a confirmation.
+    if (settings.commandPath) return yield* unavailable;
+    const registry = yield* loadRegistry();
+    const agent = yield* findAgent(registry, settings.agentId);
+    const distribution = yield* compatibleDistribution(agent, settings.distribution);
+    if (registryLaunchIdentity({ version: agent.version, distribution }) !== expectedIdentity)
+      return undefined;
+    const resolved = yield* resolveWithRegistry(settings, cwd, environment, registry, true);
+    if (!isDirectAcpCommand(resolved.spawn.command, resolved.spawn.args)) return yield* unavailable;
+    return { ...resolved, spawn: { ...resolved.spawn, shell: false as const } };
   });
 
   // A cached index can pin a version whose archive was since removed upstream.
@@ -2675,6 +2772,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     refreshIndex,
     invalidateIndex,
     inspect,
+    resolvePrepared,
     resolve,
     uninstallManagedBinary,
   });

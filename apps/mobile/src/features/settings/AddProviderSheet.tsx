@@ -259,6 +259,7 @@ export function AddProviderSheet(props: {
           children: (
             <AgentChoices
               environments={view.searched}
+              exactAgentId={view.exactAgentId}
               disabled={saving}
               onChoose={(agent) => {
                 setForm((current) => chooseAcpAgent(current, agent));
@@ -410,7 +411,7 @@ export function AddProviderSheet(props: {
             { cancelable: true },
           );
         };
-  const { featured, more, agents } = newProviderOptions(environments);
+  const { featured, more, agents, presets } = newProviderOptions(environments);
 
   return (
     <Sheet
@@ -441,6 +442,14 @@ export function AddProviderSheet(props: {
           <ProviderChoices
             title={gt`More providers`}
             options={more}
+            disabled={saving}
+            onChoose={choose}
+          />
+        )}
+        {presets.length === 0 ? null : (
+          <ProviderChoices
+            title={gt`ACP quick add`}
+            options={presets}
             disabled={saving}
             onChoose={choose}
           />
@@ -486,17 +495,23 @@ function ProviderChoices(props: {
 /** Searches the ACP Registry for what runs on the chosen environments. */
 function AgentChoices(props: {
   readonly environments: ReadonlyArray<ProvidersEnvironment>;
+  readonly exactAgentId?: string | undefined;
   readonly disabled: boolean;
   readonly onChoose: (agent: AcpRegistrySearchAgent) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.exactAgentId ?? "");
   const online = props.environments.filter(({ config }) => config !== null);
   const searches = useAtomValue(
     acpAgentSearchAtom(acpAgentSearchKey(online, useDebouncedValue(query, 300))),
   );
-  const { choices, more, pending, problem } = acpAgentChoices(searches, online, m);
+  const { choices, more, pending, problem } = acpAgentChoices(
+    searches,
+    online,
+    m,
+    props.exactAgentId,
+  );
   return (
     <SheetFormScrollView>
       <ListSection>

@@ -77,6 +77,11 @@ import {
 } from "./providerSetup.ts";
 
 import {
+  AcpCapabilityProbeInput,
+  AcpCapabilityReport,
+  AcpCapabilityProbeError,
+  AcpLoadConfigurationInput,
+  AcpLoadConfigurationResult,
   AcpRegistryAcceptUrlAuthInput,
   AcpRegistryAcceptUrlAuthResult,
   AcpRegistryDeleteSessionInput,
@@ -708,6 +713,8 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
+  serverProbeAcpCapabilities: "server.probeAcpCapabilities",
+  serverLoadAcpConfiguration: "server.loadAcpConfiguration",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -1246,6 +1253,17 @@ const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource
   payload: Schema.Struct({ source: SecretReference }),
   success: SecretSourceCheckResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerProbeAcpCapabilitiesRpc = Rpc.make(WS_METHODS.serverProbeAcpCapabilities, {
+  payload: AcpCapabilityProbeInput,
+  success: AcpCapabilityReport,
+  error: Schema.Union([AcpCapabilityProbeError, EnvironmentAuthorizationError]),
+});
+const WsServerLoadAcpConfigurationRpc = Rpc.make(WS_METHODS.serverLoadAcpConfiguration, {
+  payload: AcpLoadConfigurationInput,
+  success: AcpLoadConfigurationResult,
+  error: Schema.Union([AcpCapabilityProbeError, EnvironmentAuthorizationError]),
 });
 
 const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry, {
@@ -2944,6 +2962,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
+  WsServerProbeAcpCapabilitiesRpc,
+  WsServerLoadAcpConfigurationRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,

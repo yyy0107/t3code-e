@@ -34,9 +34,10 @@ export function providerNames(provider: Pick<ServerProvider, "driver" | "display
 /** An ACP agent lists its sign-in methods only once it was asked. */
 export const isDiscoveringSignInMethods = (
   provider: Pick<ServerProvider, "driver" | "auth">,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: Pick<ProviderAuthState, "phase" | "methods" | "methodsPendingDiscovery"> | null,
 ): boolean =>
   provider.driver === "acpRegistry" &&
+  auth?.methodsPendingDiscovery !== true &&
   auth?.methods === undefined &&
   !isProviderSignInActive(auth) &&
   !isProviderSignedIn(provider, auth);
@@ -44,12 +45,14 @@ export const isDiscoveringSignInMethods = (
 /** Whether T3 Code has no way to sign this provider in, so that takes the provider's own tools. */
 export const signsInOutsideApp = (
   provider: Pick<ServerProvider, "driver" | "auth" | "setup">,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: Pick<ProviderAuthState, "phase" | "methods" | "methodsPendingDiscovery"> | null,
 ): boolean =>
   !isProviderSignInActive(auth) &&
   !isProviderSignedIn(provider, auth) &&
   (provider.setup?.canAuthenticate === false ||
-    (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
+    (provider.driver === "acpRegistry" &&
+      auth?.methodsPendingDiscovery !== true &&
+      auth?.methods?.length === 0));
 
 /**
  * Whether a provider's page has anything to say or do about its account. Not for an agent that
@@ -57,7 +60,7 @@ export const signsInOutsideApp = (
  */
 export const providerAccountHasContent = (
   provider: ServerProvider,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: Pick<ProviderAuthState, "phase" | "methods" | "methodsPendingDiscovery"> | null,
 ): boolean =>
   (!signsInOutsideApp(provider, auth) && !isDiscoveringSignInMethods(provider, auth)) ||
   (provider.enabled &&
@@ -73,7 +76,7 @@ export const providerUsesCredentials = ({
 /** What an account row says while no sign-in runs. */
 export function providerAccountStatus(
   provider: ServerProvider,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: Pick<ProviderAuthState, "phase" | "methods" | "methodsPendingDiscovery"> | null,
   {
     discovering,
     checking = false,
