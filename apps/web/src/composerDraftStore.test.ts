@@ -2188,6 +2188,37 @@ describe("composerDraftStore inline context references", () => {
     resetComposerDraftStore();
   });
 
+  it("relabels every chip in place only while the selected review comment still exists unchanged", () => {
+    const store = useComposerDraftStore.getState();
+    const expected = {
+      ...reviewComment,
+      sectionId: "unstaged",
+      rangeLabel: "+4",
+      diff: "@@ -0,0 +4,1 @@\n+first",
+    };
+    const replacement = {
+      ...expected,
+      startIndex: 4,
+      endIndex: 4,
+      rangeLabel: "+5",
+      diff: "@@ -0,0 +5,1 @@\n+second",
+    };
+    store.addReviewComment(threadRef, expected);
+    store.setPrompt(threadRef, `before ${reviewLink} and ${reviewLink} after`);
+    expect(store.replaceReviewComments(threadRef, [{ expected, replacement }])).toBe(true);
+    const relabeled = reviewLink.replace("L4", "L5");
+    expect(store.getComposerDraft(threadRef)?.prompt).toBe(
+      `before ${relabeled} and ${relabeled} after`,
+    );
+    store.addReviewComment(threadRef, { ...replacement, text: "edited" });
+    expect(
+      store.replaceReviewComments(threadRef, [{ expected: replacement, replacement: expected }]),
+    ).toBe(false);
+    expect(store.getComposerDraft(threadRef)?.reviewComments[0]?.text).toBe("edited");
+    store.removeReviewComment(threadRef, expected.id);
+    expect(store.replaceReviewComments(threadRef, [{ expected, replacement }])).toBe(false);
+  });
+
   it("appends a link when a review comment is added and strips it on removal", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadRef, "look");

@@ -1,3 +1,7 @@
+import {
+  reviewRepositoryFolder,
+  type ReviewAnchorBlock,
+} from "@t3tools/client-runtime/review-anchors";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import { createReviewMetadataCache } from "@t3tools/client-runtime/review-diff-reuse";
@@ -75,6 +79,7 @@ export interface ReviewRenderableLineRow {
 export type ReviewRenderableRow = ReviewRenderableHunkRow | ReviewRenderableLineRow;
 
 export interface ReviewRenderableFile {
+  readonly coverage?: ReviewAnchorBlock["coverage"];
   readonly id: string;
   readonly cacheKey: string;
   readonly notice?: string;
@@ -854,15 +859,9 @@ export function filterReviewParsedDiffToFolder(
   folders: ReadonlyArray<string>,
 ): ReviewParsedDiff {
   if (parsedDiff.kind !== "files") return parsedDiff;
-  const files = parsedDiff.files.filter((file) => {
-    let owner = "";
-    for (const candidate of folders) {
-      if (candidate.length > owner.length && file.path.startsWith(`${candidate}/`)) {
-        owner = candidate;
-      }
-    }
-    return owner === folder;
-  });
+  const files = parsedDiff.files.filter(
+    (file) => reviewRepositoryFolder(file.path, folders) === folder,
+  );
   return {
     ...parsedDiff,
     files,

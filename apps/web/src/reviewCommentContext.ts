@@ -1,3 +1,4 @@
+import type { ReviewAnchorBlock } from "@t3tools/client-runtime/review-anchors";
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
@@ -6,7 +7,6 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
   type DiffExcerptLine,
   diffChangeMarker,
-  findDiffExcerpt,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
 import {
@@ -227,54 +227,6 @@ function buildDiffReviewLines(
   }
 
   return rows;
-}
-
-function getDiffReviewSelectionPoint(
-  line: DiffExcerptLine,
-): { lineNumber: number; side: SelectionSide } | null {
-  if (line.change === "delete" && line.oldLineNumber !== null) {
-    return { lineNumber: line.oldLineNumber, side: "deletions" };
-  }
-  if (line.newLineNumber !== null) {
-    return { lineNumber: line.newLineNumber, side: "additions" };
-  }
-  if (line.oldLineNumber !== null) {
-    return { lineNumber: line.oldLineNumber, side: "deletions" };
-  }
-  return null;
-}
-
-export function restoreDiffReviewCommentRange(
-  fileDiff: FileDiffMetadata,
-  comment: ReviewCommentContext,
-): SelectedLineRange | null {
-  // A refresh can move the quoted lines; follow them before trusting the stored line numbers.
-  const moved = relocateDiffReviewComment(fileDiff, comment)?.selection;
-  if (moved) return moved;
-  if (comment.selection) return comment.selection;
-
-  const includeExpandedContext = !fileDiff.isPartial;
-  const startLine = buildDiffReviewLines(fileDiff, includeExpandedContext, {
-    startIndex: comment.startIndex,
-    endIndex: comment.startIndex,
-  })[0];
-  const endLine =
-    comment.endIndex === comment.startIndex
-      ? startLine
-      : buildDiffReviewLines(fileDiff, includeExpandedContext, {
-          startIndex: comment.endIndex,
-          endIndex: comment.endIndex,
-        })[0];
-  if (!startLine || !endLine) return null;
-  const start = getDiffReviewSelectionPoint(startLine);
-  const end = getDiffReviewSelectionPoint(endLine);
-  if (!start || !end) return null;
-  return {
-    start: start.lineNumber,
-    side: start.side,
-    end: end.lineNumber,
-    endSide: end.side,
-  };
 }
 
 function findDiffReviewLineIndex(
@@ -531,79 +483,75 @@ export function buildDiffReviewComment(input: {
   };
 }
 
-interface RelocationRecord {
-  readonly additionLines: FileDiffMetadata["additionLines"];
-  readonly deletionLines: FileDiffMetadata["deletionLines"];
-  readonly isPartial: FileDiffMetadata["isPartial"];
-  readonly result: ReviewCommentContext | null;
-}
-
-// Keyed by the hunks array because diff views rewrap the same parsed file on every fold. Pierre's
-// in-place hydration can keep the hunks while swapping the line arrays and `isPartial`.
-const relocationCache = new WeakMap<
+// Pierre can keep the hunks while hydrating a partial file with new line arrays.
+const lineCache = new WeakMap<
   FileDiffMetadata["hunks"],
-  WeakMap<ReviewCommentContext, RelocationRecord>
+  {
+    additionLines: FileDiffMetadata["additionLines"];
+    deletionLines: FileDiffMetadata["deletionLines"];
+    isPartial: FileDiffMetadata["isPartial"];
+    lines?: readonly DiffExcerptLine[];
+    slices: WeakMap<object, readonly DiffExcerptLine[]>;
+  }
 >();
 
-/** Moves a diff comment to the rows it quotes in a refreshed diff, or null when they are gone. */
-export function relocateDiffReviewComment(
-  fileDiff: FileDiffMetadata,
-  comment: ReviewCommentContext,
-): ReviewCommentContext | null {
-  let byComment = relocationCache.get(fileDiff.hunks);
-  const cached = byComment?.get(comment);
+function reviewLineCache(fileDiff: FileDiffMetadata) {
+  const { hunks, additionLines, deletionLines, isPartial } = fileDiff;
+  let cached = lineCache.get(hunks);
   if (
-    cached &&
-    cached.additionLines === fileDiff.additionLines &&
-    cached.deletionLines === fileDiff.deletionLines &&
-    cached.isPartial === fileDiff.isPartial
+    !cached ||
+    cached.additionLines !== additionLines ||
+    cached.deletionLines !== deletionLines ||
+    cached.isPartial !== isPartial
   ) {
-    return cached.result;
+    cached = { additionLines, deletionLines, isPartial, slices: new WeakMap() };
+    lineCache.set(hunks, cached);
   }
-  const result = relocateDiffReviewCommentUncached(fileDiff, comment);
-  if (!byComment) {
-    byComment = new WeakMap();
-    relocationCache.set(fileDiff.hunks, byComment);
-  }
-  byComment.set(comment, {
-    additionLines: fileDiff.additionLines,
-    deletionLines: fileDiff.deletionLines,
-    isPartial: fileDiff.isPartial,
-    result,
-  });
-  return result;
+  return cached;
 }
 
-function relocateDiffReviewCommentUncached(
-  fileDiff: FileDiffMetadata,
-  comment: ReviewCommentContext,
-): ReviewCommentContext | null {
-  const quoted = (diff: string) => diff.replace(/^@@.*(\n|$)/gm, "");
-  // Unmoved lines stay put, even when a repeated copy sits nearer the old row index.
-  const inPlace = comment.selection
-    ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
-    : null;
-  if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
-  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
-  const found = findDiffExcerpt(
-    rows,
-    comment.diff,
-    comment.startIndex,
-    comment.endIndex - comment.startIndex + 1,
-  );
-  if (!found) return null;
-  const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
-  const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);
-  if (!start || !end) return null;
-  return buildDiffReviewComment({
-    id: comment.id,
-    sectionId: comment.sectionId,
-    sectionTitle: comment.sectionTitle,
-    filePath: comment.filePath,
-    text: comment.text,
+export function diffReviewBlock(
+  {
     fileDiff,
-    range: { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side },
-  });
+    fileKey,
+    fileVersion,
+  }: { fileDiff: FileDiffMetadata; fileKey: string; fileVersion: number },
+  state?: { pending: boolean; error: boolean; truncated: boolean },
+): ReviewAnchorBlock {
+  return {
+    blockId: fileKey,
+    path: fileDiff.name,
+    previousPath: fileDiff.prevName ?? null,
+    revision: fileVersion,
+    coverage: state?.error
+      ? "error"
+      : state?.pending || fileDiff.cacheKey?.endsWith(":pending")
+        ? "pending"
+        : state?.truncated
+          ? "limited"
+          : fileDiff.hunks.length
+            ? "ready"
+            : "non-text",
+    get expandedContext() {
+      return !fileDiff.isPartial;
+    },
+    readSpan(span) {
+      const cache = reviewLineCache(fileDiff);
+      let rows = cache.slices.get(span);
+      if (!rows) {
+        rows =
+          fileDiff.isPartial || cache.lines
+            ? this.lines.slice(span.startIndex, span.endIndex + 1)
+            : buildDiffReviewLines(fileDiff, true, span);
+        cache.slices.set(span, rows);
+      }
+      return rows;
+    },
+    get lines() {
+      const cache = reviewLineCache(fileDiff);
+      return (cache.lines ??= buildDiffReviewLines(fileDiff, !fileDiff.isPartial));
+    },
+  };
 }
 
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {

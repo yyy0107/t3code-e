@@ -1,9 +1,14 @@
+import {
+  nativeReviewAnchorSection,
+  referencedReviewNotes,
+  resolveReviewAnchors,
+} from "@t3tools/client-runtime/review-anchors";
 import { msg, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
-import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
-import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
+import { parseReviewInlineComments } from "./reviewCommentSelection";
+import { updateDraftReviewComments } from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
 import {
@@ -35,7 +40,6 @@ import {
 } from "../pull-requests/pullRequestFileFilters";
 import { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileFilter";
 
-const EMPTY_INLINE_REVIEW_COMMENTS = Object.freeze([]);
 const NO_REVIEW_FILES: ReadonlyArray<ReviewRenderableFile> = Object.freeze([]);
 type ParsedFilePatch = AsyncResult.AsyncResult<
   { source: ReviewDiffPreviewSource; parsed: ReviewParsedDiff },
@@ -45,70 +49,85 @@ interface CachedReviewFile {
   stat: ReviewDiffFileStat;
   diffHash: string;
   locale: string;
-  file: ReviewRenderableFile;
+  files: readonly ReviewRenderableFile[];
 }
 const normalizedFiles = new WeakMap<ParsedFilePatch, CachedReviewFile>();
 // A file not requested yet has no patch to key on, so its placeholder is kept by stat.
 const unrequestedFiles = new WeakMap<ReviewDiffFileStat, CachedReviewFile>();
 
-function getCachedReviewFile(
+function getCachedReviewFiles(
   stat: ReviewDiffFileStat,
   diffHash: string,
   patch: ParsedFilePatch | null | undefined,
   resolve: MessageResolver,
   locale: string,
-): ReviewRenderableFile {
+): readonly ReviewRenderableFile[] {
   const cached = patch ? normalizedFiles.get(patch) : unrequestedFiles.get(stat);
   if (cached && cached.stat === stat && cached.diffHash === diffHash && cached.locale === locale)
-    return cached.file;
+    return cached.files;
   const parsed = patch?._tag === "Success" ? patch.value.parsed : null;
   const sourceFiles = patch?._tag === "Success" ? patch.value.source.files : undefined;
-  const loaded =
-    parsed?.kind === "files"
-      ? (parsed.files.find((file) => file.path === stat.path) ??
-        (parsed.files.length === 1 &&
-        sourceFiles?.length === 1 &&
-        sourceFiles[0]?.path === stat.path
-          ? parsed.files[0]
-          : undefined))
-      : undefined;
-  const file: ReviewRenderableFile = {
-    ...(loaded ?? {
+  const matches =
+    parsed?.kind === "files" ? parsed.files.filter((file) => file.path === stat.path) : [];
+  if (
+    !matches.length &&
+    parsed?.kind === "files" &&
+    parsed.files.length === 1 &&
+    sourceFiles?.length === 1 &&
+    sourceFiles[0]?.path === stat.path
+  )
+    matches.push(parsed.files[0]!);
+  const files = (matches.length ? matches : [undefined]).map(
+    (loaded, index): ReviewRenderableFile => ({
+      ...(loaded ?? {
+        path: stat.path,
+        previousPath: stat.previousPath,
+        changeType: stat.changeType ?? ("change" as const),
+        languageHint: null,
+        additionLines: [],
+        deletionLines: [],
+        rows: [],
+        cacheKey: `${diffHash}:${stat.path}`,
+      }),
+      coverage:
+        patch?._tag === "Failure"
+          ? "error"
+          : !patch || patch._tag === "Initial" || patch.waiting
+            ? "pending"
+            : patch.value.source.truncated
+              ? "limited"
+              : !loaded
+                ? "error"
+                : loaded.rows.length
+                  ? "ready"
+                  : "non-text",
+      id: index === 0 ? stat.path : loaded!.id,
       path: stat.path,
-      previousPath: stat.previousPath,
-      changeType: stat.changeType ?? ("change" as const),
-      languageHint: null,
-      additionLines: [],
-      deletionLines: [],
-      rows: [],
-      cacheKey: `${diffHash}:${stat.path}`,
+      previousPath: loaded?.previousPath ?? stat.previousPath,
+      additions: loaded && matches.length > 1 ? loaded.additions : stat.additions,
+      deletions: loaded && matches.length > 1 ? loaded.deletions : stat.deletions,
+      ...(patch?._tag === "Success"
+        ? patch.value.source.truncated
+          ? {
+              notice: resolve(
+                msg("File preview exceeds the size limit. Counts include all changes."),
+              ),
+            }
+          : loaded
+            ? {}
+            : { notice: resolve(msg("Could not display file preview.")) }
+        : {
+            notice:
+              patch?._tag === "Failure"
+                ? resolve(msg("Could not load diff. Select the file to retry."))
+                : resolve(msg("Loading diff…")),
+          }),
     }),
-    id: stat.path,
-    path: stat.path,
-    previousPath: stat.previousPath,
-    additions: stat.additions,
-    deletions: stat.deletions,
-    ...(patch?._tag === "Success"
-      ? patch.value.source.truncated
-        ? {
-            notice: resolve(
-              msg("File preview exceeds the size limit. Counts include all changes."),
-            ),
-          }
-        : loaded
-          ? {}
-          : { notice: resolve(msg("Could not display file preview.")) }
-      : {
-          notice:
-            patch?._tag === "Failure"
-              ? resolve(msg("Could not load diff. Select the file to retry."))
-              : resolve(msg("Loading diff…")),
-        }),
-  };
-  const entry = { stat, diffHash, locale, file };
+  );
+  const entry = { stat, diffHash, locale, files };
   if (patch) normalizedFiles.set(patch, entry);
   else unrequestedFiles.set(stat, entry);
-  return file;
+  return files;
 }
 
 function isReviewDiffDebugLoggingEnabled(): boolean {
@@ -155,6 +174,9 @@ export function useReviewDiffData(input: {
   readonly environmentId: EnvironmentId | undefined;
   readonly cwd: string | null;
   readonly selectedSection: ReviewSectionItem | null;
+  readonly pending: boolean;
+  readonly failed: boolean;
+  readonly incomplete: boolean;
   readonly draftMessage: string;
   readonly draftContext: OrchestrationMessageContext | undefined;
   /** Shows one folder of a turn's patch; `folders` lists every folder, NUL-separated. */
@@ -298,8 +320,8 @@ export function useReviewDiffData(input: {
   );
   const parsedDiff = useMemo<ReviewParsedDiff>(() => {
     if (!lazySource?.files) return applyReviewDiffMetadata(previewDiff, selectedSection, messages);
-    const files = lazySource.files.map((stat, index) =>
-      getCachedReviewFile(stat, lazySource.diffHash, patches[index], messages, locale),
+    const files = lazySource.files.flatMap((stat, index) =>
+      getCachedReviewFiles(stat, lazySource.diffHash, patches[index], messages, locale),
     );
     return {
       kind: "files",
@@ -314,28 +336,57 @@ export function useReviewDiffData(input: {
     () => formatHeaderDiffSummary(parsedDiff, selectedSection?.files),
     [parsedDiff, selectedSection?.files],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
-  useEffect(() => {
-    if (!threadKey || !selectedSectionId || parsedDiff.kind !== "files") return;
-    const moved = relocateDraftReviewComments(
-      draftMessage,
-      draftContext,
+  const section = useMemo(
+    () =>
+      nativeReviewAnchorSection({
+        scopeKey: JSON.stringify([
+          environmentId,
+          threadKey,
+          cwd,
+          repositoryFolder,
+          selectedSectionId,
+          source?.baseRef,
+        ]),
+        sectionId: selectedSectionId,
+        repository: selectedSection?.repositoryGroups
+          ? {
+              selected: repositoryFolder,
+              folders: selectedSection.repositoryGroups.map((item) => item.relativePath),
+            }
+          : undefined,
+        pending: input.pending || selectedSection?.diff === null,
+        failed: input.failed,
+        incomplete:
+          input.incomplete ||
+          !!selectedSection?.unlistedRepositories?.length ||
+          (!lazySource && (!!selectedSection?.truncated || !!source?.patchesDeferred)),
+        parsed: parsedDiff,
+      }),
+    [
+      environmentId,
+      threadKey,
+      cwd,
+      repositoryFolder,
       selectedSectionId,
-      parsedDiff.files,
-    );
-    if (!moved) return;
-    setComposerDraftContext(threadKey, moved.context);
-    setComposerDraftText(threadKey, moved.text);
-  }, [draftContext, draftMessage, parsedDiff, selectedSectionId, threadKey]);
+      source?.baseRef,
+      source?.patchesDeferred,
+      input.pending,
+      input.failed,
+      input.incomplete,
+      selectedSection,
+      lazySource,
+      parsedDiff,
+    ],
+  );
+  const anchors = useMemo(
+    () => resolveReviewAnchors(section, referencedReviewNotes(draftMessage, draftContext)),
+    [section, draftMessage, draftContext],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh the existing composer chips after a verified move
+  useEffect(() => {
+    if (threadKey && anchors.changes.length) updateDraftReviewComments(threadKey, anchors.changes);
+  }, [anchors.changes, threadKey]);
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
-  const selectedSectionInlineComments = useMemo(() => {
-    if (!selectedSectionId || inlineReviewComments.length === 0) {
-      return EMPTY_INLINE_REVIEW_COMMENTS;
-    }
-    return inlineReviewComments.filter(
-      (comment) => comment.sectionId === selectedSectionId && comment.text.trim().length > 0,
-    );
-  }, [inlineReviewComments, selectedSectionId]);
   const { includePath } = input;
   const shownDiff = useMemo(
     () => filterPullRequestTestFiles(parsedDiff, hideTestFiles, includePath),
@@ -351,7 +402,7 @@ export function useReviewDiffData(input: {
   };
   const nativeReviewDiffData = getCachedNativeReviewDiffData({
     parsedDiff: fileFilter.parsed,
-    comments: selectedSectionInlineComments,
+    placements: anchors.placements,
     locale,
     resolve: messages,
   });
@@ -386,5 +437,7 @@ export function useReviewDiffData(input: {
     headerDiffSummary,
     nativeReviewDiffData,
     pendingReviewCommentCount,
+    anchors,
+    section,
   };
 }

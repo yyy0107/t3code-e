@@ -38,6 +38,7 @@ const state = vi.hoisted(() => ({
   patch: null as unknown as ResultAtom<ReviewDiffPreviewSource>,
   patchByPath: new Map<string, ResultAtom<ReviewDiffPreviewSource>>(),
   diffFilesCollapsed: false,
+  connected: true,
   project: { workspaceRoot: "/project", repositoryIdentity: null } as {
     workspaceRoot: string;
     repositoryIdentity: { rootPath: string } | null;
@@ -89,6 +90,12 @@ vi.mock("~/state/entities", () => ({
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
   useEnvironmentSupportsReviewFileGroups: () => true,
+}));
+vi.mock("~/state/presentation", () => ({
+  useEnvironmentConnection: () => ({
+    isReady: true,
+    connection: { phase: state.connected ? "connected" : "disconnected" },
+  }),
 }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -224,6 +231,7 @@ function setup(failedBaseRef: string | null) {
   };
   reset();
   state.diffFilesCollapsed = false;
+  state.connected = true;
   state.project = { workspaceRoot: "/project", repositoryIdentity: null };
   state.statusByCwd.clear();
   state.patchByPath.clear();
@@ -937,19 +945,27 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   expect(previewReads).toBe(previewReadsBeforeHide);
   expect(patchReads).toBe(patchReadsBeforeHide);
 
-  await screen.rerender(
-    <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId="mut-2"
-          visible
-        />
-      </div>
-    </RegistryContext.Provider>,
-  );
+  const reopen = () =>
+    screen.rerender(
+      <RegistryContext.Provider value={context.registry}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId="mut-2"
+            visible
+          />
+        </div>
+      </RegistryContext.Provider>,
+    );
 
+  state.connected = false;
+  await reopen();
+  await expect.element(draftBox).not.toBeInTheDocument();
+  await expect.element(screen.getByText("The full diff is unavailable.")).toBeVisible();
+  await expect.element(screen.getByText("Keep this unsaved comment")).toBeVisible();
+  state.connected = true;
+  await reopen();
   await expect.element(draftBox).toBeVisible();
   await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
 

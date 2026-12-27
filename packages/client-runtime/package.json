@@ -274,6 +274,8 @@
     "./pull-request-stack": "./src/pullRequestStack.ts",
     "./pull-request-agent-tasks": "./src/pullRequestAgentTasks.ts",
     "./pull-request-review-drafts": "./src/pullRequestReviewDrafts.ts",
+    "./review-anchors": "./src/reviewAnchors.ts",
+    "./review-anchor-copy": "./src/reviewAnchorCopy.ts",
     "./review-diff-reuse": "./src/reviewDiffReuse.ts",
     "./review-guide-tour": "./src/reviewGuideTour.ts",
     "./state/query-persistence": "./src/state/queryPersistence.ts",

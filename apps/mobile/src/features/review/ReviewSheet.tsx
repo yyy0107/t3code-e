@@ -1,3 +1,14 @@
+import {
+  confirmReviewRebind,
+  isCurrentReviewRebind,
+  nativeReviewRebindRows,
+  selectNativeReviewAnchor,
+  type ReviewRebind,
+} from "@t3tools/client-runtime/review-anchors";
+import { reviewAnchorCopy as copy } from "@t3tools/client-runtime/review-anchor-copy";
+import { updateDraftReviewComments } from "../../state/use-composer-drafts";
+import { Sheet } from "../../components/ui/Sheet";
+import { reviewCommentRangeText } from "./reviewCommentSelection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -8,7 +19,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { getReviewSectionIdForCheckpoint, type ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
-import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
+import { T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react-native";
 import {
   type Ref,
   type ReactElement,
@@ -17,7 +28,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
+import {
+  BackHandler,
+  Pressable,
+  ScrollView,
+  type NativeSyntheticEvent,
+  StyleSheet,
+  View,
+} from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -520,6 +538,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     refreshSelectedSection,
     selectSection,
     isSelectedSectionPending,
+    isListingIncomplete,
   } = useReviewSections({
     enabled: isEnvironmentReady,
     environmentId,
@@ -547,7 +566,13 @@ export function ReviewSheet(props: ReviewSheetProps) {
       getReviewSectionIdForCheckpoint({ checkpointTurnCount: initialTurnCount })
       ? initialPath
       : undefined;
+  const m = useMessages();
+  const [intent, setIntent] = useState<ReviewRebind | null>(null);
+  const [checkList, setCheckList] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   const {
+    section,
+    anchors,
     headerDiffSummary,
     nativeReviewDiffData,
     parsedDiff,
@@ -564,7 +589,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
     selectedSection,
     draftMessage,
     draftContext,
-    includePath: initialFilePath,
+    includePath: intent?.issue.targetPath ?? initialFilePath,
+    failed: !!error || !isEnvironmentReady,
+    pending: isSelectedSectionPending,
+    incomplete: isListingIncomplete,
     repositoryFilter:
       selectedRepository === null || repositoryGroups === undefined
         ? null
@@ -573,6 +601,12 @@ export function ReviewSheet(props: ReviewSheetProps) {
             folders: repositoryGroups.map((group) => group.relativePath).join("\0"),
           },
   });
+  if (intent && !isCurrentReviewRebind(section, anchors, intent)) {
+    setIntent(null);
+    setChanged(section.scopeKey === intent.issue.scopeKey);
+  }
+  if (checkList !== null && (checkList !== section.scopeKey || !anchors.issues.length))
+    setCheckList(null);
   // Expo may return null before registration or in older binaries; use the fallback.
   const NativeReviewDiffView = resolveNativeReviewDiffView();
   const nativeReviewDiffViewRef = useRef<NativeReviewDiffViewHandle>(null);
@@ -629,8 +663,18 @@ export function ReviewSheet(props: ReviewSheetProps) {
     nativeReviewDiffData,
     onQuoted: () => setQuotedToastCount((count) => count + 1),
   });
-  const selectionBottomInset =
-    commentSelection.selectionAction === null
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back cancels the pending selection before leaving Review
+  useEffect(() => {
+    if (!intent) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setIntent(null);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [intent]);
+  const selectionBottomInset = intent
+    ? 160
+    : commentSelection.selectionAction === null
       ? 0
       : commentSelection.selectionAction.onQuote || commentSelection.selectionAction.onOpenComment
         ? 128
@@ -646,7 +690,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
     data: nativeReviewDiffData,
     collapsedFileIds,
     viewedFileIds,
-    selectedRowIds: commentSelection.selectedRowIds,
+    selectedRowIds: intent
+      ? nativeReviewRebindRows(intent, nativeReviewDiffData.rowIdByCommentLineId)
+      : commentSelection.selectedRowIds,
     canHighlight: parsedDiff.kind === "files",
   });
   const showcaseReviewKey =
@@ -765,6 +811,28 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const listHeader = (() => {
     const children: ReactElement[] = [];
 
+    if (changed)
+      children.push(
+        <ContentBand key="review-changed">
+          <Text accessibilityLiveRegion="polite" className="text-xs text-foreground">
+            {m(copy.changed)}
+          </Text>
+          <Button size="compact" label={m(copy.cancel)} onPress={() => setChanged(false)} />
+        </ContentBand>,
+      );
+    if (anchors.issues.length && !intent)
+      children.push(
+        <Button
+          key="review-checks"
+          tone="text"
+          size="compact"
+          label={m(copy.count(anchors.issues.length))}
+          onPress={() => {
+            setChanged(false);
+            setCheckList(section.scopeKey);
+          }}
+        />,
+      );
     if (error) {
       children.push(
         <ContentBand key="review-error">
@@ -862,6 +930,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         <View className="flex-1 bg-sheet">
           {showConnectionNotice ? (
             <View className="flex-1" style={{ paddingTop: topContentInset }}>
+              {listHeader}
               <EnvironmentConnectionNotice
                 environmentLabel={
                   environment.presentation?.entry.target.label ??
@@ -926,7 +995,21 @@ export function ReviewSheet(props: ReviewSheetProps) {
                     tokensResetKey={nativeBridge.tokensResetKey}
                     viewedFileIdsJson={nativeBridge.viewedFileIdsJson}
                     onDebug={handleNativeDebug}
-                    onPressLine={commentSelection.onPressLine}
+                    onPressLine={(event) => {
+                      if (!intent) return commentSelection.onPressLine(event);
+                      const row = nativeReviewDiffData.commentTargetsByRowId.get(
+                        event.nativeEvent.rowId ?? "",
+                      );
+                      if (row)
+                        setIntent(
+                          selectNativeReviewAnchor(
+                            section,
+                            intent,
+                            row,
+                            event.nativeEvent.gesture === "longPress",
+                          ),
+                        );
+                    }}
                     onVisibleFileChange={handleVisibleFileChange}
                     onToggleComment={nativeBridge.onToggleComment}
                     onToggleFile={handleNativeToggleFile}
@@ -999,11 +1082,110 @@ export function ReviewSheet(props: ReviewSheetProps) {
               ) : null}
             </ScrollView>
           )}
-          <ReviewSelectionActionBar
-            bottomInset={insets.bottom}
-            action={commentSelection.selectionAction}
-            onClear={commentSelection.clearSelection}
-          />
+          {checkList !== null ? (
+            <Sheet
+              title={m(copy.title)}
+              open={!intent && anchors.issues.length > 0}
+              onClose={() => setCheckList(null)}
+            >
+              <ScrollView
+                nestedScrollEnabled
+                contentInsetAdjustmentBehavior="automatic"
+                contentContainerClassName="gap-4 p-4"
+                contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
+              >
+                <Text className="text-sm text-foreground-muted">{m(copy.sending)}</Text>
+                {anchors.issues.map((issue) => (
+                  <View key={issue.note.contextId} className="gap-2 rounded-xl bg-card p-3">
+                    <Text className="font-mono text-sm text-foreground">
+                      {issue.note.filePath} {reviewCommentRangeText(issue.note.rangeLabel, m)}
+                    </Text>
+                    <Text className="text-xs text-foreground-muted">
+                      {m(copy.reason(issue.reason))}
+                    </Text>
+                    {issue.targetPath && issue.targetPath !== issue.note.filePath ? (
+                      <Text className="font-mono text-xs text-foreground">{issue.targetPath}</Text>
+                    ) : null}
+                    <Text selectable className="font-mono text-xs text-foreground">
+                      {issue.note.diff}
+                    </Text>
+                    {issue.note.text ? (
+                      <Text selectable className="text-sm text-foreground">
+                        {issue.note.text}
+                      </Text>
+                    ) : null}
+                    <View className="flex-row flex-wrap gap-2">
+                      {issue.targetPath && NativeReviewDiffView ? (
+                        <Button
+                          size="compact"
+                          tone="primary"
+                          label={m(copy.select)}
+                          onPress={() => {
+                            setCheckList(null);
+                            setIntent({ issue });
+                            const file = allFiles.find((item) => item.path === issue.targetPath);
+                            if (file) void handleSelectFile(file.id);
+                          }}
+                        />
+                      ) : null}
+                      <Button
+                        size="compact"
+                        tone="danger"
+                        label={m(copy.remove)}
+                        onPress={() => {
+                          if (reviewCache.threadKey)
+                            updateDraftReviewComments(reviewCache.threadKey, [], issue.note);
+                        }}
+                      />
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            </Sheet>
+          ) : null}
+          {intent ? (
+            <View
+              className="absolute inset-x-4 gap-2 rounded-[22px] border border-border bg-card p-3"
+              style={{ bottom: Math.max(insets.bottom, 10) + 14 }}
+            >
+              <Text className="font-mono text-xs text-foreground" numberOfLines={1}>
+                {intent.issue.targetPath}{" "}
+                {intent.target?.replacement
+                  ? reviewCommentRangeText(intent.target.replacement.rangeLabel, m)
+                  : null}
+              </Text>
+              <Text numberOfLines={2} className="font-mono text-xs text-foreground-muted">
+                {intent.target
+                  ? (intent.target.replacement?.diff ?? m(copy.shorter))
+                  : m(copy.select)}
+              </Text>
+              <View className="flex-row flex-wrap gap-2">
+                <Button
+                  label={m(copy.confirm)}
+                  tone="primary"
+                  size="compact"
+                  disabled={!intent.target?.replacement}
+                  onPress={() => {
+                    const change = confirmReviewRebind(section, anchors, intent);
+                    if (
+                      !change ||
+                      !reviewCache.threadKey ||
+                      !updateDraftReviewComments(reviewCache.threadKey, [change])
+                    )
+                      setChanged(true);
+                    setIntent(null);
+                  }}
+                />
+                <Button label={m(copy.cancel)} size="compact" onPress={() => setIntent(null)} />
+              </View>
+            </View>
+          ) : (
+            <ReviewSelectionActionBar
+              bottomInset={insets.bottom}
+              action={commentSelection.selectionAction}
+              onClear={commentSelection.clearSelection}
+            />
+          )}
           {quotedToastCount > 0 ? (
             <View
               pointerEvents="none"
