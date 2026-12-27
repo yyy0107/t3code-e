@@ -13,6 +13,7 @@ import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
+import { ProjectReturnObserver } from "./ProjectReturnObserver";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
@@ -195,6 +196,7 @@ export function ThreadRouteView({
     }
   }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
 
+  let observeMain = false;
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {
@@ -266,6 +268,8 @@ export function ThreadRouteView({
       </>
     );
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
+    observeMain =
+      !background && !navigating && !draftThread && !serverThreadDraftId && renderState === "ready";
     view = (
       <ChatView
         key={nextHandoffKey?.key}
@@ -285,6 +289,9 @@ export function ThreadRouteView({
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
       </BackgroundThreadContext>
       {background ? null : redirect}
+      {observeMain && serverThreadRef ? (
+        <ProjectReturnObserver threadRef={serverThreadRef} />
+      ) : null}
     </SidebarInset>
   );
 }

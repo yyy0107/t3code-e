@@ -82,6 +82,7 @@ export function useThreadActionMenu(input: {
   readonly projectCwd: string | null;
   /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
   readonly onStartRename?: (() => void) | undefined;
+  readonly onSwitchBack?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
@@ -153,6 +154,7 @@ export function useThreadActionMenu(input: {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
+        canSwitchBack: input.onSwitchBack !== undefined,
         // With Labs off, an open window still offers its way back.
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
@@ -179,6 +181,7 @@ export function useThreadActionMenu(input: {
       m,
     );
     const run = async (action: ThreadActionMenuId) => {
+      if (action === "switch-back") return input.onSwitchBack?.();
       const api = readLocalApi();
       if (!api) return;
       if (

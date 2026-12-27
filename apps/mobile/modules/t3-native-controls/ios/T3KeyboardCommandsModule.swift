@@ -27,6 +27,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var inputView: UIView? { shortcutInputView }
 
   public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(switchProject), !canSwitchProject { return false }
     if action == #selector(openCommandPalette) || action == #selector(paletteNext) || action == #selector(palettePrevious) || action == #selector(paletteDismiss),
        let input = window?.t3FirstResponder as? UITextInput,
        input.markedTextRange != nil {
@@ -58,6 +59,7 @@ public final class T3KeyboardCommandsView: ExpoView {
         title: "Copy PR Link or Thread"
       ),
       enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
+      enabledCommand("project.switchBack", input: "y", modifiers: [.command, .shift], action: #selector(switchProject), title: "Switch back to previous project"),
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
       enabledCommand("gitGraph.open", input: "g", modifiers: [.command, .alternate], action: #selector(openGitGraph), title: "Git Graph"),
     ].compactMap { $0 }
@@ -165,6 +167,17 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func openReview() { emit("review") }
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
+  private var canSwitchProject: Bool {
+    enabledCommands.contains("project.switchBack") && window?.isKeyWindow == true &&
+      window?.rootViewController?.presentedViewController == nil &&
+      (window?.t3FirstResponder as? UITextInput)?.markedTextRange == nil
+  }
+
+  @objc private func switchProject() {
+    guard canSwitchProject, jumpModifierMonitor?.claimProjectSwitch() != false else { return }
+    emit("project.switchBack")
+  }
+
   @objc private func cycleHost() { emit("cycleHost") }
   @objc private func openGitGraph() { emit("gitGraph.open") }
 
@@ -217,6 +230,15 @@ final class T3JumpModifierMonitor {
 
   private let onChange: (Bool) -> Void
   private var held = false
+  private var switchClaimed = false
+
+  // UIKeyCommand can repeat after the new chat has already become active.
+  func claimProjectSwitch() -> Bool {
+    guard !switchClaimed else { return false }
+    switchClaimed = true
+    return true
+  }
+
   private var observer: NSObjectProtocol?
 
   init(onChange: @escaping (Bool) -> Void) {
@@ -228,6 +250,7 @@ final class T3JumpModifierMonitor {
       forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
     ) { [weak self] _ in
       self?.set(false)
+      self?.switchClaimed = false
     }
   }
 
@@ -252,6 +275,7 @@ final class T3JumpModifierMonitor {
           set(false)
         }
       case .ended, .cancelled:
+        if key.keyCode == .keyboardY || isCommand { switchClaimed = false }
         if isCommand { set(false) }
       default:
         break

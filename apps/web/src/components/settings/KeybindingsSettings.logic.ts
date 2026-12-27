@@ -273,6 +273,7 @@ const KEYBINDING_GROUPS = [
     title: msg("Navigation"),
     prefixes: [
       "navigation",
+      "project",
       "sidebar",
       "rightPanel",
       "commandPalette",
@@ -374,7 +375,7 @@ export function buildKeybindingRows(
   // List commands with no shortcut so search finds them and they can be assigned in place.
   const boundCommands = new Set(keybindings.map((binding) => binding.command));
   for (const command of STATIC_KEYBINDING_COMMANDS) {
-    if (boundCommands.has(command)) continue;
+    if (boundCommands.has(command) || command === "project.switchBack") continue;
     const id = keybindingRowId(command, "", "");
     rowsById.set(id, {
       id,
@@ -553,6 +554,7 @@ export function buildKeybindingCommandOptions(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<KeybindingCommandOption> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
+  commands.delete("project.switchBack");
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
@@ -581,6 +583,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.recent.next": msg("Recent Threads: Next"),
   "thread.recent.previous": msg("Recent Threads: Previous"),
   "sidebar.toggle": msg("Sidebar: Toggle"),
+  "project.switchBack": msg("Switch back to previous project"),
   "navigation.back": msg("Navigation: Back"),
   "navigation.forward": msg("Navigation: Forward"),
   "terminal.toggle": msg("Terminal: Toggle"),

@@ -3,6 +3,8 @@ package expo.modules.t3nativecontrols
 import android.content.Context
 import android.view.KeyEvent
 import android.view.Window
+import android.view.inputmethod.BaseInputConnection
+import android.widget.EditText
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -66,6 +68,11 @@ class T3KeyboardCommandsView(
   private fun handleKeyEvent(event: KeyEvent): Boolean {
     jumpModifier.onKeyEvent(event)
     val command = commandFor(event)?.takeIf { enabledCommands.contains(it) } ?: return false
+    if (command == "project.switchBack") {
+      if (!hasWindowFocus()) return false
+      val text = (rootView.findFocus() as? EditText)?.text
+      if (text != null && BaseInputConnection.getComposingSpanStart(text) >= 0) return false
+    }
     onCommand(mapOf("command" to command))
     return true
   }
@@ -82,6 +89,8 @@ class T3KeyboardCommandsView(
       return null
     }
     return when {
+      event.keyCode == KeyEvent.KEYCODE_Y && event.isShiftPressed && !event.isAltPressed ->
+        "project.switchBack"
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
         "copyThreadReference"
       event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->

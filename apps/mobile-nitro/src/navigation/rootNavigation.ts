@@ -398,6 +398,21 @@ function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | 
   return connected?.entry.target.environmentId ?? ordered[0]?.entry.target.environmentId ?? null;
 }
 
+/** A local switch must never enter the deep-link queue after its source screen has gone. */
+export function tryOpenExistingThreadNow(
+  source: ScopedThreadRef,
+  target: ScopedThreadRef,
+): boolean {
+  if (!container?.isReady()) return false;
+  const route = container.getCurrentRoute();
+  if (route?.name !== "Thread") return false;
+  const params = routeParams(route);
+  if (params.environmentId !== source.environmentId || params.threadId !== source.threadId)
+    return false;
+  openAppLink({ kind: "thread", ...target });
+  return true;
+}
+
 /** Opens the screen `link` names, after the navigation tree mounts if it has not yet. */
 export function openAppLink(link: AppLink): void {
   if (container === null || !container.isReady()) {

@@ -1,3 +1,4 @@
+import { projectReturn } from "../../state/projectReturn";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -55,6 +56,8 @@ export function HardwareKeyboardCommandProvider({
   pathname,
 }: PropsWithChildren<{ readonly pathname: string }>) {
   const navigation = useNavigation();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release this navigation root's in-memory history on unmount
+  useEffect(() => projectReturn.reset, []);
   const messages = useMessages();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
@@ -129,8 +132,9 @@ export function HardwareKeyboardCommandProvider({
       commands.add("review");
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
+    if (paletteOpen) commands.delete("project.switchBack");
     return [...commands];
-  }, [activeThreadRef, pathname, registeredCommands, navigation]);
+  }, [activeThreadRef, pathname, registeredCommands, navigation, paletteOpen]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -142,6 +146,7 @@ export function HardwareKeyboardCommandProvider({
         setPaletteOpen(true);
         return;
       }
+      if (paletteOpen && command === "project.switchBack") return;
       if (dispatchHardwareKeyboardCommand(command)) return;
 
       if (command === "copyThreadReference") {
@@ -197,7 +202,7 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [messages, copyTarget, navigation, pathname, showCopyFeedback],
+    [messages, copyTarget, navigation, pathname, showCopyFeedback, paletteOpen],
   );
 
   const palette = useMemo(

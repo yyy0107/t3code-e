@@ -1,3 +1,8 @@
+import {
+  projectReturnLabel,
+  sameProjectReturnThread,
+} from "@t3tools/client-runtime/state/project-return";
+import { projectReturn } from "../../state/projectReturn.ts";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -141,6 +146,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
+  "project.switchBack": "folder",
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
   moveWorkspace: "folder",
@@ -332,6 +338,7 @@ function OpenCommandPaletteContent() {
     return () => clearTimeout(timer);
   }, []);
 
+  const switchBack = useAtomValue(projectReturn.actionAtom);
   const activeThreadRef: ScopedThreadRef | null = activeRoute.threadRef;
   const activeThread = useAtomValue(
     activeThreadRef
@@ -589,6 +596,16 @@ function OpenCommandPaletteContent() {
       });
     }
 
+    if (switchBack && sameProjectReturnThread(switchBack.source, activeThreadRef)) {
+      actions.push({
+        key: "project.switchBack",
+        kind: "action",
+        title: m(projectReturnLabel),
+        searchTerms: ["previous project", "switch back", "last project"],
+        prepare: switchBack.prepare,
+        run: switchBack.run,
+      });
+    }
     if (activeThreadRef) {
       const threadActions = [
         ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
@@ -693,6 +710,7 @@ function OpenCommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    switchBack,
     sidebarLayoutMode,
     canMoveWorkspace,
     shareWithGuestAllowed,
@@ -797,7 +815,7 @@ function OpenCommandPaletteContent() {
   const handlersRef = useRef<PaletteHandlers>({ select: () => {} });
   useLayoutEffect(() => {
     handlersRef.current = {
-      select: (item) => closeWithAction(() => runResult(item)),
+      select: (item) => closeWithAction(item.prepare?.() ?? (() => runResult(item))),
     };
     paletteKeyDispatcher = (command) => {
       if (command === "commandPalette" || command === "paletteDismiss") {
@@ -806,7 +824,7 @@ function OpenCommandPaletteContent() {
       }
       if (command === "paletteSubmit") {
         const chosen = results[selectedIndex];
-        if (chosen) closeWithAction(() => runResult(chosen));
+        if (chosen) closeWithAction(chosen.prepare?.() ?? (() => runResult(chosen)));
         return;
       }
       if (command === "paletteNext" || command === "palettePrevious") {
@@ -821,7 +839,7 @@ function OpenCommandPaletteContent() {
       const jump = threadJumpIndex(command);
       if (jump >= 0) {
         const picked = results[jump];
-        if (picked) closeWithAction(() => runResult(picked));
+        if (picked) closeWithAction(picked.prepare?.() ?? (() => runResult(picked)));
       }
     };
   });

@@ -1,3 +1,8 @@
+import {
+  projectReturnLabel,
+  sameProjectReturnThread,
+} from "@t3tools/client-runtime/state/project-return";
+import { projectReturn } from "../../state/projectReturn";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -125,6 +130,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   agents: "person.2",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
+  "project.switchBack": "folder",
   copyThreadReference: "link",
 };
 
@@ -268,6 +274,7 @@ export function CommandPalette(props: {
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
   const threads = usePaletteThreadShells();
+  const switchBack = useAtomValue(projectReturn.actionAtom);
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
@@ -505,6 +512,16 @@ export function CommandPalette(props: {
         },
       });
     }
+    if (switchBack && sameProjectReturnThread(switchBack.source, activeThreadRef)) {
+      actions.push({
+        key: "project.switchBack",
+        kind: "action",
+        title: m(projectReturnLabel),
+        searchTerms: ["previous project", "switch back", "last project"],
+        prepare: switchBack.prepare,
+        run: switchBack.run,
+      });
+    }
     if (activeThreadRef) {
       const threadActions = [
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
@@ -627,6 +644,7 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    switchBack,
     sidebarLayoutMode,
     savePreferences,
     environments.length,
@@ -781,7 +799,7 @@ export function CommandPalette(props: {
       );
     } else {
       const item = results[threadJumpIndex(command)];
-      if (item) close(() => runResult(item));
+      if (item) close(item.prepare?.() ?? (() => runResult(item)));
     }
   }
 
@@ -851,7 +869,7 @@ export function CommandPalette(props: {
                     submitBehavior="submit"
                     onSubmitEditing={() => {
                       const item = results[selectedIndex];
-                      if (item) close(() => runResult(item));
+                      if (item) close(item.prepare?.() ?? (() => runResult(item)));
                     }}
                   />
                 </View>
@@ -903,7 +921,7 @@ export function CommandPalette(props: {
                       selected={item.key === selectedKey}
                       searchMatch={item.fromMessages ? contentMatchByKey.get(item.key) : undefined}
                       searchQuery={search.query}
-                      onSelect={() => close(() => runResult(item))}
+                      onSelect={() => close(item.prepare?.() ?? (() => runResult(item)))}
                     />
                   </>
                 )}

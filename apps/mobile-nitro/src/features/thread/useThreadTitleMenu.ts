@@ -19,7 +19,23 @@ import * as Actions from "../home/threadListActions.ts";
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
+  switchBack: { readonly id: string; readonly title: string; readonly onPress: () => void } | null,
 ) {
+  const triage = useThreadTriageMenu(environmentId, thread);
+  if (!switchBack) return triage;
+  return {
+    items: [
+      { id: switchBack.id, title: switchBack.title, group: "navigation", on: false },
+      ...(triage?.items ?? []),
+    ],
+    onSelect: async (id: string) => {
+      if (id === switchBack.id) return switchBack.onPress();
+      await triage?.onSelect(id);
+    },
+  };
+}
+
+function useThreadTriageMenu(environmentId: EnvironmentId, thread: EnvironmentThreadShell | null) {
   const m = useMessages();
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
