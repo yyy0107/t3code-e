@@ -178,3 +178,60 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     ),
   );
 });
+
+it.effect(
+  "t3_thread_search returns coverage and gates global window probing by caller access",
+  () => {
+    const runSearch = (access: "full-access" | "read-only") => {
+      const instanceId = ProviderInstanceId.make("codex");
+      const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        model: "gpt-5",
+        cwd: process.cwd(),
+        capabilities: CodexProviderCapabilities,
+        turns: [],
+      });
+      const layerDependencies = Layer.mergeAll(
+        McpToolkitSupport.makeMcpTestBaseLayer({
+          name: `mcp-thread-search-${access}`,
+          adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+        }),
+        ProviderRegistryMock.layer([]),
+        Layer.succeed(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("env-local"),
+          requestNamespace: `client:search:${access}`,
+          thread: undefined,
+          client: { sessionId: `search-${access}`, label: "Test", access },
+          issuedAt: 0,
+          capabilities: new Set(["orchestration" as const]),
+        }),
+      );
+      return Effect.gen(function* () {
+        const toolkit = yield* ThreadToolkit;
+        const result = yield* toolkit
+          .handle("t3_thread_search", { query: "egret" })
+          .pipe(Stream.unwrap, Stream.runLast);
+        return result._tag === "Some" ? result.value : null;
+      }).pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerHandlers).pipe(
+            Layer.provideMerge(layerDependencies),
+          ),
+        ),
+      );
+    };
+    return Effect.gen(function* () {
+      const full = yield* runSearch("full-access");
+      const restricted = yield* runSearch("read-only");
+      expect(full?.result).toMatchObject({
+        matches: [],
+        coverage: { messages: "trigram", window: "within" },
+      });
+      expect(restricted?.result).toMatchObject({
+        matches: [],
+        coverage: { messages: "trigram", window: "unknown" },
+      });
+    });
+  },
+);

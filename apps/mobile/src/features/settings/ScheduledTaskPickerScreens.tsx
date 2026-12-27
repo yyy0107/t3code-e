@@ -11,7 +11,7 @@ import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -24,6 +24,7 @@ import {
   useProjects,
 } from "../../state/entities";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
+import { ThreadSearchCoverageNotice } from "../threads/ThreadSearchCoverageNotice";
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -200,12 +201,17 @@ export function ScheduledTaskThreadPickerRouteScreen() {
   };
   const searchToolbarInset = useSearchToolbarInset(search);
   // Mounts older settled threads matching the query, which shells may leave out.
-  useThreadSearch(
+  const threadSearch = useThreadSearch(
     environmentId !== null && projectId !== null ? [environmentId] : [],
     query,
     environmentId === null || projectId === null
       ? { titlesOnly: true }
-      : { titlesOnly: true, projectIdsByEnvironment: { [environmentId]: [projectId] } },
+      : {
+          titlesOnly: true,
+          selectionKey: `scheduled-task-destination:${environmentId}:${projectId}`,
+          selectedEnvironmentId: environmentId,
+          projectIdsByEnvironment: { [environmentId]: [projectId] },
+        },
   );
 
   if (!editor) return <MissingTaskDraft />;
@@ -241,9 +247,31 @@ export function ScheduledTaskThreadPickerRouteScreen() {
             : Math.max(insets.bottom, 16) + 16,
         }}
         ListEmptyComponent={
-          <Text className="p-5 text-center text-sm text-foreground-muted">
-            <T>No matching threads</T>
-          </Text>
+          <View>
+            <Text className="p-5 text-center text-sm text-foreground-muted">
+              <T>No matching threads</T>
+            </Text>
+            {query.trim().length > 0 ? (
+              <ThreadSearchCoverageNotice
+                status={threadSearch.status}
+                isPending={threadSearch.isPending}
+                query={query}
+                titlesOnly
+                compact
+              />
+            ) : null}
+          </View>
+        }
+        ListFooterComponent={
+          rows.length > 0 && query.trim().length > 0 ? (
+            <ThreadSearchCoverageNotice
+              status={threadSearch.status}
+              isPending={threadSearch.isPending}
+              query={query}
+              titlesOnly
+              compact
+            />
+          ) : null
         }
         renderItem={({ item, index }) => (
           <SelectionRow

@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  mergeThreadSearchStatuses,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   threadLinkCandidates,
   threadLinkMatcher,
@@ -25,6 +28,7 @@ import { useThreadSearch } from "~/state/queries";
 import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 
+import { ThreadSearchCoverageNotice } from "./ThreadSearchCoverageNotice";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 import { PickerRowContent } from "./ui/picker-row-content";
 
@@ -115,8 +119,16 @@ export function ThreadLinkPicker({
   const environmentLabel = useEnvironmentLabel(environmentId) ?? gt`this environment`;
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
-  const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });
-  const otherSearch = useThreadSearch(otherEnvironmentIds, query, { titlesOnly: true });
+  const localSearch = useThreadSearch([environmentId], query, {
+    titlesOnly: true,
+    selectionKey: `thread-link-local:${environmentId}`,
+    selectedEnvironmentId: environmentId,
+  });
+  const otherSearch = useThreadSearch(otherEnvironmentIds, query, {
+    titlesOnly: true,
+    selectionKey: `thread-link-other:${environmentId}`,
+  });
+  const searchStatus = mergeThreadSearchStatuses([localSearch.status, otherSearch.status]);
   const projectNames = new Map(
     projects.map((project) => [
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
@@ -203,6 +215,15 @@ export function ThreadLinkPicker({
           })
         )}
       </CommandList>
+      {query.trim().length > 0 ? (
+        <ThreadSearchCoverageNotice
+          status={searchStatus}
+          isPending={localSearch.isPending || otherSearch.isPending}
+          query={query}
+          titlesOnly
+          compact
+        />
+      ) : null}
     </Command>
   );
 }

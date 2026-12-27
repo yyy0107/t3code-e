@@ -39,6 +39,8 @@ export function useThreadListSearchMatches(input: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
   }> | null;
+  readonly selectionKey?: string | undefined;
+  readonly selectedEnvironmentId?: EnvironmentId | null | undefined;
   readonly query: string;
   readonly selectedThreadKey: string | null;
 }) {
@@ -69,6 +71,10 @@ export function useThreadListSearchMatches(input: {
           }),
         );
   const search = useThreadSearch(input.environmentIds, input.query, {
+    ...(input.selectionKey === undefined ? {} : { selectionKey: input.selectionKey }),
+    ...(input.selectedEnvironmentId == null
+      ? {}
+      : { selectedEnvironmentId: input.selectedEnvironmentId }),
     ...(input.projectRefs === null
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),

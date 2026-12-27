@@ -288,6 +288,7 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
+import { ThreadSearchCoverageNotice } from "./ThreadSearchCoverageNotice";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
@@ -1137,6 +1138,8 @@ function OpenCommandPaletteDialog(props: {
     now: searchNow,
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
+    searchStatus: threadSearchStatus,
+    isDisplayLimited: isThreadSearchDisplayLimited,
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
     threadSearchQuery,
@@ -3829,6 +3832,20 @@ function OpenCommandPaletteDialog(props: {
                       : {})}
         />
       </CommandPaletteThreadQueryContext>
+      {threadSearchQuery.length > 0 &&
+      !isActionsOnly &&
+      !isLinkedThreadSearch &&
+      currentView === null &&
+      addProjectCloneFlow === null &&
+      !relativePathNeedsActiveProject &&
+      !willCreateProjectPath ? (
+        <ThreadSearchCoverageNotice
+          status={threadSearchStatus}
+          isPending={isThreadSearchPending}
+          query={threadSearchQuery}
+          displayLimited={isThreadSearchDisplayLimited}
+        />
+      ) : null}
     </CommandPaletteContent>
   );
 }

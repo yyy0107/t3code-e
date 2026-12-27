@@ -172,6 +172,7 @@ import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { ThreadSearchCoverageNotice } from "./ThreadSearchCoverageNotice";
 import {
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
@@ -1565,7 +1566,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }),
         )
       : undefined;
+  const includedEnvironments = environments.filter(
+    (environment) => !excludedEnvironmentIds.has(environment.environmentId),
+  );
+  const selectedSearchEnvironmentId =
+    excludedIds.length > 0 && includedEnvironments.length === 1
+      ? includedEnvironments[0]?.environmentId
+      : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
+    selectionKey: projectScopeKey,
+    ...(selectedSearchEnvironmentId === undefined
+      ? {}
+      : { selectedEnvironmentId: selectedSearchEnvironmentId }),
     ...(scopedProjectGroups.length === 0
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
@@ -4430,22 +4442,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </Button>
                 ) : null}
               </DndContext>
-            ) : attentionStale && !isSearchingThreads ? null : (
+            ) : attentionStale && !isSearchingThreads ? null : threadSearch.failed ? (
+              <ThreadSearchCoverageNotice
+                status={threadSearch.status}
+                isPending={threadSearch.isPending}
+                query={threadSearchQuery}
+                compact
+                className="border-t-0 py-4"
+              />
+            ) : (
               <p
                 role="status"
                 className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
               >
                 {threadSearch.isPending
                   ? gt`Searching thread messages…`
-                  : threadSearch.failed
-                    ? gt`Couldn't search thread messages`
-                    : attentionOnly
-                      ? messages(
-                          isSearchingThreads ? attentionFilter.noMatch : attentionFilter.empty,
-                        )
-                      : gt`No threads found`}
+                  : attentionOnly
+                    ? messages(isSearchingThreads ? attentionFilter.noMatch : attentionFilter.empty)
+                    : gt`No threads found`}
               </p>
             )
+          ) : null}
+          {!showThreadList &&
+          threadSearchQuery.trim().length > 0 &&
+          !(threadSearchResults.length === 0 && (threadSearch.isPending || threadSearch.failed)) ? (
+            <ThreadSearchCoverageNotice
+              status={threadSearch.status}
+              isPending={threadSearch.isPending}
+              query={threadSearchQuery}
+              compact
+            />
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {showEmptyState ? (

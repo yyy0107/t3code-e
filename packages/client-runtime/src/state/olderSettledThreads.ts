@@ -18,7 +18,11 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
-import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  environmentSessionGenerationAtom,
+  selectEnvironmentQueryData,
+} from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
@@ -429,6 +433,14 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       return state?.status === "synchronizing" ? "waiting" : "none";
     }),
   );
+  const searchRevisionAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      JSON.stringify([
+        get(environmentSessionGenerationAtom(runtime, environmentId)),
+        get(searchGenerationAtom(environmentId)),
+      ]),
+    ),
+  );
   const searchReadAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:older-settled-search",
     staleTimeMs: 0,
@@ -515,6 +527,18 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     /** Their rows, for `createThreadFamilyAtoms(...).mountRows`, under `rowsKey`. */
     pageRowsAtom: (scope: OlderSettledScope, pages: number) => pageRowsAtom(pagesKey(scope, pages)),
     rowsKey: (scope: OlderSettledScope, pages: number) => `older-settled:${pagesKey(scope, pages)}`,
+    searchRevisionAtom,
+    retrySearch: (
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+      search: OrchestrationV2SearchThreadsInput,
+    ) => {
+      const generation = registry.get(searchGenerationAtom(environmentId));
+      if (typeof generation !== "number") return;
+      const read = searchReadAtom({ environmentId, input: { generation, search } });
+      const result = registry.get(read);
+      if (AsyncResult.isFailure(result) && !result.waiting) registry.refresh(read);
+    },
     /** `orchestration.searchThreads` for a search that asks for older settled rows. */
     searchAtom: (environmentId: EnvironmentId, search: OrchestrationV2SearchThreadsInput) =>
       searchAtom(JSON.stringify([environmentId, search])),

@@ -93,6 +93,7 @@ import {
   part,
   type Msg,
 } from "gt-react";
+import { ThreadSearchCoverageNotice } from "../ThreadSearchCoverageNotice";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
@@ -1574,8 +1575,10 @@ function ScheduledTaskDestination({
         : gt`Started by the first run`;
   const shells = useDestinationThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
-  useThreadSearch(open && projectId ? [environmentId] : [], query, {
+  const threadSearch = useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,
+    selectionKey: `scheduled-task-destination:${environmentId}:${projectId ?? ""}`,
+    selectedEnvironmentId: environmentId,
     ...(projectId
       ? { projectIdsByEnvironment: { [environmentId]: [projectId as ProjectId] } }
       : {}),
@@ -1671,6 +1674,15 @@ function ScheduledTaskDestination({
                 </ComboboxItem>
               ))}
             </ComboboxList>
+            {query.trim().length > 0 ? (
+              <ThreadSearchCoverageNotice
+                status={threadSearch.status}
+                isPending={threadSearch.isPending}
+                query={query}
+                titlesOnly
+                compact
+              />
+            ) : null}
           </ComboboxPopup>
         </Combobox>
       ) : null}

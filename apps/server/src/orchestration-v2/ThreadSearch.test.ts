@@ -9,7 +9,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2SearchThreadsResult,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
@@ -22,6 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -42,6 +46,13 @@ const layerTest = Layer.mergeAll(
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 27, 0, minute));
+
+const decodeSearchResult = Schema.decodeUnknownEffect(OrchestrationV2SearchThreadsResult);
+const encodeSearchResult = Schema.encodeEffect(OrchestrationV2SearchThreadsResult);
+const OldSearchResult = Schema.Struct({
+  matches: OrchestrationV2SearchThreadsResult.fields.matches,
+});
+const decodeOldSearchResult = Schema.decodeEffect(OldSearchResult);
 
 const createProject = (projectId: ProjectId) =>
   Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
@@ -203,7 +214,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         for (const beforeRowid of [undefined, 500]) {
           const plan = yield* sql<{
             readonly detail: string;
-          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
+          }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { allowGlobalProbe: match !== null, match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", ...(beforeRowid === undefined ? {} : { beforeRowid }) })}`;
           assert.isFalse(
             plan.some((row) => row.detail.includes("TEMP B-TREE")),
             plan.map((row) => row.detail).join("\n"),
@@ -241,7 +252,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       ] as const) {
         const plan = yield* sql<{
           readonly detail: string;
-        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { allowGlobalProbe: match !== null, match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
         const details = plan.map((row) => row.detail);
         assert.isTrue(
           details.some((detail) =>
@@ -277,7 +288,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql<{
         readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { allowGlobalProbe: true, match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
       assert.isTrue(
         plan.some((row) =>
           row.detail.includes("orchestration_v2_projection_threads_active_shell_idx"),
@@ -308,6 +319,86 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         (row) => row.opcode.includes("Function") && row.p4?.startsWith("json_extract("),
       );
       assert.isAtMost(payloadExtracts.length, 3);
+    }),
+  );
+
+  it.effect("reports global candidate overflow independently of visible hits and hit limits", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const a = ProjectId.make("project:window-a");
+      const b = ProjectId.make("project:window-b");
+      const first = ThreadId.make("thread:window-a");
+      const crowd = ThreadId.make("thread:window-b");
+      yield* createProject(a);
+      yield* createProject(b);
+      yield* projections.apply(thread(first, a));
+      yield* projections.apply(thread(crowd, b));
+      yield* projections.apply(message(first, "window-old", "user", "egret nest"));
+      const query = { query: "egret", projectIds: [a] };
+      const probe = { allowGlobalProbe: true };
+      const restricted = { messages: "trigram", window: "unknown" } as const;
+      const overflow = { messages: "trigram", window: "overflow" } as const;
+      const within = { messages: "trigram", window: "within" } as const;
+      for (const [start, end] of [
+        [2, 199],
+        [200, 200],
+        [201, 201],
+        [202, 9999],
+        [10000, 10000],
+        [10001, 10001],
+      ] as const) {
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT ${start} UNION ALL SELECT i + 1 FROM n WHERE i < ${end})
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          )
+          SELECT 'window-' || i, ${crowd}, 'user', 0,
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{"text":"egret nest"}'
+          FROM n
+        `;
+        const result = yield* search.search(query, probe);
+        assert.deepEqual(result.coverage, end > 10000 ? overflow : within);
+        assert.lengthOf(result.matches, end > 10000 ? 0 : 1);
+        assert.deepEqual((yield* search.search(query)).coverage, restricted);
+      }
+      const traced = traceSqlRouting();
+      yield* traced.trace(search.search(query));
+      assert.isFalse(traced.queries.some(({ query }) => query.includes("OFFSET")));
+      const empty = traceSqlRouting();
+      yield* empty.trace(search.search(query, probe));
+      assert.lengthOf(empty.queries, traced.queries.length + 1);
+      const dense = yield* search.search({ query: "egret", projectIds: [b] }, probe);
+      assert.deepEqual(dense.coverage, { ...overflow, hitCap: true });
+      assert.equal(dense.matches[0]?.hits, 2000);
+      assert.deepEqual((yield* search.search({ query: '"egret nest"' }, probe)).coverage, {
+        ...overflow,
+        hitCap: true,
+      });
+      yield* projections.apply(message(first, "window-new", "user", "egret nest"));
+      const one = traceSqlRouting();
+      const result = yield* one.trace(search.search(query, probe));
+      assert.deepEqual(result.coverage, overflow);
+      assert.equal(result.matches[0]?.messageId, "window-new");
+      assert.lengthOf(
+        one.queries.filter(({ query }) => query.includes(" MATCH ")),
+        1,
+      );
+      assert.deepEqual((yield* search.search(query)).matches, result.matches);
+      for (const coverage of [undefined, { messages: "future" }, { ...within, hitCap: false }]) {
+        assert.deepEqual(yield* decodeSearchResult({ matches: result.matches, coverage }), {
+          matches: result.matches,
+        });
+      }
+      const encoded = yield* encodeSearchResult(result);
+      assert.deepEqual(yield* decodeOldSearchResult(encoded), { matches: result.matches });
+      const flags = { ...overflow, resultsLimited: true, hitCap: true, olderTitlesLimited: true };
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify({ matches: [], coverage: flags })) -
+          Buffer.byteLength('{"matches":[]}'),
+        128,
+      );
     }),
   );
 
@@ -875,35 +966,38 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       const before = DateTime.formatIso(at(30));
       const messageThreadIds = [id("new-note"), id("note"), id("archived-note"), id("old")];
       assert.sameMembers(
-        [...(yield* search.searchOlderSettled({ query: "kestrel", before, messageThreadIds }))],
+        [
+          ...(yield* search.searchOlderSettled({ query: "kestrel", before, messageThreadIds }))
+            .threadIds,
+        ],
         [id("old"), id("elsewhere"), id("note")],
       );
       // The scope applies to titles and message hits; message hits follow the titles in order.
       assert.deepEqual(
-        yield* search.searchOlderSettled({
+        (yield* search.searchOlderSettled({
           query: "kestrel",
           before,
           projectIds: [project],
           messageThreadIds: [id("elsewhere"), ...messageThreadIds],
-        }),
+        })).threadIds,
         [id("old"), id("note")],
       );
       // A palette also matches the environment's name.
       assert.include(
-        yield* search.searchOlderSettled({
+        (yield* search.searchOlderSettled({
           query: "laptop unrelated",
           before,
           environmentLabel: "Laptop",
           messageThreadIds: [],
-        }),
+        })).threadIds,
         id("note"),
       );
       assert.notInclude(
-        yield* search.searchOlderSettled({
+        (yield* search.searchOlderSettled({
           query: "laptop unrelated",
           before,
           messageThreadIds: [],
-        }),
+        })).threadIds,
         id("note"),
       );
       // A renamed thread is scored by its new title on the next search.
@@ -911,11 +1005,13 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
         thread(id("note"), project, { title: "Kestrel feathers", settledAt: old }),
       );
       assert.notInclude(
-        yield* search.searchOlderSettled({ query: "unrelated", before, messageThreadIds: [] }),
+        (yield* search.searchOlderSettled({ query: "unrelated", before, messageThreadIds: [] }))
+          .threadIds,
         id("note"),
       );
       assert.include(
-        yield* search.searchOlderSettled({ query: "feathers", before, messageThreadIds: [] }),
+        (yield* search.searchOlderSettled({ query: "feathers", before, messageThreadIds: [] }))
+          .threadIds,
         id("note"),
       );
       // A thread linked to the issue a query names comes before one that only mentions it.
@@ -945,9 +1041,33 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
         { discard: true },
       );
       assert.deepEqual(
-        yield* search.searchOlderSettled({ query: "#41", before, messageThreadIds: [] }),
+        (yield* search.searchOlderSettled({ query: "#41", before, messageThreadIds: [] }))
+          .threadIds,
         [id("linked-issue"), id("mentions-issue")],
       );
+    }),
+  );
+
+  it.effect("limits only older titles and still backfills all message hits", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:older-titles");
+      yield* createProject(project);
+      const ids = Array.from({ length: 16 }, (_, i) => ThreadId.make(`thread:older-title-${i}`));
+      const input = {
+        query: "oriole",
+        before: DateTime.formatIso(at(30)),
+        projectIds: [project],
+        messageThreadIds: ids,
+      };
+      for (const [index, id] of ids.entries()) {
+        yield* projections.apply(thread(id, project, { title: "Oriole", settledAt: at(10) }));
+        if (index < 13) continue;
+        const found = yield* search.searchOlderSettled(input);
+        assert.equal(found.olderTitlesLimited, index === 15);
+        assert.sameMembers([...found.threadIds], ids.slice(0, index + 1));
+      }
     }),
   );
 
@@ -990,7 +1110,7 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
           const warm = yield* traced.trace(search.searchOlderSettled(input));
           const fresh = yield* (yield* ThreadSearch.make).searchOlderSettled(input);
           assert.deepEqual(warm, fresh, `warm and fresh results differ for "${query}"`);
-          return warm;
+          return warm.threadIds;
         });
       // Typing in one project, then across every project: each scope reads its candidates once.
       for (const scope of [{ projectIds: [project] }, {}]) {
@@ -1024,12 +1144,12 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
         .withTransaction(
           Effect.gen(function* () {
             yield* sql`UPDATE projection_projects SET title = 'Heron' WHERE project_id = ${project}`;
-            inside = yield* search.searchOlderSettled({
+            inside = (yield* search.searchOlderSettled({
               query: "heron",
               before,
               projectIds: [project],
               messageThreadIds: [],
-            });
+            })).threadIds;
             return yield* Effect.fail("rollback" as const);
           }),
         )
@@ -1085,6 +1205,7 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
       );
       const titles = yield* run({ titlesOnly: true });
       assert.deepEqual(titles.matches, []);
+      assert.deepEqual(titles.coverage, { messages: "skipped" });
       assert.deepEqual(
         titles.threads?.map((row) => row.id),
         [old],
@@ -1113,6 +1234,7 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
       // Without the cut it is the plain message search.
       const unscoped = yield* searchMessages();
       assert.isUndefined(unscoped.threads);
+      assert.isTrue(unscoped.coverage?.resultsLimited);
       assert.lengthOf(unscoped.matches, 50);
       assert.notInclude(
         unscoped.matches.map((match) => match.threadId),
@@ -1172,6 +1294,15 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
           [midWord, "title"],
           [messageOnly, "user"],
         ],
+      );
+      assert.isUndefined(result.coverage.resultsLimited);
+      assert.isTrue(
+        (yield* search.searchThreads({ query: "auth", projectId: project, limit: 1 })).coverage
+          .resultsLimited,
+      );
+      assert.isTrue(
+        (yield* search.searchThreads({ query: "auth", projectId: otherProject })).coverage
+          .resultsLimited,
       );
       // With one slot, an exact title keeps it.
       assert.deepEqual(
@@ -1270,6 +1401,11 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
 
+      assert.deepEqual(
+        (yield* search.search({ query: "部署" }, { allowGlobalProbe: true })).coverage,
+        { messages: "cjk", hitCap: true },
+      );
+      assert.deepEqual((yield* search.search({ query: "ui" })).coverage, { messages: "skipped" });
       assert.deepEqual(yield* threadIds("部署"), [crowd]);
       assert.deepEqual(yield* threadIds("검색"), [ko]);
       assert.deepEqual(yield* threadIds("deploy 部署"), [zh]);

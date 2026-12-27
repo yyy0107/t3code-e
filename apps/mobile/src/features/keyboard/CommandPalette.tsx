@@ -70,6 +70,7 @@ import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
+import { ThreadSearchCoverageNotice } from "../threads/ThreadSearchCoverageNotice";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
@@ -325,11 +326,10 @@ export function CommandPalette(props: {
         : undefined,
     [environments.length, savedConnectionsById, searchEnvironmentIds],
   );
-  const search = useThreadSearch(
-    searchEnvironmentIds,
-    query.startsWith(">") ? "" : query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  const search = useThreadSearch(searchEnvironmentIds, query.startsWith(">") ? "" : query, {
+    selectionKey: "command-palette",
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
   // Without providers, so a provider status push leaves the palette alone.
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const startTriage = useStartTriage();
@@ -919,20 +919,33 @@ export function CommandPalette(props: {
                 recycleItems
                 contentContainerStyle={{ paddingBottom: 8 }}
                 ListEmptyComponent={
-                  <Text className="p-5 text-center text-foreground-muted">
-                    {search.isPending
-                      ? gt`Searching…`
-                      : search.failed
-                        ? gt`Couldn't search messages`
-                        : gt`No results`}
-                  </Text>
+                  <View>
+                    <Text className="p-5 text-center text-foreground-muted">
+                      {search.isPending
+                        ? gt`Searching…`
+                        : search.failed
+                          ? gt`Couldn't search messages`
+                          : gt`No results`}
+                    </Text>
+                    {query.trim().length > 0 && !query.startsWith(">") && !search.isPending ? (
+                      <ThreadSearchCoverageNotice
+                        status={search.status}
+                        isPending={search.isPending}
+                        query={query}
+                        displayLimited={messageOrder.keys.length > messageOrder.shown}
+                      />
+                    ) : null}
+                  </View>
                 }
                 // Message results from slower environments may still arrive below.
                 ListFooterComponent={
-                  results.length > 0 && search.isPending && !query.startsWith(">") ? (
-                    <Text className="px-5 pt-2 text-xs text-foreground-muted">
-                      <T>Searching messages…</T>
-                    </Text>
+                  results.length > 0 && query.trim().length > 0 && !query.startsWith(">") ? (
+                    <ThreadSearchCoverageNotice
+                      status={search.status}
+                      isPending={search.isPending}
+                      query={query}
+                      displayLimited={messageOrder.keys.length > messageOrder.shown}
+                    />
                   ) : undefined
                 }
                 renderItem={({ item, index }) => (

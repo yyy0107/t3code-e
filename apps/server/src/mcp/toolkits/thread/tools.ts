@@ -30,6 +30,7 @@ import {
 import { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import {
   OrchestrationSearchThreadsInput,
+  OrchestrationSearchThreadsResult,
   OrchestrationThreadSearchMatch,
 } from "@t3tools/contracts/threadSearch";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -229,7 +230,7 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search active non-subagent threads by title, branch, PR, project, then messages. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
+    "Search active non-subagent threads by title, branch, PR, project, then messages. `projectId`: one project, else yours, else all outside a thread. Not exhaustive. Report limits even with matches. An overflow means older index candidates were skipped. Missing or unknown coverage cannot rule out older matches. Report each failed environment separately.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -237,6 +238,7 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
   }),
   success: Schema.Struct({
     currentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    coverage: OrchestrationSearchThreadsResult.fields.coverage,
     matches: Schema.Array(
       Schema.Struct({
         threadId: OrchestrationThreadSearchMatch.fields.threadId,

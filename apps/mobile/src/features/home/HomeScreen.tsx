@@ -80,6 +80,7 @@ import {
 import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { ThreadSearchCoverageNotice } from "../threads/ThreadSearchCoverageNotice";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import {
   useThreadListProjectFolders,
@@ -458,6 +459,8 @@ export function HomeScreen(props: HomeScreenProps) {
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
     projectRefs: scopedProjectGroup?.projectRefs ?? null,
+    selectionKey: `${props.selectedEnvironmentId ?? "all"}:${props.selectedProjectKey ?? "all"}`,
+    selectedEnvironmentId: props.selectedEnvironmentId,
     query: props.searchQuery,
     selectedThreadKey,
   });
@@ -1236,19 +1239,33 @@ export function HomeScreen(props: HomeScreenProps) {
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : hasSearchQuery && threadSearch.failed ? (
-      <EmptyState
-        title={gt`Search failed`}
-        detail={gt`Couldn't search messages for "${{ query: props.searchQuery }}". Change the search to try again.`}
-        variant={Platform.OS === "android" ? "plain" : undefined}
-      />
+      <View className="w-full gap-2">
+        <EmptyState
+          title={gt`Search failed`}
+          detail={gt`Couldn't search messages for "${{ query: props.searchQuery }}".`}
+          variant={Platform.OS === "android" ? "plain" : undefined}
+        />
+        <ThreadSearchCoverageNotice
+          status={threadSearch.status}
+          isPending={threadSearch.isPending}
+          query={props.searchQuery}
+        />
+      </View>
     ) : props.attentionOnly && hasSearchQuery ? (
-      <EmptyState
-        title={m(attentionFilter.noMatch)}
-        detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
-        actionLabel={m(attentionFilter.clear)}
-        onAction={() => props.onAttentionOnlyChange(false)}
-        variant={Platform.OS === "android" ? "plain" : undefined}
-      />
+      <View className="w-full gap-2">
+        <EmptyState
+          title={m(attentionFilter.noMatch)}
+          detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+          actionLabel={m(attentionFilter.clear)}
+          onAction={() => props.onAttentionOnlyChange(false)}
+          variant={Platform.OS === "android" ? "plain" : undefined}
+        />
+        <ThreadSearchCoverageNotice
+          status={threadSearch.status}
+          isPending={threadSearch.isPending}
+          query={props.searchQuery}
+        />
+      </View>
     ) : props.attentionOnly ? (
       <EmptyState
         title={m(attentionFilter.empty)}
@@ -1258,11 +1275,18 @@ export function HomeScreen(props: HomeScreenProps) {
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : hasSearchQuery ? (
-      <EmptyState
-        title={gt`No results`}
-        detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
-        variant={Platform.OS === "android" ? "plain" : undefined}
-      />
+      <View className="w-full gap-2">
+        <EmptyState
+          title={gt`No results`}
+          detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+          variant={Platform.OS === "android" ? "plain" : undefined}
+        />
+        <ThreadSearchCoverageNotice
+          status={threadSearch.status}
+          isPending={threadSearch.isPending}
+          query={props.searchQuery}
+        />
+      </View>
     ) : scopedProjectGroup !== null ? (
       <EmptyState
         title={gt`No threads in ${{ name: scopedProjectGroup.title }}`}
@@ -1342,7 +1366,13 @@ export function HomeScreen(props: HomeScreenProps) {
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
+                  hasSearchQuery && threadListItems.length > 0 ? (
+                    <ThreadSearchCoverageNotice
+                      status={threadSearch.status}
+                      isPending={threadSearch.isPending}
+                      query={props.searchQuery}
+                    />
+                  ) : settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
                     <ThreadListShowMoreRow
                       pane={sidebarSurface ? "sidebar" : "screen"}
                       hiddenCount={threadListLayout.hiddenSettledCount}
