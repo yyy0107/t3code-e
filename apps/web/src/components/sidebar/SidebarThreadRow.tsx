@@ -130,7 +130,7 @@ import {
   ThreadPullRequestsMiniList,
   ThreadWorktreeIndicator,
   prStatusIndicator,
-  terminalStatusFromRunningIds,
+  terminalStatusFromRunningCount,
   type TerminalStatusIndicator,
   useLinkedThreadPullRequestWithSupport,
   ThreadSearchPullRequestNumber,
@@ -148,7 +148,10 @@ import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
-import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import {
+  useThreadRunningTerminalIds,
+  useThreadRunningTerminals,
+} from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -1110,12 +1113,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
   const openPrLink = useOpenPrLink();
-  const runningTerminalIds = useThreadRunningTerminalIds({
-    environmentId: thread.environmentId,
-    threadId: thread.id,
-  });
-  const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
-  const terminalProcessCount = runningTerminalIds.length;
+  const runningTerminals = useThreadRunningTerminals(threadRef);
+  const terminalProcessCount = runningTerminals.length;
+  const terminalStatus = terminalStatusFromRunningCount(terminalProcessCount, messages);
   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1523,13 +1523,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }}
       />
     ) : null;
-  const terminalStatusIcon = (
-    <ThreadTerminalStatusButton
-      threadRef={threadRef}
-      terminalIds={runningTerminalIds}
-      onThreadActivate={onThreadActivate}
-    />
-  );
+  const terminalStatusIcon =
+    runningTerminals.length === 0 ? null : (
+      <ThreadTerminalStatusButton
+        threadRef={threadRef}
+        terminals={runningTerminals}
+        onThreadActivate={onThreadActivate}
+      />
+    );
   const draftIndicator = hasUnsentDraft ? (
     <SharedTooltipTrigger
       render={
@@ -1746,7 +1747,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "terminals":
-        return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
+        return terminalStatusIcon;
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
@@ -2495,7 +2496,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
-  const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
+  const terminalStatus = terminalStatusFromRunningCount(runningTerminalIds.length, messages);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const onFileDropThreads = props.onFileDropThreads;
   const fileDropHandlers = makeWorkspaceFileDropHandlers({

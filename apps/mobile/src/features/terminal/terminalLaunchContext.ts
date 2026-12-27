@@ -1,4 +1,3 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 
 interface TerminalLocationLike {
@@ -6,50 +5,14 @@ interface TerminalLocationLike {
   readonly worktreePath: string | null;
 }
 
-interface PendingTerminalLaunchTarget {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly terminalId: string;
-}
+import type { PendingTerminalLaunch } from "@t3tools/client-runtime/state/terminal";
 
-export interface PendingTerminalLaunch {
-  readonly cwd: string;
-  readonly worktreePath: string | null;
-  readonly env?: Record<string, string>;
-  readonly initialInput?: string;
-  readonly stopOnSettle?: boolean;
-}
-
-const pendingTerminalLaunches = new Map<string, PendingTerminalLaunch>();
-
-function pendingTerminalLaunchKey(input: PendingTerminalLaunchTarget): string {
-  return `${input.environmentId}:${input.threadId}:${input.terminalId}`;
-}
-
-export function stagePendingTerminalLaunch(input: {
-  readonly target: PendingTerminalLaunchTarget;
-  readonly launch: PendingTerminalLaunch;
-}) {
-  pendingTerminalLaunches.set(pendingTerminalLaunchKey(input.target), {
-    cwd: input.launch.cwd,
-    worktreePath: input.launch.worktreePath,
-    env: input.launch.env ? { ...input.launch.env } : undefined,
-    initialInput: input.launch.initialInput,
-    stopOnSettle: input.launch.stopOnSettle,
-  });
-}
-
-export function takePendingTerminalLaunch(
-  target: PendingTerminalLaunchTarget,
-): PendingTerminalLaunch | null {
-  const key = pendingTerminalLaunchKey(target);
-  const launch = pendingTerminalLaunches.get(key) ?? null;
-  if (launch) {
-    pendingTerminalLaunches.delete(key);
-  }
-
-  return launch;
-}
+export {
+  hasPendingTerminalLaunch,
+  stagePendingTerminalLaunch,
+  takePendingTerminalLaunch,
+  type PendingTerminalLaunch,
+} from "@t3tools/client-runtime/state/terminal";
 
 export function resolvePreferredThreadWorktreePath(input: {
   readonly threadShellWorktreePath: string | null;

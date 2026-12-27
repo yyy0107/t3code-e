@@ -9,6 +9,7 @@ import {
   type TerminalAttachStreamEvent,
   type TerminalCloseInput,
   type TerminalObserveInput,
+  type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
@@ -39,6 +40,9 @@ import type * as RpcSession from "../rpc/session.ts";
 import {
   createTerminalEnvironmentAtoms,
   createTerminalSession,
+  terminalSelections,
+  validateTerminalChoice,
+  type TerminalMetadataFeed,
   INITIAL_TERMINAL_LIFECYCLE,
   transitionTerminalLifecycle,
   type TerminalLifecycleEvent,
@@ -425,6 +429,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   readonly onEmit?: (value: unknown) => Effect.Effect<void>;
   readonly open?: (input: TerminalOpenInput) => Effect.Effect<TerminalSessionSnapshot>;
 }) {
+  const metadataEvents = yield* Queue.unbounded<TerminalMetadataStreamEvent>();
   const attachInputs = yield* Queue.unbounded<TerminalAttachInput>();
   const observeInputs = yield* Queue.unbounded<TerminalObserveInput>();
   const events = yield* Queue.unbounded<TerminalAttachStreamEvent>();
@@ -432,6 +437,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   let observeAttempt = 0;
   const makeClient = () =>
     ({
+      [WS_METHODS.subscribeTerminalMetadata]: () => Stream.fromQueue(metadataEvents),
       [WS_METHODS.terminalOpen]: (input: TerminalOpenInput) =>
         options?.open?.(input) ?? Effect.succeed(makeSnapshot()),
       [WS_METHODS.terminalAttach]: (input: TerminalAttachInput) => {
@@ -501,6 +507,7 @@ const makeTerminalAtomsHarness = Effect.fnUntraced(function* (options?: {
   );
   return {
     atoms: createTerminalEnvironmentAtoms(runtime),
+    metadataEvents,
     attachInputs,
     observeInputs,
     events,
@@ -530,6 +537,48 @@ function makeSnapshot(overrides: Partial<TerminalSessionSnapshot> = {}): Termina
     ...overrides,
   };
 }
+
+effectIt.effect(
+  "requires the new socket’s snapshot even if the terminal manager and PID are unchanged",
+  () =>
+    Effect.gen(function* () {
+      const harness = yield* makeTerminalAtomsHarness();
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+        Effect.sync(() => registry.dispose()),
+      );
+      const atom = harness.atoms.pickerFeed(environmentId);
+      const updates = yield* Queue.unbounded<TerminalMetadataFeed | null>();
+      const stop = registry.subscribe(
+        atom,
+        (result) => {
+          if (AsyncResult.isSuccess(result)) Queue.offerUnsafe(updates, result.value);
+        },
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+      const snapshot = {
+        type: "snapshot",
+        managerId: "same-manager",
+        terminals: [{ ...makeSnapshot(), hasRunningSubprocess: true }],
+      } as const;
+      yield* Queue.offer(harness.metadataEvents, snapshot);
+      const first = yield* Queue.take(updates);
+      const ref = { environmentId, threadId };
+      const target = terminalSelections(ref, first, "running")[0]!;
+      expect(target.shellPid).toBe(123);
+      expect(harness.atoms.readPickerFeed(registry, environmentId, () => false)).toBeNull();
+
+      yield* harness.reconnectSession();
+      expect(yield* Queue.take(updates)).toBeNull();
+      expect(harness.atoms.readPickerFeed(registry, environmentId, () => true)).toBeNull();
+      yield* Queue.offer(harness.metadataEvents, snapshot);
+      const latest = yield* Queue.take(updates);
+      expect(latest?.snapshotId).toBe(first?.snapshotId);
+      expect(latest?.epoch).not.toBe(first?.epoch);
+      expect(validateTerminalChoice(ref, target, latest, "running")).toBe("stale");
+      expect(terminalSelections(ref, latest, "running")).toHaveLength(1);
+    }),
+);
 
 effectIt.effect("attach waits for a pending open of the same terminal", () =>
   Effect.gen(function* () {

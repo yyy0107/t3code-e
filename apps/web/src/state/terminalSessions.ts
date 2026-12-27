@@ -4,130 +4,38 @@ import {
   EMPTY_TERMINAL_BUFFER_STATE,
   EMPTY_TERMINAL_SESSION_STATE,
   selectRunningSubprocessTerminalIds,
+  selectKnownTerminalSessions,
+  terminalMetadataIndex,
+  terminalSelections,
+  sameTerminalSelections,
+  type TerminalSelection,
   type KnownTerminalSession,
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { TerminalAttachInput, type TerminalSummary } from "@t3tools/contracts/terminal";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { TerminalAttachInput } from "@t3tools/contracts/terminal";
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import {
   environmentSession,
+  readEnvironmentScope,
   sessionHasScope,
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "./session";
 import { mSource, msg } from "gt-react";
 
-const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);
-
-interface TerminalMetadataIndex {
-  readonly all: ReadonlyArray<TerminalSummary>;
-  readonly byThreadId: ReadonlyMap<string, ReadonlyArray<TerminalSummary>>;
-  readonly views: Map<EnvironmentId, Map<ThreadId | null, ReadonlyArray<KnownTerminalSession>>>;
-}
-
-const metadataIndexes = new WeakMap<ReadonlyArray<TerminalSummary>, TerminalMetadataIndex>();
-const sessionsBySummary = new WeakMap<TerminalSummary, Map<EnvironmentId, KnownTerminalSession>>();
-// Reuse held groups without retaining old members when their anchor survives in newer snapshots.
-const groupsByAnchor = new WeakMap<
-  TerminalSummary,
-  Map<
-    EnvironmentId,
-    {
-      readonly all?: WeakRef<ReadonlyArray<KnownTerminalSession>>;
-      readonly thread?: WeakRef<ReadonlyArray<KnownTerminalSession>>;
-    }
-  >
->();
-
-function knownSession(
-  summary: TerminalSummary,
-  environmentId: EnvironmentId,
-): KnownTerminalSession {
-  let byEnvironment = sessionsBySummary.get(summary);
-  const previous = byEnvironment?.get(environmentId);
-  if (previous) return previous;
-  const session = {
-    target: {
-      environmentId,
-      threadId: ThreadId.make(summary.threadId),
-      terminalId: summary.terminalId,
-    },
-    state: combineTerminalSessionState(summary, EMPTY_TERMINAL_BUFFER_STATE),
-  };
-  if (!byEnvironment) {
-    byEnvironment = new Map();
-    sessionsBySummary.set(summary, byEnvironment);
-  }
-  byEnvironment.set(environmentId, session);
-  return session;
-}
-
-function terminalMetadataIndex(metadata: ReadonlyArray<TerminalSummary>): TerminalMetadataIndex {
-  let index = metadataIndexes.get(metadata);
-  if (!index) {
-    const compare = new Intl.Collator(undefined, { numeric: true }).compare;
-    const all = metadata.toSorted((left, right) => compare(left.terminalId, right.terminalId));
-    const byThreadId = new Map<string, TerminalSummary[]>();
-    for (const summary of all) {
-      const group = byThreadId.get(summary.threadId);
-      if (group) group.push(summary);
-      else byThreadId.set(summary.threadId, [summary]);
-    }
-    index = { all, byThreadId, views: new Map() };
-    metadataIndexes.set(metadata, index);
-  }
-  return index;
-}
-
-export function selectKnownTerminalSessions(
-  metadata: ReadonlyArray<TerminalSummary> | null,
-  environmentId: EnvironmentId | null,
-  threadId: ThreadId | null,
-): ReadonlyArray<KnownTerminalSession> {
-  if (environmentId === null || metadata === null || metadata.length === 0) {
-    return EMPTY_KNOWN_TERMINAL_SESSIONS;
-  }
-  const index = terminalMetadataIndex(metadata);
-  let views = index.views.get(environmentId);
-  const cached = views?.get(threadId);
-  if (cached) return cached;
-  const summaries = threadId === null ? index.all : index.byThreadId.get(threadId);
-  if (!summaries || summaries.length === 0) return EMPTY_KNOWN_TERMINAL_SESSIONS;
-
-  const anchor = summaries[0]!;
-  const kind = threadId === null ? "all" : "thread";
-  let groups = groupsByAnchor.get(anchor);
-  const previousGroups = groups?.get(environmentId);
-  const previous = previousGroups?.[kind]?.deref();
-  const sessions =
-    previous?.length === summaries.length &&
-    previous.every((session, index) => session.state.summary === summaries[index])
-      ? previous
-      : summaries.map((summary) => knownSession(summary, environmentId));
-  if (!groups) {
-    groups = new Map();
-    groupsByAnchor.set(anchor, groups);
-  }
-  if (sessions !== previous) {
-    groups.set(environmentId, { ...previousGroups, [kind]: new WeakRef(sessions) });
-  }
-  if (!views) {
-    views = new Map();
-    index.views.set(environmentId, views);
-  }
-  views.set(threadId, sessions);
-  return sessions;
-}
+export { selectKnownTerminalSessions } from "@t3tools/client-runtime/state/terminal";
 
 const EMPTY_TERMINAL_SESSION_ATOM = Atom.make(EMPTY_TERMINAL_SESSION_STATE).pipe(
   Atom.withLabel("web-terminal-session:empty"),
@@ -265,6 +173,33 @@ export function useTerminalDrawerSessions(environmentId: EnvironmentId, threadId
       ? terminalDrawerSessionsFamily(JSON.stringify([environmentId, threadId]))
       : noTerminalDrawerSessions,
   );
+}
+
+const noRunningTerminals = Atom.make<readonly TerminalSelection[]>([]);
+const runningTerminalsFamily = Atom.family((key: string) => {
+  const [environmentId, threadId] = Option.getOrThrow(decodeKnownSessionsKey(key));
+  const feed = terminalEnvironment.pickerFeed(environmentId);
+  return Atom.make((get): readonly TerminalSelection[] => {
+    const result = get(feed);
+    if (threadId === null || !AsyncResult.isSuccess(result)) return [];
+    return terminalSelections({ environmentId, threadId }, result.value, "running");
+  }).pipe(
+    Atom.withEquality(sameTerminalSelections),
+    Atom.withLabel(`web-running-terminals:${key}`),
+  );
+});
+
+export function useThreadRunningTerminals(ref: ScopedThreadRef) {
+  const canRead = useEnvironmentScope(ref.environmentId, AuthTerminalReadScope);
+  return useAtomValue(
+    canRead
+      ? runningTerminalsFamily(JSON.stringify([ref.environmentId, ref.threadId]))
+      : noRunningTerminals,
+  );
+}
+
+export function readTerminalPickerFeed(environmentId: EnvironmentId) {
+  return terminalEnvironment.readPickerFeed(appAtomRegistry, environmentId, readEnvironmentScope);
 }
 
 const EMPTY_RUNNING_TERMINAL_IDS: ReadonlyArray<string> = [];

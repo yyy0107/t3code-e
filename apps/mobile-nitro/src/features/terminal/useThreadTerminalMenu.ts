@@ -19,6 +19,8 @@ import {
   serverEnvironment,
   useEnvironmentScope,
 } from "../../state/server.ts";
+import { liveTerminalMenuItem, terminalChoices } from "@t3tools/client-runtime/state/terminal";
+import { alert } from "../../ui/uikit.ts";
 import { useKnownTerminalSessions } from "../../state/terminal.ts";
 import {
   environmentThreadDetails,
@@ -32,8 +34,6 @@ import {
   stagePendingTerminalLaunch,
 } from "./terminalLaunchContext.ts";
 import {
-  basename,
-  buildTerminalMenuSessions,
   getTerminalStatusLabel,
   nextOpenTerminalId,
   projectScriptMenuIcon,
@@ -62,18 +62,15 @@ export function useThreadTerminalMenu(input: {
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
   );
   const settings = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings;
-  const { sessions } = useKnownTerminalSessions({ environmentId, threadId });
+  const terminals = useKnownTerminalSessions(threadRef);
   const workspaceRoot = project?.workspaceRoot ?? null;
   if (workspaceRoot === null || project === null || (!canRead && !canOperate)) return [];
 
-  const menuSessions = buildTerminalMenuSessions(
-    { knownSessions: sessions ?? [], workspaceRoot },
-    m,
-  );
+  const menuSessions = terminalChoices(threadRef, terminals.feed, "live", m);
   const listedIds = menuSessions.map((session) => session.terminalId);
   // Without the session list, a new id must not collide with a terminal it would have shown.
   const uniqueSuffix = () =>
-    sessions === null || !readEnvironmentScope(environmentId, AuthTerminalReadScope)
+    terminals.sessions === null || !readEnvironmentScope(environmentId, AuthTerminalReadScope)
       ? { uniqueSuffix: randomUUID() }
       : {};
   const open = (terminalId?: string) => {
@@ -116,21 +113,12 @@ export function useThreadTerminalMenu(input: {
 
   const scripts = settings === undefined ? [] : resolveProjectScripts(settings, project);
   return [
-    ...menuSessions.map((session) => ({
-      id: `terminal-session:${session.terminalId}`,
-      title: session.displayLabel,
-      icon: "terminal",
-      subtitle: [
-        getTerminalStatusLabel(
-          { status: session.status, hasRunningSubprocess: session.hasRunningSubprocess },
-          m,
-        ),
-        basename(session.cwd),
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      onPress: () => open(session.terminalId),
-    })),
+    ...menuSessions.map((session) =>
+      liveTerminalMenuItem(session, getTerminalStatusLabel(session, m), (selection) => {
+        const terminalId = terminals.selectTerminal(selection, m, alert);
+        if (terminalId !== null) open(terminalId);
+      }),
+    ),
     menuSessions.length === 0 && !canOperate
       ? {
           id: "terminal-open",

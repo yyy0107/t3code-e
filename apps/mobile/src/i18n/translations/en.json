@@ -4248,6 +4248,8 @@
   "63288c286cbe98fd": [["count", "plural", { "=1": "Waiting on a subagent", "other": ["Waiting on ", ["count"], " subagents"] }]],
   "cb0cedce492117a7": "Cached",
   "37c2334897cd002b": ["Phase ", ["number"]],
+  "61aaf5bfd4e72b10": "This terminal is no longer available. Choose a terminal again.",
+  "1b544002622b0946": "A terminal launch is pending. Wait for it to finish and choose again.",
   "8d8b53f61fcb4f53": [["count", "plural", { "one": [["count"], " agent"], "other": [["count"], " agents"] }]],
   "f5655e9e3559a718": "Working",
   "8f87dd57633cf866": "Needs approval",
