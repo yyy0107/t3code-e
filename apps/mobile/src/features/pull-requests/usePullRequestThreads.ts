@@ -13,6 +13,7 @@ import {
 } from "@react-navigation/native";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
@@ -25,7 +26,7 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
 import { useEnvironmentServerConfig } from "../../state/entities";
@@ -33,9 +34,14 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells } from "../../state/threads";
-import { useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
+import { getQueuedRunEdit } from "../../state/queued-run-edit";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import {
+  composerContextImportsAtom,
   createNewTaskDraft,
+  insertCheckDraft,
   getComposerDraftSnapshot,
   insertComposerDraftContext,
   setComposerDraftText,
@@ -48,7 +54,10 @@ import {
   appendPullRequestAgentPrompt,
   pullRequestAgentPrompt,
   pullRequestComposerContext,
-  type PullRequestAgentTask,
+  checkDraftForThread,
+  checkDraftMessage,
+  pullRequestMetadata,
+  type PullRequestPromptRequest,
 } from "@t3tools/client-runtime/pull-request-agent-tasks";
 
 type LinkedThread = PullRequestLinkedThreadsResult["threads"][number];
@@ -93,6 +102,33 @@ export function usePullRequestThreads(
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const canAsk = !connected || canOperate;
   const canCheckout = useEnvironmentScope(target.environmentId, AuthSourceControlWriteScope);
+  const canRead = useEnvironmentScope(target.environmentId, AuthOrchestrationReadScope);
+  const deniedRead = useEnvironmentScopeDenied(target.environmentId, AuthOrchestrationReadScope);
+  const deniedOperate = useEnvironmentScopeDenied(
+    target.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const deniedCheckout = useEnvironmentScopeDenied(
+    target.environmentId,
+    AuthSourceControlWriteScope,
+  );
+  const canCheck = connected ? canRead && canOperate : !deniedRead && !deniedOperate;
+  const latest = useRef<Parameters<typeof checkDraftForThread>[1]>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native menu events and draft hydration can outlive their source route
+  useLayoutEffect(() => {
+    latest.current = focused
+      ? {
+          source: target,
+          pr,
+          threads,
+          canCheck,
+          canCheckout: connected ? canCheckout : !deniedCheckout,
+        }
+      : null;
+    return () => {
+      latest.current = null;
+    };
+  });
   const navigation = useNavigation();
   const gt = useGT();
   const pending = useRef(false);
@@ -105,7 +141,7 @@ export function usePullRequestThreads(
     navigation.dispatch(StackActions.push("Thread", destination));
   };
   const [busy, setBusy] = useState(false);
-  const ask = async (thread?: LinkedThread, task: PullRequestAgentTask = "ask") => {
+  const ask = async (thread?: LinkedThread, task: PullRequestPromptRequest = "ask") => {
     if (!pr || !canAsk || pending.current) return;
     const terminology = sourceControlClients.get(pr.provider).changeRequest;
     pending.current = true;
@@ -123,6 +159,29 @@ export function usePullRequestThreads(
           )} requires source control write access.`,
         );
       await waitForComposerDraftsLoaded();
+      if (typeof task !== "string") {
+        const current = latest.current;
+        const ready = checkDraftForThread(task, current, thread);
+        if (ready.kind === "unavailable") throw new Error(m(checkDraftMessage(ready.reason)));
+        const key = thread && scopedThreadKey(target.environmentId, thread.id);
+        if (
+          key &&
+          (getQueuedRunEdit(key) ||
+            appAtomRegistry.get(composerContextImportsAtom)[key] ||
+            appAtomRegistry.get(voiceInputAtom).session.getSnapshot().pendingSendOwnerKey === key)
+        )
+          throw new Error(m(checkDraftMessage("busy")));
+        const context = pullRequestComposerContext(
+          pullRequestMetadata(current?.pr ?? pr),
+          uuidv4(),
+        );
+        const draftId = insertCheckDraft(key, ready, context);
+        if (!draftId) throw new Error(m(checkDraftMessage("over-limit")));
+        if (thread) openThread(thread);
+        else
+          openThreadRoute({ draft: { draftId, title: gt`Ask about #${{ number: pr.number }}` } });
+        return;
+      }
       const draftKey = thread
         ? scopedThreadKey(target.environmentId, ThreadId.make(thread.id))
         : createNewTaskDraft({
@@ -139,19 +198,7 @@ export function usePullRequestThreads(
             pullRequestReference: pr.url,
           },
         });
-      const context = pullRequestComposerContext(
-        {
-          number: pr.number,
-          title: pr.title,
-          url: pr.url,
-          headBranch: pr.headBranch,
-          baseBranch: pr.baseBranch,
-          state: pr.state,
-          isDraft: pr.isDraft,
-        },
-        uuidv4(),
-        filePath,
-      );
+      const context = pullRequestComposerContext(pullRequestMetadata(pr), uuidv4(), filePath);
       const draft = getComposerDraftSnapshot(draftKey);
       const attached = draft.context?.records.some(
         (record) =>
@@ -172,6 +219,7 @@ export function usePullRequestThreads(
         )
       )
         throw new Error(gt`Remove some context from this thread's draft, then try again.`);
+      const promptKey = JSON.stringify([draftKey, pr.url]);
       const withContext = getComposerDraftSnapshot(draftKey);
       setComposerDraftText(
         draftKey,
@@ -179,10 +227,10 @@ export function usePullRequestThreads(
           withContext.text,
           task,
           terminology,
-          previousPrompts.current.get(draftKey),
+          previousPrompts.current.get(promptKey),
         ),
       );
-      previousPrompts.current.set(draftKey, pullRequestAgentPrompt(task, terminology));
+      previousPrompts.current.set(promptKey, pullRequestAgentPrompt(task, terminology));
       if (thread) openThread(thread);
       else
         openThreadRoute({
@@ -203,6 +251,7 @@ export function usePullRequestThreads(
     ...relations,
     threads,
     canAsk,
+    canCheck,
     canWatch: config?.environment.capabilities.threadPullRequestWatch === true,
     busy,
     ask,

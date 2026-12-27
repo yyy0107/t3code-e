@@ -1,3 +1,4 @@
+import { isFailingCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
   allowedPullRequestMergeMethods,
@@ -129,9 +130,6 @@ export const CHECK_PRIORITY = {
   success: 6,
 } as const satisfies Record<PullRequestCheck["status"], number>;
 
-export const isFailingCheck = (check: PullRequestCheck) =>
-  check.status === "failure" || check.status === "cancelled";
-
 /** apps/mobile's pullRequestChecksSummary: the row's title and its trailing count. */
 export function pullRequestChecksSummary(
   checks: ReadonlyArray<PullRequestCheck>,
@@ -139,7 +137,9 @@ export function pullRequestChecksSummary(
 ) {
   const failed = checks.filter(isFailingCheck).length;
   const required = checks.filter((c) => c.status === "action-required").length;
-  const pending = checks.filter((c) => c.status === "pending").length;
+  const pending = checks.filter(
+    (c) => c.status === "pending" || (c.placeholder && c.status !== "action-required"),
+  ).length;
   const passed = checks.filter((c) => c.status === "success").length;
   const total = checks.length;
   const count = total ? resolve(msg`${{ passed }} of ${{ total }}`) : undefined;

@@ -4,12 +4,33 @@ import {
   type PullRequestContextMetadata,
   type ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
-import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestDetail,
+  PullRequestLinkedThreadsResult,
+} from "@t3tools/contracts/pullRequest";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 
+import { msg } from "gt-i18n";
+import type { CheckIntent } from "./pullRequestChecks.ts";
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
 
 export type PullRequestAgentTask = "ask" | "explain" | "feedback" | "conflicts" | "watch";
+
+export type PullRequestPromptRequest = PullRequestAgentTask | CheckIntent;
+
+export function checkHelperAction() {
+  return {
+    task: "checks",
+    title: msg("Fix failing checks"),
+    icon: "hammer",
+    disabled: false,
+  } as const;
+}
+
+export function pullRequestMetadata(pr: PullRequestDetail): PullRequestContextMetadata {
+  const { number, title, url, headBranch, baseBranch, state, isDraft } = pr;
+  return { number, title, url, headBranch, baseBranch, state, isDraft };
+}
 
 /** The thread a PR helper continues: the one picked, or the only active linked thread. */
 export function pullRequestAgentThread(
@@ -103,3 +124,13 @@ export function pullRequestComposerContext(
     pullRequest: metadata,
   };
 }
+
+export {
+  buildCheckDraft,
+  checkDraftForThread,
+  checkDraftMessage,
+  mergeCheckPrompt,
+  prepareCheckDraft,
+  type CheckDraft,
+} from "./pullRequestCheckDraft.ts";
+export type PullRequestHelperAction = PullRequestAgentTask | "checks";

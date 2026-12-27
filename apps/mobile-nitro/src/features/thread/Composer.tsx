@@ -558,6 +558,7 @@ const draftLoaders = new Map<
   {
     /** The draft in the editor: the thread's, or that of a queued message being edited. */
     readonly draftKey: string;
+    readonly sending: RefObject<boolean>;
     readonly replace: (text: string, start?: number, end?: number) => void;
     readonly selection: RefObject<Selection | null>;
     readonly editor: RefObject<ComposerEditorHandle | null>;
@@ -576,6 +577,15 @@ function writeDraft(composerKey: string, draftKey: string, text: string) {
 
 function hasQueuedDictationSend(key: string) {
   return globalVoiceSession.getSnapshot().pendingSend?.ownerKey === key;
+}
+
+export function editableThreadDraft(ref: ScopedThreadRef) {
+  const key = draftKeyOf(ref);
+  const loader = draftLoaders.get(key);
+  if (hasQueuedDictationSend(key) || composerDraftKey(ref) !== key || loader?.sending.current)
+    return null;
+  const text = loader?.editor.current?.readDocument()?.text ?? readComposerDraft(key).text;
+  return { key, text, records: composerDraftContext(key, text) };
 }
 
 export function useComposerQuoteLocked(ref: ScopedThreadRef) {
@@ -1913,7 +1923,13 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
+        draftLoaders.set(composerKey, {
+          draftKey,
+          sending: sendInFlightRef,
+          replace: showDraft,
+          selection,
+          editor,
+        });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);

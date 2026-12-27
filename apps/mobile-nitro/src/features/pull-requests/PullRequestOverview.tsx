@@ -1,3 +1,4 @@
+import type { usePullRequestAgent } from "./pullRequestAgent.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -77,6 +78,7 @@ export type Section = "overview" | "artifacts" | "guide" | "activity";
 
 /** What every overview row shares, so the native list's rows stay plain data. */
 export type OverviewContextValue = {
+  readonly agent: ReturnType<typeof usePullRequestAgent>;
   readonly params: PullRequestParams;
   readonly pr: PullRequestDetail | null;
   readonly activity: PullRequestActivity | null;
@@ -288,7 +290,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
 function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
   const m = useMessages();
-  const { expanded, toggleExpanded, action } = useOverview();
+  const { expanded, toggleExpanded, action, agent } = useOverview();
   const { pr } = props;
   const open = expanded.has("checks");
   const checks = pullRequestChecksSummary(pr.checks, m);
@@ -306,6 +308,14 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
       />
       {open ? (
         <View>
+          {agent.checks ? (
+            <CardRow
+              indent
+              title={m(msg("Fix failing checks"))}
+              icon="hammer"
+              onPress={() => void agent.choose("checks")}
+            />
+          ) : null}
           {action.available("approve-workflows") ? (
             <CardRow
               indent
@@ -327,20 +337,30 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
           ) : null}
           {[...shown]
             .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
-            .map((check) => {
+            .map((check, index) => {
+              const intent = agent.checks?.one(check);
               const status = checkStatus(check, m);
               const url = check.url;
               return (
-                <CardRow
-                  key={`${check.name}:${url}`}
-                  indent
-                  title={check.name}
-                  icon={status.icon}
-                  tint={toneColor(theme, status.tone)}
-                  value={status.label}
-                  {...(check.description ? { detail: check.description } : {})}
-                  {...(url ? { onPress: () => openUrl(url) } : {})}
-                />
+                <View key={JSON.stringify([check.name, url, index])}>
+                  <CardRow
+                    indent
+                    title={check.name}
+                    icon={status.icon}
+                    tint={toneColor(theme, status.tone)}
+                    value={status.label}
+                    {...(check.description ? { detail: check.description } : {})}
+                    {...(url ? { onPress: () => openUrl(url) } : {})}
+                  />
+                  {intent ? (
+                    <CardRow
+                      indent
+                      title={m(msg`Fix ${{ name: check.name }}`)}
+                      icon="hammer"
+                      onPress={() => void agent.choose(intent)}
+                    />
+                  ) : null}
+                </View>
               );
             })}
           {shown.length === 0 ? (

@@ -16,7 +16,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCardRow } from "./PullRequestControls";
-import { PullRequestAgentRow } from "./PullRequestAgentRow";
+import { AgentActionRow } from "./PullRequestAgentRow";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -24,7 +24,6 @@ import { allowedPullRequestUpdateMethods } from "@t3tools/client-runtime/pull-re
 import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import {
   checkStatus,
-  isFailingCheck,
   pullRequestBranchSummary,
   pullRequestChecksSummary,
   pullRequestReviewSummary,
@@ -133,6 +132,7 @@ export function PullRequestChecksRow(props: RowProps) {
   }
   const gt = useGT();
   const m = useMessages();
+  const agent = usePullRequestAgentActions(props.params, props.pr);
   const checks = pullRequestChecksSummary(props.pr, m);
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
@@ -155,8 +155,8 @@ export function PullRequestChecksRow(props: RowProps) {
           exiting={PR_ROW_EXIT}
           className="pl-8"
         >
-          {props.pr.state === "open" && props.pr.checks.some(isFailingCheck) ? (
-            <PullRequestAgentRow {...props} task="feedback" title={gt`Fix failing checks`} />
+          {agent.checks ? (
+            <AgentActionRow agent={agent} task="checks" intent={agent.checks.all} />
           ) : null}
           {action.available("approve-workflows") ? (
             <PullRequestCardRow
@@ -187,19 +187,30 @@ export function PullRequestChecksRow(props: RowProps) {
           ) : null}
           {[...props.pr.checks]
             .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
-            .map((check) => {
+            .map((check, index) => {
+              const intent = agent.checks?.one(check);
               const status = checkStatus(check, m);
               const url = check.url;
               return (
-                <PullRequestCardRow
-                  key={`${check.name}:${url}`}
-                  title={check.name}
-                  icon={status.icon}
-                  tint={status.tint}
-                  value={status.label}
-                  detail={check.description ?? undefined}
-                  onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
-                />
+                <View key={JSON.stringify([check.name, url, index])}>
+                  <PullRequestCardRow
+                    title={check.name}
+                    icon={status.icon}
+                    tint={status.tint}
+                    value={status.label}
+                    detail={check.description ?? undefined}
+                    onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
+                  />
+                  {intent ? (
+                    <AgentActionRow
+                      agent={agent}
+                      task="checks"
+                      title={gt`Fix ${{ name: check.name }}`}
+                      intent={intent}
+                      row={String(index)}
+                    />
+                  ) : null}
+                </View>
               );
             })}
           {!props.pr.checks.length ? (

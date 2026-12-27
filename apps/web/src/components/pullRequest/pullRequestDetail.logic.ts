@@ -4,6 +4,7 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
+import { isFailingCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
@@ -383,7 +384,7 @@ export function resolveThreadPanelPullRequestAction(
     return canPerformPullRequestAction(detail, "ready") ? "ready" : null;
   }
   const checks = classifyPullRequestChecks(detail.checks);
-  if (checks === "failing") return "fix";
+  if (checks === "failing") return detail.checks.some(isFailingCheck) ? "fix" : null;
   if (checks === "pending") return null;
   return canPerformPullRequestAction(detail, "merge") ? "merge" : null;
 }
@@ -1166,7 +1167,7 @@ export function buildFixFindingsHandoff(input: {
       return [`${boundedField(comment.author?.login ?? "ghost")}${where}: ${boundedField(body)}`];
     });
   const failingChecks = input.checks
-    .filter((check) => check.status === "failure" || check.status === "cancelled")
+    .filter(isFailingCheck)
     .map((check) =>
       boundedField(check.description ? `${check.name}: ${check.description}` : check.name),
     );
@@ -1228,7 +1229,6 @@ export function buildFixFindingsHandoff(input: {
 
 export type PullRequestFinding =
   | { readonly kind: "thread"; readonly thread: PullRequestReviewThread }
-  | { readonly kind: "check"; readonly check: PullRequestCheck }
   | { readonly kind: "comment"; readonly comment: PullRequestComment };
 
 export function pullRequestFindingKey(finding: PullRequestFinding): string {
@@ -1237,8 +1237,6 @@ export function pullRequestFindingKey(finding: PullRequestFinding): string {
       return `finding:thread:${finding.thread.id}`;
     case "comment":
       return `finding:comment:${finding.comment.id}`;
-    case "check":
-      return `finding:check:${finding.check.name}:${finding.check.url ?? ""}`;
   }
 }
 
@@ -1266,25 +1264,14 @@ export function buildFixFindingHandoff(input: {
       ],
     };
   }
-  if (input.finding.kind === "comment") {
-    const comment = input.finding.comment;
-    const body = readableBody(comment.body) ?? "";
-    const where = comment.path === null ? "" : ` on \`${boundedField(comment.path)}\``;
-    return {
-      prompt: [
-        "Fix the review remark quoted below. It names no line, so find what it refers to before changing anything.",
-        ...preamble,
-        `> ${boundedField(comment.author?.login ?? "ghost")}${where}: ${boundedField(body)}`,
-      ].join("\n"),
-      reviewComments: [pullRequestContextComment(input, [])],
-    };
-  }
-  const check = input.finding.check;
+  const comment = input.finding.comment;
+  const body = readableBody(comment.body) ?? "";
+  const where = comment.path === null ? "" : ` on \`${boundedField(comment.path)}\``;
   return {
     prompt: [
-      "Fix the failing check quoted below. Reproduce it locally first. The name is all the host reported, and the run may fail for a reason the code cannot show.",
+      "Fix the review remark quoted below. It names no line, so find what it refers to before changing anything.",
       ...preamble,
-      `> ${boundedField(check.description ? `${check.name}: ${check.description}` : check.name)}`,
+      `> ${boundedField(comment.author?.login ?? "ghost")}${where}: ${boundedField(body)}`,
     ].join("\n"),
     reviewComments: [pullRequestContextComment(input, [])],
   };

@@ -1,6 +1,15 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { checkDraftChoices, type CheckIntent } from "@t3tools/client-runtime/pull-request-checks";
 import { useAtomValue } from "@effect/atom-react";
 import {
   appendPullRequestAgentPrompt,
+  checkDraftForThread,
+  checkDraftMessage,
+  checkHelperAction,
+  prepareCheckDraft,
+  pullRequestMetadata,
+  type PullRequestHelperAction,
+  type PullRequestPromptRequest,
   pullRequestAgentThread,
   pullRequestComposerContext,
   type PullRequestAgentTask,
@@ -10,6 +19,7 @@ import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
@@ -26,12 +36,29 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { pullRequests } from "../../state/forge.ts";
-import { beginNewChatFromPullRequest } from "../../state/newChat.ts";
-import { addPullRequestContext } from "../../state/reviewComments.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { readDraftAttachments } from "../../state/composerAttachments.ts";
+import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
+import {
+  beginNewChatFromPullRequest,
+  newChatDraftAtom,
+  pullRequestChatDraft,
+} from "../../state/newChat.ts";
+import {
+  addPullRequestContext,
+  readPendingReviewComments,
+  removeReviewComment,
+  reviewCommentsInFlight,
+  waitForReviewCommentsLoaded,
+} from "../../state/reviewComments.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { editableThreadDraft, queueComposerDraft } from "../thread/Composer.tsx";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import { usePullRequestConnected } from "./pullRequestPermissions.ts";
@@ -125,8 +152,39 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   const canAsk = !connected || canOperate;
   const canWatch = capabilities?.threadPullRequestWatch === true;
   const loading = connected && relations.waiting && threads.length === 0;
-  const disabled = pr === null || loading;
-  const actions = pr ? pullRequestAgentActions(pr, canWatch, m) : [];
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const disabled = pr === null || loading || busy;
+  const canRead = useEnvironmentScope(params.environmentId, AuthOrchestrationReadScope);
+  const deniedRead = useEnvironmentScopeDenied(params.environmentId, AuthOrchestrationReadScope);
+  const deniedOperate = useEnvironmentScopeDenied(
+    params.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const deniedCheckout = useEnvironmentScopeDenied(
+    params.environmentId,
+    AuthSourceControlWriteScope,
+  );
+  const canCheck = connected ? canRead && canOperate : !deniedRead && !deniedOperate;
+  const latest = useRef<Parameters<typeof checkDraftForThread>[1]>(null);
+  useLayoutEffect(() => {
+    latest.current = {
+      source: target,
+      pr,
+      threads,
+      canCheck,
+      canCheckout: connected ? canCheckout : !deniedCheckout,
+    };
+    return () => {
+      latest.current = null;
+    };
+  });
+  const checks = pr && canCheck ? checkDraftChoices(pr, target) : null;
+  const checkAction = checkHelperAction();
+  const actions = [
+    ...(pr ? pullRequestAgentActions(pr, canWatch, m) : []),
+    ...(checks ? [{ ...checkAction, title: m(checkAction.title) }] : []),
+  ];
 
   const openThread = (thread: LinkedThread) =>
     navigation.push("Thread", {
@@ -139,6 +197,51 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
             project.environmentId === params.environmentId && project.id === thread.projectId,
         )?.title ?? mNow(msg("Project")),
     });
+
+  const askChecks = async (thread: LinkedThread | undefined, intent: CheckIntent) => {
+    await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+    const current = latest.current;
+    if (!navigation.isFocused() || !current?.pr) return;
+    const ready = checkDraftForThread(intent, current, thread);
+    const fail = (reason: Parameters<typeof checkDraftMessage>[0]) =>
+      alert(mNow(msg("Couldn't open a thread")), mNow(checkDraftMessage(reason)));
+    if (ready.kind === "unavailable") return fail(ready.reason);
+    const draft = thread
+      ? null
+      : pullRequestChatDraft({
+          environmentId: params.environmentId,
+          projectId: params.projectId,
+          pullRequestReference: current.pr.url,
+        });
+    const threadId = thread?.id ?? draft?.threadId;
+    if (!threadId) return;
+    const ref = { environmentId: params.environmentId, threadId };
+    const existing = editableThreadDraft(ref);
+    if (!existing || reviewCommentsInFlight(ref)) return fail("busy");
+    const context = pullRequestComposerContext(pullRequestMetadata(current.pr), randomUUID());
+    const next = prepareCheckDraft({
+      draft: ready,
+      target: [ref.environmentId, ref.threadId],
+      text: existing.text,
+      records: existing.records,
+      context,
+      pending: readPendingReviewComments(ref),
+      reserved: readDraftAttachments(existing.key).length,
+    });
+    if (!next || (next.addContext && !addPullRequestContext(ref, context)))
+      return fail("over-limit");
+    try {
+      queueComposerDraft(ref, next.text, "append");
+    } catch (error) {
+      if (next.addContext) removeReviewComment(ref, context.contextId);
+      throw error;
+    }
+    next.remember();
+    if (draft) {
+      appAtomRegistry.set(newChatDraftAtom, draft);
+      navigation.push("NewChat");
+    } else if (thread) openThread(thread);
+  };
 
   const ask = (thread: LinkedThread | undefined, task: PullRequestAgentTask) => {
     if (pr === null || !canAsk) return;
@@ -163,18 +266,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
             }).threadId,
           }
         : { environmentId: params.environmentId, threadId: thread.id };
-    const context = pullRequestComposerContext(
-      {
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        headBranch: pr.headBranch,
-        baseBranch: pr.baseBranch,
-        state: pr.state,
-        isDraft: pr.isDraft,
-      },
-      randomUUID(),
-    );
+    const context = pullRequestComposerContext(pullRequestMetadata(pr), randomUUID());
     if (!addPullRequestContext(ref, context)) {
       alert(
         mNow(msg("Couldn't open a thread")),
@@ -189,10 +281,11 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   };
 
   /** Runs `task` in the picked thread (`"new"` for a new one), or the only one there is. */
-  const start = (task: PullRequestAgentTask, threadId?: string) => {
+  const start = (task: PullRequestPromptRequest, threadId?: string) => {
     if (disabled) return;
     const thread = pullRequestAgentThread(threads, threadId);
     if (threadId && threadId !== "new" && !thread) return;
+    if (typeof task !== "string") return askChecks(thread, task);
     if (task === "ask" && thread && (!canAsk || thread.archivedAt)) {
       openThread(thread);
       return;
@@ -205,11 +298,10 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
     threads.length > 1 || threads.some((thread) => thread.settled || thread.archivedAt);
 
   /** Asks which thread to run `task` in when there is a choice, as apps/mobile's submenu does. */
-  const choose = async (task: PullRequestAgentTask) => {
+  const pick = async (task: PullRequestPromptRequest) => {
     if (disabled) return;
     if (!chooseThread) {
-      start(task);
-      return;
+      return start(task);
     }
     const options = [
       ...(canAsk ? [{ id: "new", title: mNow(msg("Start a new thread")) }] : []),
@@ -232,8 +324,23 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       options.map((option) => ({ title: option.title, selected: false })),
     );
     const picked = options[index];
-    if (picked) start(task, picked.id);
+    if (picked) return start(task, picked.id);
   };
 
-  return { threads, canAsk, canWatch, disabled, actions, chooseThread, start, choose, openThread };
+  const choose = async (action: PullRequestHelperAction | CheckIntent) => {
+    if (disabled || pending.current) return;
+    const task = action === "checks" ? checks?.all : action;
+    if (!task) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await pick(task);
+    } catch {
+      alert(mNow(msg("Couldn't open a thread")), mNow(msg("Try again.")));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  return { threads, canAsk, canWatch, disabled, actions, checks, chooseThread, choose, openThread };
 }

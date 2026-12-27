@@ -1,3 +1,4 @@
+import type { CheckIntent, checkDraftChoices } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
@@ -565,6 +566,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixFindingLabel: requestedFixFindingLabel,
   fixCheckLabel: requestedFixCheckLabel,
   onFixFinding,
+  onFixChecks,
+  checkChoices,
   onAddToChat,
   onOpenFile,
   onRefresh,
@@ -587,6 +590,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixFindingLabel?: string;
   fixCheckLabel?: string;
   onFixFinding?: (finding: PullRequestFinding) => void;
+  onFixChecks?: (intent: CheckIntent) => void;
+  checkChoices?: NonNullable<ReturnType<typeof checkDraftChoices>>;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
   /** Absent where the host serves no diff, so there is no Code tab to open. */
@@ -1201,6 +1206,19 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         openKey={`${viewKey}:checks`}
         title={gt({ context: "CI checks section" })`Checks`}
         name="checks"
+        actions={
+          onFixChecks && checkChoices && !checksStale ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={pendingFinding != null}
+              onClick={() => onFixChecks(checkChoices.all)}
+            >
+              <HammerIcon className="size-3" />
+              {pendingFinding === "checks" ? gt`Preparing...` : gt`Fix failing checks`}
+            </Button>
+          ) : null
+        }
         defaultOpen={false}
         revealCount={checksReveals}
       >
@@ -1223,8 +1241,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               check,
               index,
             ) => /* oxlint-disable react/no-array-index-key -- Check names and URLs can repeat; these status rows have no local state. */ {
-                const finding = { kind: "check", check } as const;
-                const failing = check.status === "failure" || check.status === "cancelled";
+                const intent = checkChoices?.one(check);
                 return (
                   <div
                     key={`${index}:${check.name}:${check.url ?? ""}`}
@@ -1245,18 +1262,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                         {pullRequestCheckStatusLabel(check, resolve)}
                       </span>
                     </button>
-                    {onFixFinding && failing ? (
+                    {onFixChecks && intent ? (
                       <Button
                         size="xs"
                         variant="ghost"
                         className="shrink-0"
                         disabled={pendingFinding !== null && pendingFinding !== undefined}
-                        onClick={() => onFixFinding(finding)}
+                        onClick={() => onFixChecks(intent)}
+                        aria-label={gt`Fix ${{ name: check.name }}`}
                       >
                         <HammerIcon className="size-3" />
-                        {pendingFinding === pullRequestFindingKey(finding)
-                          ? gt`Preparing...`
-                          : fixCheckLabel}
+                        {fixCheckLabel}
                       </Button>
                     ) : null}
                   </div>

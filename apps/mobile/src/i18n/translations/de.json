@@ -1003,6 +1003,7 @@
       { "cr": "Workflows dieser Änderungsanfrage ausführen lassen? Prüfe zuerst die Workflow-Änderungen.", "mr": "Workflows dieses Merge Requests ausführen lassen? Prüfe zuerst die Workflow-Änderungen.", "other": "Workflows dieses Pull Requests ausführen lassen? Prüfe zuerst die Workflow-Änderungen." }
     ]
   ],
+  "3d758e22f48eabb7": [["name"], " beheben"],
   "1cd4c16e8e43c2d2": "Keine Checks gemeldet.",
   "45694dc925ebd69f": "Checks beim Anbieter öffnen",
   "1181fa7e29e65192": "Unbekannter Reviewer",
@@ -3368,6 +3369,10 @@
   "8eacea665a81477b": "Nicht eingerichtet",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " erfordert eine Anmeldung"], "other": [["count"], " erfordern eine Anmeldung"] }]],
   "fe670bac1732e300": ["Diese Sitzung kann Anbieter anzeigen, aber ihre Einstellungen hier nicht ändern: ", ["environments"]],
+  "0d854d9398eb54cb": "Dieser Check kann nicht eindeutig identifiziert werden. Aktualisiere die Checks oder wähle alle fehlgeschlagenen Checks aus.",
+  "bb4c10017aa836eb": "Schließe zuerst das Bearbeiten oder Senden der aktuellen Nachricht ab.",
+  "eb87e4dce3f2993f": "Die CI-Aufgabe passt nicht in diesen Entwurf. Entferne etwas Text oder Kontext und versuche es erneut.",
+  "24de2a67fefaaa3e": "Die Checks oder das Ziel haben sich geändert. Aktualisiere und versuche es erneut.",
   "59f4536684883ae6": ["Kein Projekt in dieser Umgebung kann ", ["host"], "/", ["repository"], " lesen."],
   "932382623564401f": "Füge die vollständige Pull-Request-URL ein. Dieser Thread hat kein Repository, in dem die Nummer aufgelöst werden kann.",
   "5bff70a6466d1937": ["Füge eine vollständige URL ein. Für den Host dieses Projekts ist kein ", ["changeRequest"], "-URL-Format bekannt."],
