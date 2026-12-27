@@ -36,6 +36,22 @@ export const isSelfHostedCloudAuth = Boolean(
   resolvedRelayUrl && (process.env.T3CODE_SELF_HOSTED_AUTH === "1" || !resolvedClerkPublishableKey),
 );
 
+export function resolveSelfHostedReleaseFeedUrl(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const explicit = env.T3CODE_DESKTOP_UPDATE_URL?.trim().replace(/\/+$/u, "") ?? "";
+  if (explicit.length > 0) return explicit;
+  const relayUrl = normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl;
+  const clerkKey = env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey;
+  const selfHosted = Boolean(
+    relayUrl &&
+    (env.T3CODE_SELF_HOSTED_AUTH === "1" ||
+      env.T3CODE_SELF_HOSTED_AUTH?.toLowerCase() === "true" ||
+      !clerkKey),
+  );
+  return selfHosted ? `${relayUrl}/releases` : null;
+}
+
 export const hasCloudPublicConfig = Boolean(
   resolvedRelayUrl &&
   (isSelfHostedCloudAuth || (resolvedClerkPublishableKey && resolvedClerkCliOAuthClientId)),

@@ -384,8 +384,12 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       onPress={() => {
                         if (disabled) return;
                         const fromVersion = config.environment.serverVersion;
+                        const platform = config.environment.platform;
                         void run("check", async () => {
-                          const exit = await checkRelease(async () => fromVersion);
+                          const exit = await checkRelease(async () => ({
+                            serverVersion: fromVersion,
+                            platform,
+                          }));
                           // `run` owns the error message, so a failed lookup rethrows to it.
                           if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
                         });

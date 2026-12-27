@@ -161,11 +161,15 @@ Read the matching doc before changing code in that area; code review enforces th
 
 ## Self-Hosted Fork Build & Release Publishing
 
-This fork ships the self-hosted Nitro Android client (`apps/mobile-nitro`) and publishes public download artifacts to the Aliyun relay host (`ssh ali`, public origin `http://47.100.0.130`).
+This fork ships the self-hosted Desktop (`apps/desktop`) and Nitro Android (`apps/mobile-nitro`) clients and publishes download artifacts to the Aliyun relay host (`ssh ali`, public origin `http://47.100.0.130`).
 
+- **Upstream sync & version alignment:**
+  1. Before cutting a self-hosted release, sync `upstream/main` (`git fetch upstream main && git merge upstream/main`) so the fork tracks upstream fixes and major/minor/patch version bumps.
+  2. Nightly version numbers follow upstream's `.github/scripts/release-version.cjs` rule: preview the **next patch** after `apps/desktop/package.json` (`0.1.18` in `package.json` → `0.1.19-nightly.<YYYYMMDD>.<seq>`, advancing automatically whenever upstream bumps `apps/desktop/package.json`). Use `node scripts/self-hosted-version.ts --current-version <prevVersion> --current-code <prevCode>` (reading previous values from `ali:/var/www/t3-releases/android-nightly.json` / `nightly-mac.yml`) so Desktop and Android share the exact same `versionName`.
+  3. All update checks (desktop auto-updater, web/desktop fleet update checks, server/CLI updates, `apps/mobile-nitro`, and `apps/mobile`) query the self-hosted relay's `/releases/` feed when self-hosted auth is enabled—never upstream GitHub or public npm.
 - **Target Android client:** Android APK work defaults to `apps/mobile-nitro` unless explicitly asked to change `apps/mobile`.
 - **Self-hosted release APK build (`arm64-v8a`):**
-  1. Read the current `versionCode` and `versionName` from `ali:/var/www/t3-releases/android-nightly.json` and increment both (e.g. `2026122632` → `2026122633`, `0.1.18-nightly.20261226.23832` → `0.1.18-nightly.20261226.23833`).
+  1. Compute the next `versionCode` and upstream-aligned `versionName` via `node scripts/self-hosted-version.ts --current-version <prevVersion> --current-code <prevCode>` from `ali:/var/www/t3-releases/android-nightly.json` (e.g. `2026122712` → `2026122713`, `0.1.18-nightly.20261227.23901` → `0.1.19-nightly.20261227.23902`).
   2. Prepare native modules if needed (`cd apps/mobile-nitro && npx nitro-ui prepare`), then build:
      ```bash
      cd apps/mobile-nitro/android && \

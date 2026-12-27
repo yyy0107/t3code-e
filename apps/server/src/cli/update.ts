@@ -53,6 +53,7 @@ import {
 import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
+import { resolveSelfHostedReleaseFeedUrl } from "../cloud/hasCloudPublicConfig.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -475,7 +476,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const httpClient = yield* HttpClient.HttpClient;
   const service = yield* BootService.BootService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
-  const mirror = managedUpdateMirror(policy.document);
+  const selfHostedFeedUrl = resolveSelfHostedReleaseFeedUrl(environment);
+  const mirror =
+    managedUpdateMirror(policy.document) ??
+    (selfHostedFeedUrl === null
+      ? undefined
+      : { organization: "Self-hosted", feedUrl: selfHostedFeedUrl });
   const githubToken = resolveGithubToken(input.githubToken, environment);
 
   const currentVersion = packageJson.version;

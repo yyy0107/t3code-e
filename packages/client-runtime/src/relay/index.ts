@@ -8,3 +8,4 @@ export * from "./hostRequestNotice.ts";
 export * from "./failureReason.ts";
 export * from "./environmentHealth.ts";
 export * from "./selfHostedAuth.ts";
+export * from "./selfHostedRelease.ts";

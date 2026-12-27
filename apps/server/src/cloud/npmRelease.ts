@@ -3,7 +3,14 @@ import {
   ServerNpmReleaseInput,
   type ServerNpmRelease,
 } from "@t3tools/contracts/server";
-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  npmReleaseDatabaseMigration,
+  releaseAssetUrl,
+  updateFeedFileName,
+} from "@t3tools/shared/cliRelease";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -17,6 +24,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { resolveSelfHostedReleaseFeedUrl } from "./hasCloudPublicConfig.ts";
+
+const FEED_VERSION_PATTERN = /^\s*version\s*:\s*['"]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)['"]?\s*$/m;
 
 const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/));
 const Manifest = Schema.Struct({ version: Version, t3code: Schema.optionalKey(Schema.Unknown) });
@@ -59,6 +69,43 @@ function toRelease(spec: string, json: string) {
 export const make = Effect.fn("NpmRelease.make")(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const http = yield* HttpClient.HttpClient;
+  const environment = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const arch = yield* HostProcess.Architecture;
+  const selfHostedFeedUrl = resolveSelfHostedReleaseFeedUrl(environment);
+  const lookupSelfHosted = Effect.fn("NpmRelease.lookupSelfHosted")(function* (
+    feedUrl: string,
+    spec: string,
+  ) {
+    const channel: "latest" | "nightly" =
+      spec === "nightly" ? "nightly" : spec === "latest" ? "latest" : desktopUpdateChannelOf(spec);
+    const expectedChannel = channel === "nightly" ? "nightly" : "stable";
+    const fileName = updateFeedFileName(channel, platform, arch);
+    const url = releaseAssetUrl(feedUrl, fileName);
+    const unreachable = new ServerNpmReleaseError({
+      reason: "Could not read release metadata from the self-hosted release feed.",
+    });
+    const body = yield* Effect.gen(function* () {
+      const response = yield* http.get(url);
+      if (response.status === 404) return Option.none<string>();
+      if (response.status < 200 || response.status >= 300) return yield* unreachable;
+      return Option.some(yield* response.text);
+    }).pipe(
+      Effect.timeout(Duration.seconds(15)),
+      Effect.mapError(() => unreachable),
+    );
+    if (Option.isNone(body)) return null;
+    const version = FEED_VERSION_PATTERN.exec(body.value)?.[1]?.trim();
+    if (!version || cliReleaseChannelOf(version) !== expectedChannel) {
+      return yield* new ServerNpmReleaseError({
+        reason: "Self-hosted release feed returned invalid release metadata.",
+      });
+    }
+    if (spec !== "latest" && spec !== "nightly" && version !== spec) {
+      return null;
+    }
+    return { version } satisfies ServerNpmRelease;
+  });
   const lookupPublic = Effect.fn("NpmRelease.lookupPublic")(function* (spec: string) {
     const unreachable = new ServerNpmReleaseError({
       reason: "npm is not installed and the public npm registry could not be reached.",
@@ -78,6 +125,9 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const npmPermits = yield* Semaphore.make(2);
   const cache = yield* Cache.makeWith(
     Effect.fn("NpmRelease.lookup")(function* (spec: string) {
+      if (selfHostedFeedUrl !== null) {
+        return yield* lookupSelfHosted(selfHostedFeedUrl, spec);
+      }
       // Without npm there is no configured registry to honor, so use the public one.
       const npmPath = yield* resolveCommandPath("npm");
       if (npmPath === null) return yield* lookupPublic(spec);

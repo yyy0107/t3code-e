@@ -1,3 +1,4 @@
+import { fetchSelfHostedReleaseVersion } from "@t3tools/client-runtime/relay";
 import { type ServerConfig, ServerNpmReleaseError } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -6,6 +7,8 @@ import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-react";
 
+import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "../cloud/publicConfig";
+import { selfHostedAuthController } from "../cloud/selfHostedAuth";
 import type { MessageResolver } from "../i18n/messages";
 
 import { environmentSummaries } from "./presentation";
@@ -53,6 +56,38 @@ export const npmReleaseAtom = Atom.family((spec: string) =>
       candidates.find(
         (id) => unsupportedLookup(get(serverEnvironment.configValueAtom(id))) === null,
       ) ?? candidates[0];
+    if (hasSelfHostedCloudConfig()) {
+      const relayUrl = resolveCloudPublicConfig().relayUrl;
+      if (relayUrl) {
+        const platform =
+          environmentId === undefined
+            ? undefined
+            : get(serverEnvironment.configValueAtom(environmentId))?.environment.platform;
+        const channel = spec === "nightly" || spec.includes("-nightly.") ? "nightly" : "latest";
+        return Effect.tryPromise({
+          try: async (signal) => {
+            const accessToken = await selfHostedAuthController.readAccessToken().catch(() => null);
+            const version = await fetchSelfHostedReleaseVersion({
+              relayUrl,
+              channel,
+              platform,
+              accessToken,
+              signal,
+            });
+            if (version === null) return null;
+            if (spec !== "latest" && spec !== "nightly" && version !== spec) return null;
+            return { version, databaseMigration: undefined };
+          },
+          catch: (cause) =>
+            new ServerNpmReleaseError({
+              reason:
+                cause instanceof Error
+                  ? cause.message
+                  : "Could not check self-hosted releases. Check the relay connection and sign-in state.",
+            }),
+        });
+      }
+    }
     if (environmentId === undefined) {
       return Effect.fail(
         new ServerNpmReleaseError({ reason: msg("Connect to a server to check releases.") }),

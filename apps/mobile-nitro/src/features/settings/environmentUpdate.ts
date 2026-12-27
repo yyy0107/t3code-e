@@ -1,3 +1,8 @@
+import {
+  findSelfHostedEnvironmentUpdate,
+  SelfHostedReleaseLookupError,
+  type SelfHostedEnvironmentPlatform,
+} from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   CLI_RELEASES_PAGE_URL,
@@ -10,9 +15,18 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
+import { getActiveRelayUrl, IS_SELF_HOSTED_AUTH } from "../../cloud/config.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
+import { readSelfHostedAccessToken } from "../../state/cloud.ts";
 import { newerRelease, Release, releasesFromFeed } from "./environmentUpdate.logic.ts";
+
+const isSelfHostedReleaseLookupError = Schema.is(SelfHostedReleaseLookupError);
+
+export interface CheckEnvironmentUpdateInput {
+  readonly currentVersion: string;
+  readonly platform?: SelfHostedEnvironmentPlatform | undefined;
+}
 
 export class ReleaseNotFoundError extends Schema.TaggedError<ReleaseNotFoundError>()(
   "ReleaseNotFoundError",
@@ -31,10 +45,36 @@ const get = (url: string, accept: string) =>
 /**
  * The RN app's release lookup: public release pages first, which avoid the anonymous API quota
  * shared by devices on one network, then the API index when the feed holds no release on the channel.
+ * Self-hosted builds query the configured self-hosted relay release feed instead of upstream GitHub.
  */
 const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(function* (
-  currentVersion: string,
+  input: CheckEnvironmentUpdateInput,
 ) {
+  const { currentVersion, platform } = input;
+  if (IS_SELF_HOSTED_AUTH) {
+    return yield* Effect.tryPromise({
+      try: async (signal) => {
+        const accessToken = await readSelfHostedAccessToken();
+        return findSelfHostedEnvironmentUpdate({
+          relayUrl: getActiveRelayUrl(),
+          currentVersion,
+          platform,
+          accessToken,
+          signal,
+        });
+      },
+      catch: (cause) =>
+        isSelfHostedReleaseLookupError(cause)
+          ? cause
+          : new SelfHostedReleaseLookupError({
+              reason:
+                cause instanceof Error
+                  ? cause.message
+                  : "Could not check self-hosted releases. Try again.",
+              cause,
+            }),
+    });
+  }
   const stable = cliReleaseChannelOf(currentVersion) === "stable";
   const first = stable
     ? [
@@ -63,7 +103,11 @@ const findEnvironmentUpdate = Effect.fn("NitroSettings.findEnvironmentUpdate")(f
 
 export const checkEnvironmentUpdate = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:settings:check-environment-update",
-  concurrency: { mode: "singleFlight", key: (version: string) => version },
-  execute: (currentVersion: string) =>
-    findEnvironmentUpdate(currentVersion).pipe(Effect.timeout("20 seconds")),
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: CheckEnvironmentUpdateInput) =>
+      `${input.currentVersion}:${input.platform?.os ?? "unknown"}:${input.platform?.arch ?? "other"}`,
+  },
+  execute: (input: CheckEnvironmentUpdateInput) =>
+    findEnvironmentUpdate(input).pipe(Effect.timeout("20 seconds")),
 });

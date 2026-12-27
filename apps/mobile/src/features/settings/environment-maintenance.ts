@@ -1,4 +1,8 @@
 import {
+  findSelfHostedEnvironmentUpdate,
+  type SelfHostedEnvironmentPlatform,
+} from "@t3tools/client-runtime/relay";
+import {
   AuthEnvironmentMaintainScope,
   sessionGrantsScope,
   type AuthSessionState,
@@ -14,6 +18,11 @@ import {
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { getMessages, msg } from "gt-react-native";
 import * as Schema from "effect/Schema";
+
+export interface SelfHostedEnvironmentUpdateSource {
+  readonly relayUrl: string;
+  readonly readAccessToken?: (() => Promise<string | null>) | undefined;
+}
 
 export function canMaintainEnvironment(session: AuthSessionState | null, connected: boolean) {
   return (
@@ -66,7 +75,25 @@ async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
   return response;
 }
 
-export async function findEnvironmentUpdate(currentVersion: string, signal: AbortSignal) {
+export async function findEnvironmentUpdate(
+  currentVersion: string,
+  signal: AbortSignal,
+  options?: {
+    readonly platform?: SelfHostedEnvironmentPlatform | undefined;
+    readonly selfHosted?: SelfHostedEnvironmentUpdateSource | null | undefined;
+  },
+) {
+  const selfHosted = options?.selfHosted;
+  if (selfHosted && selfHosted.relayUrl.trim().length > 0) {
+    const accessToken = (await selfHosted.readAccessToken?.().catch(() => null)) ?? null;
+    return findSelfHostedEnvironmentUpdate({
+      relayUrl: selfHosted.relayUrl,
+      currentVersion,
+      platform: options?.platform,
+      accessToken,
+      signal,
+    });
+  }
   const channel = cliReleaseChannelOf(currentVersion);
   // Public release pages avoid the anonymous API quota shared by devices on the same network.
   const response = await fetchReleases(

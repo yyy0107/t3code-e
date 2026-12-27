@@ -1,0 +1,215 @@
+import type {
+  ExecutionEnvironmentPlatformArch,
+  ExecutionEnvironmentPlatformOs,
+} from "@t3tools/contracts/environment";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  updateFeedFileName,
+  type CliReleaseChannel,
+} from "@t3tools/shared/cliRelease";
+import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+
+export interface SelfHostedEnvironmentPlatform {
+  readonly os?: ExecutionEnvironmentPlatformOs | undefined;
+  readonly arch?: ExecutionEnvironmentPlatformArch | undefined;
+}
+
+const FEED_VERSION_PATTERN = /^\s*version\s*:\s*['"]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)['"]?\s*$/m;
+
+export class SelfHostedReleaseLookupError extends Schema.TaggedError<SelfHostedReleaseLookupError>()(
+  "SelfHostedReleaseLookupError",
+  {
+    reason: Schema.String,
+    status: Schema.optional(Schema.Number),
+    authRequired: Schema.optional(Schema.Boolean),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export function selfHostedReleaseFeedFiles(
+  channel: "latest" | "nightly",
+  platform?: SelfHostedEnvironmentPlatform,
+): ReadonlyArray<string> {
+  if (platform?.os === "darwin") {
+    return [updateFeedFileName(channel, "darwin", platform.arch === "x64" ? "x64" : "arm64")];
+  }
+  if (platform?.os === "windows") {
+    return [updateFeedFileName(channel, "win32", platform.arch === "arm64" ? "arm64" : "x64")];
+  }
+  if (platform?.os === "linux") {
+    const primary = updateFeedFileName(
+      channel,
+      "linux",
+      platform.arch === "arm64" ? "arm64" : "x64",
+    );
+    const fallback = updateFeedFileName(
+      channel,
+      "linux",
+      platform.arch === "arm64" ? "x64" : "arm64",
+    );
+    return primary === fallback ? [primary] : [primary, fallback];
+  }
+  return [
+    `${channel}-mac.yml`,
+    `${channel}.yml`,
+    `${channel}-linux.yml`,
+    `${channel}-linux-arm64.yml`,
+  ];
+}
+
+export function parseSelfHostedFeedVersion(
+  yamlText: string,
+  expectedChannel: CliReleaseChannel,
+): string | null {
+  const version = FEED_VERSION_PATTERN.exec(yamlText)?.[1]?.trim();
+  if (!version) return null;
+  if (cliReleaseChannelOf(version) !== expectedChannel) return null;
+  return version;
+}
+
+function normalizeReleaseFeedBaseUrl(relayOrFeedUrl: string): string | null {
+  const trimmed = relayOrFeedUrl.trim().replace(/\/+$/u, "");
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    const cleanPath = parsed.pathname.replace(/\/+$/u, "");
+    parsed.pathname = cleanPath.endsWith("/releases") ? cleanPath : `${cleanPath}/releases`;
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString().replace(/\/+$/u, "");
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSelfHostedReleaseVersion(input: {
+  readonly relayUrl: string;
+  readonly channel: "latest" | "nightly";
+  readonly platform?: SelfHostedEnvironmentPlatform | undefined;
+  readonly accessToken?: string | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}): Promise<string | null> {
+  const feedBaseUrl = normalizeReleaseFeedBaseUrl(input.relayUrl);
+  if (feedBaseUrl === null) {
+    throw new SelfHostedReleaseLookupError({
+      reason: "Self-hosted relay URL is not configured.",
+    });
+  }
+  const expectedChannel: CliReleaseChannel = input.channel === "nightly" ? "nightly" : "stable";
+  const candidates = selfHostedReleaseFeedFiles(input.channel, input.platform);
+  const token = input.accessToken?.trim() ?? "";
+  const headers: Record<string, string> = {
+    Accept: "text/yaml, text/plain, */*",
+    "Cache-Control": "no-store",
+  };
+  if (token.length > 0) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const fetchFn = input.fetchImpl ?? fetch;
+  let bestVersion: string | null = null;
+  let sawUnauthorized = false;
+  let lastErrorStatus: number | undefined;
+  let lastNetworkError: unknown;
+
+  for (const fileName of candidates) {
+    const cacheBust = DateTime.toEpochMillis(DateTime.nowUnsafe());
+    const url = `${feedBaseUrl}/${encodeURIComponent(fileName)}?t=${cacheBust}`;
+    let response: Response;
+    try {
+      response = await fetchFn(url, {
+        cache: "no-store",
+        headers,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    } catch (cause) {
+      if (input.signal?.aborted) throw cause;
+      lastNetworkError = cause;
+      continue;
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      sawUnauthorized = true;
+      lastErrorStatus = response.status;
+      continue;
+    }
+    if (response.status === 404) {
+      continue;
+    }
+    if (!response.ok) {
+      lastErrorStatus = response.status;
+      continue;
+    }
+
+    const body = await response.text();
+    const version = parseSelfHostedFeedVersion(body, expectedChannel);
+    if (version !== null) {
+      if (bestVersion === null || compareSemverVersions(version, bestVersion) > 0) {
+        bestVersion = version;
+      }
+      // When the exact platform is known, the first matching feed is authoritative.
+      if (input.platform?.os && input.platform.os !== "unknown") {
+        return bestVersion;
+      }
+    }
+  }
+
+  if (bestVersion !== null) {
+    return bestVersion;
+  }
+  if (sawUnauthorized) {
+    throw new SelfHostedReleaseLookupError({
+      reason: "Sign in to your self-hosted relay to check for updates.",
+      ...(lastErrorStatus === undefined ? {} : { status: lastErrorStatus }),
+      authRequired: true,
+    });
+  }
+  if (lastErrorStatus !== undefined) {
+    throw new SelfHostedReleaseLookupError({
+      reason: `Could not check self-hosted releases (${lastErrorStatus}). Try again.`,
+      status: lastErrorStatus,
+    });
+  }
+  if (lastNetworkError !== undefined) {
+    throw new SelfHostedReleaseLookupError({
+      reason: "Could not reach the self-hosted release server. Try again.",
+      cause: lastNetworkError,
+    });
+  }
+  return null;
+}
+
+export async function findSelfHostedEnvironmentUpdate(input: {
+  readonly relayUrl: string;
+  readonly currentVersion: string;
+  readonly platform?: SelfHostedEnvironmentPlatform | undefined;
+  readonly accessToken?: string | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}): Promise<string | null> {
+  const channel = desktopUpdateChannelOf(input.currentVersion);
+  const latest = await fetchSelfHostedReleaseVersion({
+    relayUrl: input.relayUrl,
+    channel,
+    platform: input.platform,
+    accessToken: input.accessToken,
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
+  });
+  if (latest === null) {
+    const channelLabel = channel === "nightly" ? "nightly" : "stable";
+    throw new SelfHostedReleaseLookupError({
+      reason: `No self-hosted ${channelLabel} release was found on the relay.`,
+    });
+  }
+  return compareSemverVersions(latest, input.currentVersion) > 0 ? latest : null;
+}

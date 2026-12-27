@@ -177,3 +177,46 @@ it.effect.each(["--registry=https://example.com"])(
       expect(Result.isFailure(yield* service.get({ spec }).pipe(Effect.result))).toBe(true);
     }),
 );
+
+it.effect(
+  "reads the self-hosted release feed instead of npm when self-hosted auth is configured",
+  () =>
+    Effect.gen(function* () {
+      const urls: string[] = [];
+      const selfHostedHttp = HttpClient.make((request) => {
+        urls.push(request.url);
+        if (request.url.endsWith("/releases/nightly-mac.yml")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response("version: 0.1.19-nightly.20261227.23902\n", { status: 200 }),
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+        );
+      });
+      const service = yield* NpmRelease.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: () => Effect.die("self-hosted lookup must not spawn npm"),
+        }),
+        Effect.provideService(HttpClient.HttpClient, selfHostedHttp),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Architecture, "arm64"),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_SELF_HOSTED_AUTH: "1",
+          T3CODE_RELAY_URL: "http://47.100.0.130",
+        }),
+      );
+
+      expect(yield* service.get({ spec: "nightly" })).toEqual({
+        version: "0.1.19-nightly.20261227.23902",
+      });
+      expect(yield* service.get({ spec: "latest" })).toBeNull();
+      expect(urls).toEqual([
+        "http://47.100.0.130/releases/nightly-mac.yml",
+        "http://47.100.0.130/releases/latest-mac.yml",
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

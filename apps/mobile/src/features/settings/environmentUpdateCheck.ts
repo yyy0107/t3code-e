@@ -4,6 +4,7 @@ import {
   messageFromError,
   translatableMessage,
 } from "@t3tools/client-runtime/errors";
+import type { SelfHostedEnvironmentPlatform } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,7 +13,14 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, msg } from "gt-react-native";
 
+import { hasSelfHostedCloudConfig, resolveCloudPublicConfig } from "../cloud/publicConfig";
+import { selfHostedAuthController } from "../cloud/selfHostedAuth";
 import { findEnvironmentUpdate } from "./environment-maintenance";
+
+export interface EnvironmentReleaseCheckTarget {
+  readonly serverVersion: string;
+  readonly platform?: SelfHostedEnvironmentPlatform | undefined;
+}
 
 export interface EnvironmentReleaseCheck {
   readonly fromVersion: string;
@@ -43,11 +51,25 @@ const asError = (cause: unknown) =>
  * reports through a separate description request.
  */
 export const environmentReleaseCheckAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.fn((readServerVersion: () => Promise<string>) =>
+  Atom.fn((readTarget: () => Promise<string | EnvironmentReleaseCheckTarget>) =>
     Effect.gen(function* () {
-      const fromVersion = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });
+      const target = yield* Effect.tryPromise({ try: readTarget, catch: asError });
+      const fromVersion = typeof target === "string" ? target : target.serverVersion;
+      const platform = typeof target === "string" ? undefined : target.platform;
+      const selfHostedRelayUrl = hasSelfHostedCloudConfig()
+        ? resolveCloudPublicConfig().relay.url
+        : null;
       const targetVersion = yield* Effect.tryPromise({
-        try: (signal) => findEnvironmentUpdate(fromVersion, signal),
+        try: (signal) =>
+          findEnvironmentUpdate(fromVersion, signal, {
+            platform,
+            selfHosted: selfHostedRelayUrl
+              ? {
+                  relayUrl: selfHostedRelayUrl,
+                  readAccessToken: () => selfHostedAuthController.readAccessToken(),
+                }
+              : null,
+          }),
         catch: asError,
       }).pipe(
         Effect.timeoutOrElse({
