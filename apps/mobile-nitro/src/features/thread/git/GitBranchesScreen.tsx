@@ -198,7 +198,8 @@ export function GitBranchesScreen() {
         )}
         {/* One List cell per branch so long branch lists stay virtualized on scroll. */}
         {branches.map((branch, index) => {
-          const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
+          const elsewhere =
+            !branch.current && branch.worktreePath !== null && branch.worktreePath !== cwd;
           const first = index === 0;
           const last = index === branches.length - 1;
           return (
