@@ -51,16 +51,17 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   fun fileHeaderChevronRect(top: Int, bottom: Int, style: DiffStyle): RectF {
     val centerY = (top + bottom) / 2f
     val left = style.fileHeaderHorizontalPaddingPx
-    return RectF(left, centerY - 10f * density, left + 20f * density, centerY + 10f * density)
+    return RectF(left, centerY - 8f * density, left + 16f * density, centerY + 8f * density)
   }
 
   fun fileHeaderIconRect(top: Int, bottom: Int, style: DiffStyle): RectF {
     val chevron = fileHeaderChevronRect(top, bottom, style)
+    val centerY = (top + bottom) / 2f
     return RectF(
-      chevron.right + 8f * density,
-      chevron.top,
-      chevron.right + 28f * density,
-      chevron.bottom,
+      chevron.right + 6f * density,
+      centerY - 9f * density,
+      chevron.right + 24f * density,
+      centerY + 9f * density,
     )
   }
 
@@ -68,10 +69,10 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     val centerY = (top + bottom) / 2f
     val right = width - style.fileHeaderHorizontalPaddingPx
     return RectF(
-      right - 20f * density,
-      centerY - 10f * density,
+      right - 18f * density,
+      centerY - 9f * density,
       right,
-      centerY + 10f * density,
+      centerY + 9f * density,
     )
   }
 
@@ -87,66 +88,89 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     collapsed: Boolean,
   ) {
     borderPaint.style = Paint.Style.STROKE
-    borderPaint.color = color
-    borderPaint.strokeWidth = 2f * density
+    borderPaint.color = withAlpha(color, 204)
+    borderPaint.strokeWidth = 1.6f * density
     borderPaint.strokeCap = Paint.Cap.ROUND
     borderPaint.strokeJoin = Paint.Join.ROUND
     val path = Path()
     if (collapsed) {
-      path.moveTo(rect.left + rect.width() * 0.4f, rect.top + rect.height() * 0.28f)
-      path.lineTo(rect.left + rect.width() * 0.6f, rect.centerY())
-      path.lineTo(rect.left + rect.width() * 0.4f, rect.bottom - rect.height() * 0.28f)
+      path.moveTo(rect.left + rect.width() * 0.36f, rect.top + rect.height() * 0.26f)
+      path.lineTo(rect.left + rect.width() * 0.64f, rect.centerY())
+      path.lineTo(rect.left + rect.width() * 0.36f, rect.bottom - rect.height() * 0.26f)
     } else {
-      path.moveTo(rect.left + rect.width() * 0.28f, rect.top + rect.height() * 0.42f)
-      path.lineTo(rect.centerX(), rect.top + rect.height() * 0.62f)
-      path.lineTo(rect.right - rect.width() * 0.28f, rect.top + rect.height() * 0.42f)
+      path.moveTo(rect.left + rect.width() * 0.24f, rect.top + rect.height() * 0.38f)
+      path.lineTo(rect.centerX(), rect.top + rect.height() * 0.64f)
+      path.lineTo(rect.right - rect.width() * 0.24f, rect.top + rect.height() * 0.38f)
     }
     canvas.drawPath(path, borderPaint)
     borderPaint.style = Paint.Style.FILL
   }
 
   fun drawFileIcon(canvas: Canvas, rect: RectF, changeType: String) {
-    val color = when (changeType) {
-      "new" -> theme.addText
-      "deleted" -> theme.deleteText
-      else -> theme.hunkText
+    val (color, label) = when (changeType) {
+      "new" -> theme.addText to "A"
+      "deleted" -> theme.deleteText to "D"
+      "rename-pure", "rename-changed", "renamed" -> theme.hunkText to "R"
+      else -> theme.hunkText to "M"
     }
-    borderPaint.style = Paint.Style.STROKE
-    borderPaint.color = color
-    borderPaint.strokeWidth = 2f * density
-    canvas.drawRoundRect(rect, 6f * density, 6f * density, borderPaint)
+    val radius = 5f * density
+    backgroundPaint.color = withAlpha(color, 34)
+    canvas.drawRoundRect(rect, radius, radius, backgroundPaint)
 
-    if (changeType == "rename-pure" || changeType == "rename-changed" || changeType == "renamed") {
-      drawRenameChevronIcon(canvas, rect, color)
+    borderPaint.style = Paint.Style.STROKE
+    borderPaint.color = withAlpha(color, 84)
+    borderPaint.strokeWidth = 1f * density
+    canvas.drawRoundRect(rect, radius, radius, borderPaint)
+    borderPaint.style = Paint.Style.FILL
+
+    configureUiPaint(uiPaint, color, 10.5f * density, "bold")
+    uiPaint.textAlign = Paint.Align.CENTER
+    val metrics = uiPaint.fontMetrics
+    val baseline = rect.centerY() - (metrics.ascent + metrics.descent) / 2f
+    canvas.drawText(label, rect.centerX(), baseline, uiPaint)
+    uiPaint.textAlign = Paint.Align.LEFT
+  }
+
+  fun drawViewedCheckbox(canvas: Canvas, rect: RectF, checked: Boolean) {
+    val radius = 5f * density
+    if (checked) {
+      backgroundPaint.color = theme.hunkText
+      canvas.drawRoundRect(rect, radius, radius, backgroundPaint)
+      borderPaint.style = Paint.Style.STROKE
+      borderPaint.color = theme.background
+      borderPaint.strokeWidth = 1.8f * density
+      borderPaint.strokeCap = Paint.Cap.ROUND
+      borderPaint.strokeJoin = Paint.Join.ROUND
+      val path = Path().apply {
+        moveTo(rect.left + rect.width() * 0.26f, rect.centerY() + rect.height() * 0.02f)
+        lineTo(rect.left + rect.width() * 0.43f, rect.bottom - rect.height() * 0.28f)
+        lineTo(rect.right - rect.width() * 0.24f, rect.top + rect.height() * 0.3f)
+      }
+      canvas.drawPath(path, borderPaint)
     } else {
-      backgroundPaint.color = color
-      canvas.drawCircle(rect.centerX(), rect.centerY(), 3f * density, backgroundPaint)
+      backgroundPaint.color = withAlpha(theme.background, 215)
+      canvas.drawRoundRect(rect, radius, radius, backgroundPaint)
+      borderPaint.style = Paint.Style.STROKE
+      borderPaint.color = withAlpha(theme.mutedText, 120)
+      borderPaint.strokeWidth = 1.3f * density
+      canvas.drawRoundRect(rect, radius, radius, borderPaint)
     }
     borderPaint.style = Paint.Style.FILL
   }
 
-  fun drawViewedCheckbox(canvas: Canvas, rect: RectF, checked: Boolean) {
-    if (checked) {
-      backgroundPaint.color = theme.hunkText
-      canvas.drawRoundRect(rect, 6f * density, 6f * density, backgroundPaint)
-    }
-    borderPaint.style = Paint.Style.STROKE
-    borderPaint.color = if (checked) theme.hunkText else theme.mutedText
-    borderPaint.strokeWidth = 1.8f * density
-    canvas.drawRoundRect(rect, 6f * density, 6f * density, borderPaint)
-    if (checked) {
-      borderPaint.color = theme.background
-      borderPaint.strokeWidth = 2f * density
-      borderPaint.strokeCap = Paint.Cap.ROUND
-      borderPaint.strokeJoin = Paint.Join.ROUND
-      val path = Path().apply {
-        moveTo(rect.left + rect.width() * 0.28f, rect.centerY())
-        lineTo(rect.left + rect.width() * 0.44f, rect.bottom - rect.height() * 0.3f)
-        lineTo(rect.right - rect.width() * 0.25f, rect.top + rect.height() * 0.3f)
-      }
-      canvas.drawPath(path, borderPaint)
-    }
-    borderPaint.style = Paint.Style.FILL
+  fun drawStickyHeaderShadow(canvas: Canvas, bottom: Float, width: Float) {
+    val shadowHeight = 6f * density
+    backgroundPaint.shader = LinearGradient(
+      0f,
+      bottom,
+      0f,
+      bottom + shadowHeight,
+      Color.argb(26, 0, 0, 0),
+      Color.TRANSPARENT,
+      Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, bottom, width, bottom + shadowHeight, backgroundPaint)
+    backgroundPaint.shader = null
   }
 
   fun drawNoticeIcon(canvas: Canvas, rect: RectF, color: Int) {
@@ -198,8 +222,8 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     width: Int,
     isCancelled: () -> Boolean = { false },
   ): (List<DiffRow>) -> CodeLayoutCache {
-    configureCodePaint(theme.text, 0, style)
-    val paint = TextPaint(textPaint)
+    val stylePaints = codePaints(style)
+    val paint = stylePaints[0]
     val colors = theme
     val cache = codeLayouts.copyForPreparation()
     val availableWidth = (
@@ -207,7 +231,9 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
         style.codePaddingPx * 2f
       ).toInt()
     return { rows ->
-      cache.apply { layout(rows, tokens, paint, style, colors, availableWidth, isCancelled) }
+      cache.apply {
+        layout(rows, tokens, paint, style, colors, availableWidth, stylePaints, isCancelled)
+      }
     }
   }
 
@@ -217,10 +243,24 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     style: DiffStyle,
     width: Int,
   ): CodeWrapLayout {
-    configureCodePaint(theme.text, 0, style)
+    val stylePaints = codePaints(style)
     val availableWidth = width - style.changeBarWidthPx - style.gutterWidthPx -
       style.codePaddingPx * 2f
-    return codeLayouts.layout(rows, tokens, textPaint, style, theme, availableWidth.toInt())
+    return codeLayouts.layout(
+      rows,
+      tokens,
+      stylePaints[0],
+      style,
+      theme,
+      availableWidth.toInt(),
+      stylePaints,
+    )
+  }
+
+  /** The paints drawCode uses, indexed by a token's bold and italic bits. */
+  private fun codePaints(style: DiffStyle): List<Paint> = List(4) {
+    configureCodePaint(theme.text, it, style)
+    TextPaint(textPaint)
   }
 
   private data class WidthEntry(val row: DiffRow, val tokens: List<DiffToken>?, val width: Float)
@@ -279,10 +319,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
         widthEntries = emptyMap()
         configureCodePaint(theme.text, 0, style)
         asciiCharacterWidth = textPaint.measureText("M")
-        val glyphs = CharArray(95) { (' '.code + it).toChar() }.concatToString()
-        val advances = FloatArray(glyphs.length)
-        textPaint.getTextWidths(glyphs, advances)
-        asciiFixedPitch = advances.all { it == asciiCharacterWidth }
+        asciiFixedPitch = textPaint.hasFixedPitchAscii()
       }
       val next = HashMap<String, WidthEntry>()
       var widest = 0f
@@ -393,7 +430,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   fun lineNumberColor(change: String): Int = when (change) {
     "add" -> theme.addText
     "delete" -> theme.deleteText
-    else -> theme.mutedText
+    else -> withAlpha(theme.mutedText, 185)
   }
 
   fun drawDeleteStripes(
@@ -533,25 +570,6 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
         fadesToRight = true,
       )
     }
-  }
-
-  private fun drawRenameChevronIcon(canvas: Canvas, rect: RectF, color: Int) {
-    borderPaint.style = Paint.Style.STROKE
-    borderPaint.color = color
-    borderPaint.strokeWidth = 1.8f * density
-    borderPaint.strokeCap = Paint.Cap.ROUND
-    borderPaint.strokeJoin = Paint.Join.ROUND
-    val chevronWidth = 3.6f * density
-    val chevronHeight = 8f * density
-    val gap = 2.4f * density
-    val startX = rect.centerX() - (chevronWidth * 2f + gap) / 2f
-    val path = Path()
-    for (x in listOf(startX, startX + chevronWidth + gap)) {
-      path.moveTo(x, rect.centerY() - chevronHeight / 2f)
-      path.lineTo(x + chevronWidth, rect.centerY())
-      path.lineTo(x, rect.centerY() + chevronHeight / 2f)
-    }
-    canvas.drawPath(path, borderPaint)
   }
 
   private fun configureTextPaint(paint: Paint, color: Int, size: Float) {

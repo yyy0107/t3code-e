@@ -71,6 +71,19 @@ function opaqueNativeHexColor(color: string, background: string): string {
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
+function mixHexColor(base: string, target: string, ratio: number): string {
+  const baseHex = NATIVE_HEX_COLOR.exec(base);
+  const targetHex = NATIVE_HEX_COLOR.exec(target);
+  if (!baseHex || !targetHex) return base;
+  const weight = Math.min(1, Math.max(0, ratio));
+  const channels = [1, 2, 3].map((index) => {
+    const start = Number.parseInt(baseHex[index] ?? "0", 16);
+    const end = Number.parseInt(targetHex[index] ?? "0", 16);
+    return Math.round(start * (1 - weight) + end * weight);
+  });
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+
 export interface NativeReviewDiffTypography {
   readonly codeFontSize: number;
   readonly codeFontFamily: string;
@@ -95,15 +108,15 @@ export function createNativeReviewDiffStyle(
     uiBoldFontFamily: typography?.uiBoldFontFamily ?? "System",
     rowHeight: metrics.rowHeight,
     contentWidth: NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
-    changeBarWidth: 4,
+    changeBarWidth: 3,
     gutterWidth: 40,
     codePadding: 10,
     textVerticalInset: 2,
-    fileHeaderHeight: 56,
+    fileHeaderHeight: 54,
     fileHeaderHorizontalMargin: 8,
     fileHeaderVerticalMargin: 6,
     fileHeaderCornerRadius: 10,
-    fileHeaderHorizontalPadding: 10,
+    fileHeaderHorizontalPadding: 12,
     fileHeaderPathRightPadding: 118,
     fileHeaderCountColumnWidth: 38,
     fileHeaderCountGap: 5,
@@ -111,15 +124,15 @@ export function createNativeReviewDiffStyle(
     codeFontWeight: "regular",
     lineNumberFontSize: metrics.lineNumberFontSize,
     lineNumberFontWeight: "regular",
-    hunkFontSize: 11,
+    hunkFontSize: 11.5,
     hunkFontWeight: "medium",
-    fileHeaderFontSize: 11,
+    fileHeaderFontSize: 13,
     fileHeaderFontWeight: "semibold",
-    fileHeaderMetaFontSize: 10,
+    fileHeaderMetaFontSize: 11.5,
     fileHeaderMetaFontWeight: "semibold",
     fileHeaderSubtextFontSize: 11,
-    fileHeaderSubtextFontWeight: "medium",
-    fileHeaderStatusFontSize: 9,
+    fileHeaderSubtextFontWeight: "regular",
+    fileHeaderStatusFontSize: 10,
     fileHeaderStatusFontWeight: "bold",
     emptyStateFontSize: 12,
     emptyStateFontWeight: "medium",
@@ -209,20 +222,23 @@ export function createNativeReviewDiffTheme(theme: Theme, dark: boolean): Native
   const screen = opaqueNativeHexColor(theme.screen, dark ? "#000000" : "#ffffff");
   const background = opaqueNativeHexColor(theme.codeBackground, screen);
   const nativeColor = (color: string) => opaqueNativeHexColor(color, background);
+  const text = nativeColor(theme.variables["--color-md-code-text"]);
+  const hunkAccent = dark ? "#58a6ff" : "#0969da";
+  const border = nativeColor(theme.border);
   return {
     background,
-    text: nativeColor(theme.foreground),
-    mutedText: nativeColor(theme.secondary),
-    headerBackground: background,
-    border: nativeColor(theme.border),
-    hunkBackground: nativeColor(theme.subtle),
-    hunkText: nativeColor(theme.foreground),
-    addBackground: dark ? "#0d2f28" : "#e5f8f5",
-    deleteBackground: dark ? "#391415" : "#ffe6e7",
-    addBar: "#00cab1",
-    deleteBar: "#ff2e3f",
-    addText: dark ? "#5ECC71" : "#199F43",
-    deleteText: dark ? "#FF6762" : "#D52C36",
+    text,
+    mutedText: nativeColor(theme.muted),
+    headerBackground: mixHexColor(nativeColor(theme.subtle), text, dark ? 0.04 : 0.025),
+    border: dark ? mixHexColor(border, text, 0.06) : border,
+    hunkBackground: mixHexColor(nativeColor(theme.subtleStrong), hunkAccent, dark ? 0.11 : 0.075),
+    hunkText: hunkAccent,
+    addBackground: dark ? "#12261e" : "#eafaf1",
+    deleteBackground: dark ? "#2d1619" : "#ffebe9",
+    addBar: dark ? "#3fb950" : "#2da44e",
+    deleteBar: dark ? "#f85149" : "#cf222e",
+    addText: dark ? "#56d364" : "#1a7f37",
+    deleteText: dark ? "#ff7b72" : "#cf222e",
     warningText: nativeColor(theme.warningForeground),
     warningBackground: nativeColor(theme.warningBackground),
   };

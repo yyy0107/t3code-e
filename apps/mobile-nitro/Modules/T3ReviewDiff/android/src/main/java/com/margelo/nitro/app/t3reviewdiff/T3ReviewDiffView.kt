@@ -928,6 +928,7 @@ private class DiffCanvasView(context: Context) : View(context) {
       drawRow(
         canvas,
         rows[index],
+        index,
         rowOffsets[index] + topPad - verticalOffset,
         rowOffsets[index + 1] + topPad - verticalOffset,
       )
@@ -1031,6 +1032,7 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private fun rowHeight(row: DiffRow): Int = when (row.kind) {
     "file" -> style.fileHeaderHeightPx.toInt()
+    "hunk" -> max(style.rowHeightPx.toInt() + (8 * density).toInt(), (28 * density).toInt())
     "notice" -> max((style.rowHeightPx * 2f).toInt(), (44 * density).toInt())
     "comment" -> if (collapsedCommentIds.contains(row.id)) {
       (44 * density).toInt()
@@ -1079,9 +1081,9 @@ private class DiffCanvasView(context: Context) : View(context) {
     }
   }
 
-  private fun drawRow(canvas: Canvas, row: DiffRow, top: Int, bottom: Int) {
+  private fun drawRow(canvas: Canvas, row: DiffRow, index: Int, top: Int, bottom: Int) {
     when (row.kind) {
-      "file" -> drawFileRow(canvas, row, top, bottom)
+      "file" -> drawFileRow(canvas, row, top, bottom, showTopBorder = index > 0, isSticky = false)
       "hunk" -> drawHunkRow(canvas, row, top, bottom)
       "notice" -> drawNoticeRow(canvas, row, top, bottom)
       "comment" -> drawCommentRow(canvas, row, top, bottom)
@@ -1089,9 +1091,20 @@ private class DiffCanvasView(context: Context) : View(context) {
     }
   }
 
-  private fun drawFileRow(canvas: Canvas, row: DiffRow, top: Int, bottom: Int) {
+  private fun drawFileRow(
+    canvas: Canvas,
+    row: DiffRow,
+    top: Int,
+    bottom: Int,
+    showTopBorder: Boolean = false,
+    isSticky: Boolean = false,
+  ) {
     fill(canvas, theme.headerBackground, 0f, top.toFloat(), width.toFloat(), bottom.toFloat())
+    if (showTopBorder) {
+      drawTopBorder(canvas, top)
+    }
 
+    val viewed = viewedFileIds.contains(row.resolvedFileId)
     val chevronRect = drawing.fileHeaderChevronRect(top, bottom, style)
     val iconRect = drawing.fileHeaderIconRect(top, bottom, style)
     val checkboxRect = drawing.fileHeaderCheckboxRect(top, bottom, width, style)
@@ -1102,11 +1115,7 @@ private class DiffCanvasView(context: Context) : View(context) {
       collapsed = collapsedFileIds.contains(row.resolvedFileId),
     )
     drawing.drawFileIcon(canvas, iconRect, row.changeType)
-    drawing.drawViewedCheckbox(
-      canvas,
-      checkboxRect,
-      viewedFileIds.contains(row.resolvedFileId),
-    )
+    drawing.drawViewedCheckbox(canvas, checkboxRect, viewed)
 
     val counts = fileHeaderCounts(row)
     val countsX = checkboxRect.left - 10f * density - counts.width
@@ -1122,26 +1131,65 @@ private class DiffCanvasView(context: Context) : View(context) {
       canvas.drawText(text, countX, baseline, boldTextPaint)
     }
 
-    val pathLayout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
+    val pathLayout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX, viewed)
     val maxPathOffset = maxHeaderPathOffset(pathLayout)
     val pathOffset = (headerPathOffsetsByFileId[row.resolvedFileId] ?: 0)
       .coerceIn(0, maxPathOffset)
+    val titleMaxOffset = max(0, ceil(pathLayout.titleWidth - pathLayout.rect.width()).toInt())
+    val titleOffset = pathOffset.coerceIn(0, titleMaxOffset)
     canvas.save()
     canvas.clipRect(pathLayout.rect)
-    canvas.drawText(
-      pathLayout.displayPath,
-      pathLayout.rect.left - pathOffset,
-      centeredBaseline(top, bottom, boldTextPaint),
-      boldTextPaint,
-    )
-    canvas.restore()
-    drawing.drawFileHeaderPathScrollFades(
-      canvas,
-      pathLayout.rect,
-      pathOffset,
-      maxPathOffset,
-    )
+    if (pathLayout.subtitle == null) {
+      canvas.drawText(
+        pathLayout.title,
+        pathLayout.rect.left - titleOffset,
+        centeredBaseline(top, bottom, boldTextPaint),
+        boldTextPaint,
+      )
+      canvas.restore()
+      drawing.drawFileHeaderPathScrollFades(canvas, pathLayout.rect, titleOffset, titleMaxOffset)
+    } else {
+      val midY = (top + bottom) / 2
+      val titleBottom = midY + (3 * density).toInt()
+      val subtitleTop = midY + (1 * density).toInt()
+      val subtitleMaxOffset = max(0, ceil(pathLayout.subtitleWidth - pathLayout.rect.width()).toInt())
+      val subtitleOffset = pathOffset.coerceIn(0, subtitleMaxOffset)
+      canvas.drawText(
+        pathLayout.title,
+        pathLayout.rect.left - titleOffset,
+        centeredBaseline(top + (6 * density).toInt(), titleBottom, boldTextPaint),
+        boldTextPaint,
+      )
+      drawing.configureUiPaint(
+        paint = textPaint,
+        color = if (viewed) withAlpha(theme.mutedText, 165) else theme.mutedText,
+        size = style.fileHeaderSubtextFontSizePx,
+        weight = style.fileHeaderSubtextFontWeight,
+      )
+      canvas.drawText(
+        pathLayout.subtitle,
+        pathLayout.rect.left - subtitleOffset,
+        centeredBaseline(subtitleTop, bottom - (5 * density).toInt(), textPaint),
+        textPaint,
+      )
+      canvas.restore()
+      drawing.drawFileHeaderPathScrollFades(
+        canvas,
+        RectF(pathLayout.rect.left, pathLayout.rect.top, pathLayout.rect.right, titleBottom.toFloat()),
+        titleOffset,
+        titleMaxOffset,
+      )
+      drawing.drawFileHeaderPathScrollFades(
+        canvas,
+        RectF(pathLayout.rect.left, subtitleTop.toFloat(), pathLayout.rect.right, pathLayout.rect.bottom),
+        subtitleOffset,
+        subtitleMaxOffset,
+      )
+    }
     drawBottomBorder(canvas, bottom)
+    if (isSticky) {
+      drawing.drawStickyHeaderShadow(canvas, bottom.toFloat(), width.toFloat())
+    }
   }
 
   private fun fileHeaderPathLayout(
@@ -1150,26 +1198,48 @@ private class DiffCanvasView(context: Context) : View(context) {
     bottom: Int,
     iconRect: RectF,
     countsX: Float,
+    viewed: Boolean = false,
   ): FileHeaderPathLayout {
     drawing.configureUiPaint(
       paint = boldTextPaint,
-      color = theme.text,
+      color = if (viewed) withAlpha(theme.text, 165) else theme.text,
       size = style.fileHeaderFontSizePx,
       weight = style.fileHeaderFontWeight,
     )
     val pathX = iconRect.right + 10f * density
-    val pathWidth = max(24f * density, countsX - pathX - 12f * density)
-    val centerY = (top + bottom) / 2f
-    val displayPath = if (
-      !row.previousPath.isNullOrEmpty() && row.previousPath != row.filePath
-    ) {
-      "${row.previousPath} -> ${row.filePath}"
+    val pathWidth = max(24f * density, countsX - pathX - 10f * density)
+    val lastSlash = row.filePath.lastIndexOf('/')
+    val title = if (lastSlash >= 0 && lastSlash < row.filePath.lastIndex) {
+      row.filePath.substring(lastSlash + 1)
     } else {
       row.filePath
     }
+    val directory = if (lastSlash > 0) row.filePath.substring(0, lastSlash) else null
+    val renamed = !row.previousPath.isNullOrEmpty() && row.previousPath != row.filePath
+    val subtitle = when {
+      renamed && directory != null -> "${row.previousPath} → $directory"
+      renamed -> "${row.previousPath} →"
+      else -> directory
+    }
+    val titleWidth = boldTextPaint.measureText(title)
+    val subtitleWidth = if (subtitle == null) {
+      0f
+    } else {
+      drawing.configureUiPaint(
+        paint = textPaint,
+        color = theme.mutedText,
+        size = style.fileHeaderSubtextFontSizePx,
+        weight = style.fileHeaderSubtextFontWeight,
+      )
+      textPaint.measureText(subtitle)
+    }
     return FileHeaderPathLayout(
-      displayPath = displayPath,
-      rect = RectF(pathX, centerY - 10f * density, pathX + pathWidth, centerY + 10f * density),
+      title = title,
+      subtitle = subtitle,
+      titleWidth = titleWidth,
+      subtitleWidth = subtitleWidth,
+      maxTextWidth = max(titleWidth, subtitleWidth),
+      rect = RectF(pathX, top + 4f * density, pathX + pathWidth, bottom - 4f * density),
     )
   }
 
@@ -1196,7 +1266,7 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private fun maxHeaderPathOffset(layout: FileHeaderPathLayout): Int = max(
     0,
-    ceil(boldTextPaint.measureText(layout.displayPath) - layout.rect.width()).toInt(),
+    ceil(layout.maxTextWidth - layout.rect.width()).toInt(),
   )
 
   private fun setHeaderPathOffset(fileId: String, value: Int) {
@@ -1220,8 +1290,24 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private fun drawHunkRow(canvas: Canvas, row: DiffRow, top: Int, bottom: Int) {
     fill(canvas, theme.hunkBackground, 0f, top.toFloat(), width.toFloat(), bottom.toFloat())
+    val gutterEnd = style.changeBarWidthPx + style.gutterWidthPx
+    drawGutterDivider(canvas, gutterEnd, top, bottom, withAlpha(theme.border, 120))
     drawing.configureMonospacePaint(
-      color = theme.hunkText,
+      color = withAlpha(theme.mutedText, 145),
+      size = style.lineNumberFontSizePx,
+      weight = "regular",
+    )
+    textPaint.textAlign = Paint.Align.CENTER
+    canvas.drawText(
+      "···",
+      style.changeBarWidthPx + style.gutterWidthPx / 2f,
+      centeredBaseline(top, bottom, textPaint),
+      textPaint,
+    )
+    textPaint.textAlign = Paint.Align.LEFT
+
+    drawing.configureMonospacePaint(
+      color = theme.mutedText,
       size = style.hunkFontSizePx,
       weight = style.hunkFontWeight,
     )
@@ -1233,6 +1319,10 @@ private class DiffCanvasView(context: Context) : View(context) {
         textPaint,
       )
     }
+    borderPaint.color = withAlpha(theme.border, 140)
+    borderPaint.strokeWidth = 0.75f * density
+    canvas.drawLine(0f, top + 0.375f * density, width.toFloat(), top + 0.375f * density, borderPaint)
+    canvas.drawLine(0f, bottom - 0.375f * density, width.toFloat(), bottom - 0.375f * density, borderPaint)
   }
 
   private fun drawNoticeRow(canvas: Canvas, row: DiffRow, top: Int, bottom: Int) {
@@ -1321,6 +1411,15 @@ private class DiffCanvasView(context: Context) : View(context) {
       else -> theme.background
     }
     fill(canvas, background, 0f, top.toFloat(), width.toFloat(), bottom.toFloat())
+
+    val gutterEnd = style.changeBarWidthPx + style.gutterWidthPx
+    val gutterTint = when (row.change) {
+      "add" -> withAlpha(theme.addBar, 28)
+      "delete" -> withAlpha(theme.deleteBar, 28)
+      else -> withAlpha(theme.mutedText, 9)
+    }
+    fill(canvas, gutterTint, 0f, top.toFloat(), gutterEnd, bottom.toFloat())
+
     if (style.changeBarWidthPx > 0) {
       when (row.change) {
         "add" -> fill(
@@ -1351,6 +1450,13 @@ private class DiffCanvasView(context: Context) : View(context) {
         bottom.toFloat(),
       )
     }
+
+    val dividerColor = when (row.change) {
+      "add" -> withAlpha(theme.addBar, 65)
+      "delete" -> withAlpha(theme.deleteBar, 65)
+      else -> withAlpha(theme.border, 145)
+    }
+    drawGutterDivider(canvas, gutterEnd, top, bottom, dividerColor)
 
     val lines = codeWrap.lines(row)
     val firstLineBottom = top + lines.firstHeight(style.rowHeightPx.toInt())
@@ -1399,7 +1505,14 @@ private class DiffCanvasView(context: Context) : View(context) {
     val sticky = stickyFileHeader(firstVisibleIndex) ?: return
     val naturalTop = rowOffsets[sticky.index] + paddingTop - verticalOffset
     if (naturalTop >= sticky.top) return
-    drawFileRow(canvas, rows[sticky.index], sticky.top, sticky.bottom)
+    drawFileRow(
+      canvas,
+      rows[sticky.index],
+      sticky.top,
+      sticky.bottom,
+      showTopBorder = false,
+      isSticky = true,
+    )
   }
 
   private fun stickyFileHeader(firstVisibleIndex: Int): StickyFileHeader? {
@@ -1420,18 +1533,32 @@ private class DiffCanvasView(context: Context) : View(context) {
   private fun drawHorizontalScrollIndicator(canvas: Canvas) {
     val maxOffset = maxHorizontalOffset()
     if (maxOffset <= 0 || width <= 0) return
-    val trackWidth = width.toFloat()
-    val thumbWidth = max(24f * density, trackWidth * trackWidth / contentWidthPx)
-    val thumbTravel = trackWidth - thumbWidth
-    val left = thumbTravel * horizontalOffset / maxOffset
-    fill(
-      canvas,
-      withAlpha(theme.mutedText, 110),
-      left,
-      height - 2f * density,
-      left + thumbWidth,
-      height.toFloat(),
+    val inset = 4f * density
+    val trackWidth = max(0f, width.toFloat() - inset * 2f)
+    val thumbWidth = max(28f * density, trackWidth * width / contentWidthPx)
+    val thumbTravel = max(0f, trackWidth - thumbWidth)
+    val left = inset + thumbTravel * horizontalOffset / maxOffset
+    val barHeight = 2.5f * density
+    val bottom = height - 3f * density
+    backgroundPaint.color = withAlpha(theme.mutedText, 115)
+    canvas.drawRoundRect(
+      RectF(left, bottom - barHeight, left + thumbWidth, bottom),
+      barHeight / 2f,
+      barHeight / 2f,
+      backgroundPaint,
     )
+  }
+
+  private fun drawGutterDivider(canvas: Canvas, x: Float, top: Int, bottom: Int, color: Int) {
+    borderPaint.color = color
+    borderPaint.strokeWidth = 0.75f * density
+    canvas.drawLine(x, top.toFloat(), x, bottom.toFloat(), borderPaint)
+  }
+
+  private fun drawTopBorder(canvas: Canvas, top: Int) {
+    borderPaint.color = theme.border
+    borderPaint.strokeWidth = density
+    canvas.drawLine(0f, top + density / 2f, width.toFloat(), top + density / 2f, borderPaint)
   }
 
   private fun fill(
@@ -1454,7 +1581,14 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private data class StickyFileHeader(val index: Int, val top: Int, val bottom: Int)
   private data class RowHit(val row: DiffRow, val top: Int, val bottom: Int)
-  private data class FileHeaderPathLayout(val displayPath: String, val rect: RectF)
+  private data class FileHeaderPathLayout(
+    val title: String,
+    val subtitle: String?,
+    val titleWidth: Float,
+    val subtitleWidth: Float,
+    val maxTextWidth: Float,
+    val rect: RectF,
+  )
 }
 
 private data class ParsedRowsResult(val rows: List<DiffRow>, val error: String?)
@@ -1465,7 +1599,7 @@ private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
 }
 
 private const val ELLIPSIZE_MAX_CHARS = 500
-private const val FILE_HEADER_COUNT_GAP_DP = 4f
+private const val FILE_HEADER_COUNT_GAP_DP = 5f
 
 private fun ellipsize(value: String, paint: Paint, width: Float): String {
   val truncated = value.length > ELLIPSIZE_MAX_CHARS
