@@ -1294,16 +1294,20 @@ export function renderThreadListSectionRow(input: {
   readonly onToggle: (section: SidebarSectionId) => void;
   readonly onMove: (section: SidebarSectionId, direction: "up" | "down") => void;
   readonly onResetOrder: () => void;
-  readonly onSetRecentVisibleLimit: (nextVisibleLimit: number | null) => void;
+  readonly onSetSectionVisibleLimit: (
+    section: SidebarSectionId,
+    nextVisibleLimit: number | null,
+  ) => void;
   readonly pane: "screen" | "sidebar";
 }) {
   if (input.item.type === "list-section-more") {
+    const section = input.item.section;
     return (
       <ThreadListProjectFolderMoreRow
-        folderKey={`section:${input.item.section}`}
+        folderKey={`section:${section}`}
         hiddenCount={input.item.hiddenCount}
         nextVisibleLimit={input.item.nextVisibleLimit}
-        onPress={(_, nextLimit) => input.onSetRecentVisibleLimit(nextLimit)}
+        onPress={(_, nextLimit) => input.onSetSectionVisibleLimit(section, nextLimit)}
         pane={input.pane}
       />
     );

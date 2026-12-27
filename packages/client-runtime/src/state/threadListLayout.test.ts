@@ -871,4 +871,59 @@ describe("sections sidebar mode", () => {
       hiddenCount: 6,
     });
   });
+
+  it("shows 3 projects by default in the Projects section and paginates the rest", () => {
+    const projectIds = Array.from({ length: 6 }, (_, index) => ProjectId.make(`proj-${index}`));
+    const projectThreads = projectIds.map((projectId, index) => ({
+      ...active!,
+      id: ThreadId.make(`proj-thread-${index}`),
+      projectId,
+      pinnedAt: null,
+    }));
+    const groups = projectIds.map((projectId, index) => ({
+      key: `project-${index}`,
+      memberProjectRefs: [{ environmentId: active!.environmentId, projectId }],
+    }));
+
+    const firstLayout = buildThreadListItems({
+      threads: projectThreads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { groups, collapsedKeys: new Set(), visibleLimitByKey: new Map() },
+      sections: { order: ["pinned", "projects", "recent"], scratchProjectKeys: new Set() },
+    });
+    const firstRows = buildThreadListRowItems({ ...firstLayout, pendingTasks: [] });
+    expect(
+      firstRows.filter((row) => row.type === "list-project-folder").map((row) => row.folderKey),
+    ).toEqual(["project-0", "project-1", "project-2"]);
+    const moreRow = firstRows.find((row) => row.type === "list-section-more");
+    expect(moreRow).toMatchObject({
+      type: "list-section-more",
+      section: "projects",
+      hiddenCount: 3,
+      nextVisibleLimit: 8,
+    });
+
+    const expandedLayout = buildThreadListItems({
+      threads: projectThreads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { groups, collapsedKeys: new Set(), visibleLimitByKey: new Map() },
+      sections: {
+        order: ["pinned", "projects", "recent"],
+        scratchProjectKeys: new Set(),
+        projectsVisibleLimit: moreRow!.nextVisibleLimit,
+      },
+    });
+    const expandedRows = buildThreadListRowItems({ ...expandedLayout, pendingTasks: [] });
+    expect(
+      expandedRows.filter((row) => row.type === "list-project-folder").map((row) => row.folderKey),
+    ).toEqual(["project-0", "project-1", "project-2", "project-3", "project-4", "project-5"]);
+    expect(expandedRows.find((row) => row.type === "list-section-more")).toMatchObject({
+      section: "projects",
+      hiddenCount: 0,
+    });
+  });
 });

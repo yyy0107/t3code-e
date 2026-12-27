@@ -30,6 +30,8 @@ import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./model
 import {
   normalizeSidebarSectionOrder,
   partitionProjectAndRecentThreads,
+  PROJECTS_SECTION_PREVIEW_COUNT,
+  sliceProjectsSectionFolders,
 } from "./sidebarSections.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
@@ -899,6 +901,7 @@ export interface ThreadListSectionsConfig {
   readonly scratchProjectKeys: ReadonlySet<string>;
   readonly showEmptyRecent?: boolean;
   readonly collapsedSections?: ReadonlySet<SidebarSectionId>;
+  readonly projectsVisibleLimit?: number | undefined;
   readonly recentVisibleLimit?: number | undefined;
 }
 
@@ -1392,6 +1395,15 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
               block.startIndex,
             ),
           );
+          if (block.hiddenCount > 0 || block.canShowLess) {
+            result.push({
+              type: "list-section-more",
+              key: "list-section-more:projects",
+              section: "projects",
+              hiddenCount: block.hiddenCount,
+              nextVisibleLimit: block.nextVisibleLimit,
+            });
+          }
         } else {
           result.push(...threadItems.slice(block.startIndex, blockEnd));
         }
@@ -1709,13 +1721,22 @@ export function buildThreadListItems(input: {
       } else if (sectionId === "projects") {
         if (projectFolders === null) continue;
         const startIndex = items.length;
-        const built = buildProjectFolderSections({
-          projectFolders,
-          activeThreads: projectThreads,
-          startIndex,
-          selectedThreadKey,
+        const groupIndexByProject = new Map<string, number>();
+        projectFolders.groups.forEach((group, index) => {
+          for (const ref of group.memberProjectRefs) {
+            groupIndexByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
+          }
         });
-        if (built.folders.length === 0) continue;
+        const buckets = projectFolders.groups.map((): EnvironmentThreadShell[] => []);
+        for (const thread of projectThreads) {
+          const idx = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
+          if (idx !== undefined) buckets[idx]!.push(thread);
+        }
+        const eligibleGroups = projectFolders.groups.flatMap((group, index) => {
+          const threads = buckets[index]!;
+          return threads.length > 0 || group.keepEmpty ? [{ group, threads }] : [];
+        });
+        if (eligibleGroups.length === 0) continue;
         const collapsed = collapsedSections?.has("projects") === true;
         if (collapsed) {
           const shown = projectThreads.filter(isSelected);
@@ -1725,14 +1746,29 @@ export function buildThreadListItems(input: {
             section: "projects",
             startIndex,
             rowCount: items.length - startIndex,
-            totalCount: built.folders.length,
+            totalCount: eligibleGroups.length,
             hiddenCount: hidden.length,
             collapsed: true,
             dot: resolveProjectFolderDot(hidden),
             canShowLess: false,
-            nextVisibleLimit: PROJECT_FOLDER_PREVIEW_COUNT,
+            nextVisibleLimit: PROJECTS_SECTION_PREVIEW_COUNT,
           });
         } else {
+          const slicedFolders = sliceProjectsSectionFolders({
+            folders: eligibleGroups,
+            collapsed: false,
+            visibleLimit: sections.projectsVisibleLimit,
+            containsSelected: (entry) => entry.threads.some(isSelected),
+          });
+          const built = buildProjectFolderSections({
+            projectFolders: {
+              ...projectFolders,
+              groups: slicedFolders.folders.map((entry) => entry.group),
+            },
+            activeThreads: projectThreads,
+            startIndex,
+            selectedThreadKey,
+          });
           push("active", built.visibleThreads, {
             variant: "folder",
             snoozed: false,
@@ -1743,12 +1779,12 @@ export function buildThreadListItems(input: {
             section: "projects",
             startIndex,
             rowCount: items.length - startIndex,
-            totalCount: built.folders.length,
-            hiddenCount: 0,
+            totalCount: eligibleGroups.length,
+            hiddenCount: slicedFolders.hiddenFolders.length,
             collapsed: false,
             dot: null,
-            canShowLess: false,
-            nextVisibleLimit: PROJECT_FOLDER_PREVIEW_COUNT,
+            canShowLess: slicedFolders.canShowLess,
+            nextVisibleLimit: slicedFolders.nextVisibleLimit,
             folders: built.folders,
           });
         }

@@ -59,6 +59,7 @@ import {
   canLeadThreadList,
   searchThreadList,
   sliceProjectFolderThreads,
+  sliceProjectsSectionFolders,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -607,6 +608,10 @@ function useSidebarThreads(input: {
     CollapsedSectionsSchema,
   );
   const collapsedSections = new Set(collapsedSectionList);
+  const [projectsVisibleLimit, setProjectsVisibleLimit] = useState<number | null>(null);
+  if (collapsedSections.has("projects") && projectsVisibleLimit !== null) {
+    setProjectsVisibleLimit(null);
+  }
   const [recentVisibleLimit, setRecentVisibleLimit] = useState<number | null>(null);
   if (collapsedSections.has("recent") && recentVisibleLimit !== null) {
     setRecentVisibleLimit(null);
@@ -729,9 +734,16 @@ function useSidebarThreads(input: {
             ? pinnedThreads.filter((thread) => !isSelected(thread))
             : [];
           const projectsCollapsed = collapsedSections.has("projects");
+          const projectsSliced = sliceProjectsSectionFolders({
+            folders: projectFolders ?? [],
+            collapsed: projectsCollapsed,
+            visibleLimit: projectsVisibleLimit ?? undefined,
+            containsSelected: (folder) =>
+              folder.threads.some(isSelected) || folder.hiddenThreads.some(isSelected),
+          });
           const visibleProjectThreads = projectsCollapsed
             ? folderActiveThreads.filter(isSelected)
-            : (projectFolders ?? []).flatMap((folder) => folder.threads);
+            : projectsSliced.folders.flatMap((folder) => folder.threads);
           const hiddenProjectThreads = projectsCollapsed
             ? folderActiveThreads.filter((thread) => !isSelected(thread))
             : [];
@@ -767,6 +779,10 @@ function useSidebarThreads(input: {
             visiblePinnedThreads,
             hiddenPinnedThreads,
             projectsCollapsed,
+            visibleProjectFolders: projectsSliced.folders,
+            hiddenProjectFolders: projectsSliced.hiddenFolders,
+            projectsCanShowLess: projectsSliced.canShowLess,
+            projectsNextVisibleLimit: projectsSliced.nextVisibleLimit,
             visibleProjectThreads,
             hiddenProjectThreads,
             recentCollapsed,
@@ -839,11 +855,13 @@ function useSidebarThreads(input: {
         const collapsing = !next.delete(section);
         if (collapsing) {
           next.add(section);
+          if (section === "projects") setProjectsVisibleLimit(null);
           if (section === "recent") setRecentVisibleLimit(null);
         }
         return [...next];
       });
     },
+    setProjectsVisibleLimit,
     setRecentVisibleLimit,
     setAllProjectFoldersExpanded: (
       groups: readonly SidebarProjectSnapshot[],
@@ -1693,6 +1711,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders,
     sectionsLayout,
     toggleSection,
+    setProjectsVisibleLimit,
     setRecentVisibleLimit,
     setAllProjectFoldersExpanded,
     toggleProjectFolder,
@@ -2934,6 +2953,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           sectionsLayout.order.join(","),
           sectionsLayout.pinnedCollapsed,
           sectionsLayout.projectsCollapsed,
+          sectionsLayout.projectsCanShowLess,
+          sectionsLayout.visibleProjectFolders.map((folder) => folder.group.projectKey).join(","),
           sectionsLayout.recentCollapsed,
           sectionsLayout.recentCanShowLess,
           sectionsLayout.recentThreads.map(threadShellKey).join(","),
@@ -4606,10 +4627,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         />
                       );
                     };
-                    const renderProjectFoldersList = (): ReactNode[] => {
-                      if (projectFolders === null) return [];
+                    const renderProjectFoldersList = (
+                      foldersToRender = projectFolders,
+                    ): ReactNode[] => {
+                      if (foldersToRender === null) return [];
                       const nodes: ReactNode[] = [];
-                      for (const folder of projectFolders) {
+                      for (const folder of foldersToRender) {
                         const folderRow = sidebarFolderRowId(folder.group.projectKey);
                         const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                         nodes.push(
@@ -4706,6 +4729,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                         } else if (sectionId === "projects") {
                           const sectionRow = sidebarSectionRowId("projects");
+                          const showMoreProjects =
+                            !sectionsLayout.projectsCollapsed &&
+                            sectionsLayout.hiddenProjectFolders.length > 0;
                           items.push(
                             <SidebarSectionGroupHeader
                               key="section-header:projects"
@@ -4724,7 +4750,48 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               items.push(renderThreadRow(thread, "active", sectionRow, false));
                             }
                           } else {
-                            items.push(...renderProjectFoldersList());
+                            items.push(
+                              ...renderProjectFoldersList(sectionsLayout.visibleProjectFolders),
+                            );
+                            if (showMoreProjects || sectionsLayout.projectsCanShowLess) {
+                              const moreCount = projectFolderMoreCount(
+                                sectionsLayout.hiddenProjectFolders.length,
+                              );
+                              items.push(
+                                <li key="section-projects-more" className="list-none">
+                                  <button
+                                    type="button"
+                                    data-sidebar-row={`${sectionRow}:more`}
+                                    data-sidebar-parent={sectionRow}
+                                    onClick={() =>
+                                      setProjectsVisibleLimit(
+                                        showMoreProjects
+                                          ? sectionsLayout.projectsNextVisibleLimit
+                                          : null,
+                                      )
+                                    }
+                                    className={REVEAL_ROW_CLASS_NAME}
+                                  >
+                                    <ChevronDownIcon
+                                      aria-hidden
+                                      className={cn(
+                                        "size-4 shrink-0",
+                                        !showMoreProjects && "rotate-180",
+                                      )}
+                                    />
+                                    {showMoreProjects
+                                      ? gt`${plural(
+                                          { count: moreCount },
+                                          {
+                                            one: part`Show ${{ count: moreCount }} more`,
+                                            other: part`Show ${{ count: moreCount }} more`,
+                                          },
+                                        )}`
+                                      : gt`Show less`}
+                                  </button>
+                                </li>,
+                              );
+                            }
                           }
                         } else {
                           const sectionRow = sidebarSectionRowId("recent");

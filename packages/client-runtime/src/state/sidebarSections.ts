@@ -114,6 +114,54 @@ export function moveSidebarSectionOrder(
   return current;
 }
 
+export const PROJECTS_SECTION_PREVIEW_COUNT = 3;
+export const PROJECTS_SECTION_PAGE_COUNT = 5;
+
+export function sliceProjectsSectionFolders<T>(input: {
+  readonly folders: ReadonlyArray<T>;
+  readonly collapsed: boolean;
+  readonly visibleLimit: number | undefined;
+  readonly containsSelected: (folder: T) => boolean;
+}): {
+  readonly folders: T[];
+  readonly hiddenFolders: T[];
+  readonly canShowLess: boolean;
+  readonly nextVisibleLimit: number;
+} {
+  if (input.collapsed) {
+    return {
+      folders: [],
+      hiddenFolders: [...input.folders],
+      canShowLess: false,
+      nextVisibleLimit: PROJECTS_SECTION_PREVIEW_COUNT,
+    };
+  }
+  const limit = Math.max(
+    PROJECTS_SECTION_PREVIEW_COUNT,
+    input.visibleLimit ?? PROJECTS_SECTION_PREVIEW_COUNT,
+  );
+  const head = input.folders.slice(0, limit);
+  const tail = input.folders.slice(limit);
+  const hiddenFolders = tail.filter((folder) => !input.containsSelected(folder));
+  const shown =
+    hiddenFolders.length === 0
+      ? [...input.folders]
+      : [...head, ...tail.filter(input.containsSelected)];
+  const initialHidden = input.folders
+    .slice(PROJECTS_SECTION_PREVIEW_COUNT)
+    .some((folder) => !input.containsSelected(folder));
+  const selectedInNextPage = tail
+    .slice(0, PROJECTS_SECTION_PAGE_COUNT)
+    .some(input.containsSelected);
+  return {
+    folders: shown,
+    hiddenFolders,
+    canShowLess:
+      limit > PROJECTS_SECTION_PREVIEW_COUNT && hiddenFolders.length === 0 && initialHidden,
+    nextVisibleLimit: limit + PROJECTS_SECTION_PAGE_COUNT + (selectedInNextPage ? 1 : 0),
+  };
+}
+
 export function partitionProjectAndRecentThreads<
   TThread extends { readonly environmentId: string; readonly projectId: string },
 >(

@@ -344,6 +344,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     reorderSections,
     resetSectionOrder,
   } = useThreadListShelfPreferences();
+  const [projectsVisibleLimit, setProjectsVisibleLimit] = useState<number | undefined>(undefined);
+  if (collapsedSectionKeys.has("projects") && projectsVisibleLimit !== undefined) {
+    setProjectsVisibleLimit(undefined);
+  }
   const [recentVisibleLimit, setRecentVisibleLimit] = useState<number | undefined>(undefined);
   if (collapsedSectionKeys.has("recent") && recentVisibleLimit !== undefined) {
     setRecentVisibleLimit(undefined);
@@ -385,6 +389,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       scratchProjectKeys,
       showEmptyRecent,
       collapsedSections: collapsedSectionKeys,
+      projectsVisibleLimit,
       recentVisibleLimit,
     };
   }, [
@@ -393,6 +398,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     scratchProjectKeys,
     showEmptyRecent,
     collapsedSectionKeys,
+    projectsVisibleLimit,
     recentVisibleLimit,
   ]);
   const now = useThreadListNow(threads);
@@ -813,7 +819,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             if (target !== undefined) reorderSections(section, target);
           },
           onResetOrder: resetSectionOrder,
-          onSetRecentVisibleLimit: (nextLimit) => setRecentVisibleLimit(nextLimit ?? undefined),
+          onSetSectionVisibleLimit: (section, nextLimit) => {
+            if (section === "projects") setProjectsVisibleLimit(nextLimit ?? undefined);
+            else setRecentVisibleLimit(nextLimit ?? undefined);
+          },
           pane: "sidebar",
         });
       }

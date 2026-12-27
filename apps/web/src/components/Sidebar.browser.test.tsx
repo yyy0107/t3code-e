@@ -2120,4 +2120,77 @@ describe("sidebar project folders", () => {
     await expect.poll(sectionOrder).toEqual(["recent", "pinned", "projects"]);
     expect(getClientSettings().sidebarSectionOrder).toEqual(["recent", "pinned", "projects"]);
   });
+
+  it("shows 3 projects by default under the Projects section and expands the rest on Show more", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarLayoutMode: "sections",
+      boringSidebarEnabled: true,
+      sidebarSectionOrder: [],
+    });
+
+    const previousUiState = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previousUiState, true));
+    useUiStateStore.setState({
+      projectOrder: [],
+      sidebarProjectScopeKeys: [],
+      projectExpandedById: {},
+    });
+
+    const projectsList = ["alpha", "beta", "gamma", "delta", "epsilon"].map((name) =>
+      project(name),
+    );
+    const threadsList = projectsList.map((proj, index) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        projectId: proj.id,
+        id: ThreadId.make(`p-thread-${index}`),
+        title: `${proj.title} thread`,
+        updatedAt: `2026-01-01T0${index + 1}:00:00.000Z`,
+        latestUserAuthoredMessageAt: `2026-01-01T0${index + 1}:00:00.000Z`,
+      }),
+    );
+
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T09:00");
+    vi.mocked(useProjects).mockReturnValue(projectsList);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threadsList);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const folderNames = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="sidebar-project-folder"] > button[data-project-folder]',
+        ),
+      ).map((button) => button.querySelector("span.truncate")?.textContent?.trim());
+    const moreButton = () =>
+      screen.container.querySelector<HTMLButtonElement>(
+        'button[data-sidebar-row="section:projects:more"]',
+      );
+
+    await expect.poll(folderNames).toEqual(["alpha", "beta", "gamma"]);
+    expect(moreButton()?.textContent).toBe("Show 2 more");
+
+    await act(() => moreButton()!.click());
+    await expect.poll(folderNames).toEqual(["alpha", "beta", "gamma", "delta", "epsilon"]);
+    expect(moreButton()?.textContent).toBe("Show less");
+
+    await act(() => moreButton()!.click());
+    await expect.poll(folderNames).toEqual(["alpha", "beta", "gamma"]);
+    expect(moreButton()?.textContent).toBe("Show 2 more");
+  });
 });

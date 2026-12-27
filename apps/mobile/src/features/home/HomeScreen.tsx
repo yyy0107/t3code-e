@@ -499,6 +499,10 @@ export function HomeScreen(props: HomeScreenProps) {
     reorderSections,
     resetSectionOrder,
   } = useThreadListShelfPreferences();
+  const [projectsVisibleLimit, setProjectsVisibleLimit] = useState<number | undefined>(undefined);
+  if (collapsedSectionKeys.has("projects") && projectsVisibleLimit !== undefined) {
+    setProjectsVisibleLimit(undefined);
+  }
   const [recentVisibleLimit, setRecentVisibleLimit] = useState<number | undefined>(undefined);
   if (collapsedSectionKeys.has("recent") && recentVisibleLimit !== undefined) {
     setRecentVisibleLimit(undefined);
@@ -540,6 +544,7 @@ export function HomeScreen(props: HomeScreenProps) {
       scratchProjectKeys,
       showEmptyRecent,
       collapsedSections: collapsedSectionKeys,
+      projectsVisibleLimit,
       recentVisibleLimit,
     };
   }, [
@@ -548,6 +553,7 @@ export function HomeScreen(props: HomeScreenProps) {
     scratchProjectKeys,
     showEmptyRecent,
     collapsedSectionKeys,
+    projectsVisibleLimit,
     recentVisibleLimit,
   ]);
   const now = useThreadListNow(props.threads);
@@ -843,7 +849,10 @@ export function HomeScreen(props: HomeScreenProps) {
           if (target !== undefined) reorderSections(section, target);
         },
         onResetOrder: resetSectionOrder,
-        onSetRecentVisibleLimit: (nextLimit) => setRecentVisibleLimit(nextLimit ?? undefined),
+        onSetSectionVisibleLimit: (section, nextLimit) => {
+          if (section === "projects") setProjectsVisibleLimit(nextLimit ?? undefined);
+          else setRecentVisibleLimit(nextLimit ?? undefined);
+        },
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }

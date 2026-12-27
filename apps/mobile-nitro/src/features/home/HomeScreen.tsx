@@ -1001,6 +1001,7 @@ function ChatsContent() {
   const [folderVisibleLimitByKey, setFolderVisibleLimitByKey] = useState<
     ReadonlyMap<string, number>
   >(() => new Map());
+  const [projectsVisibleLimit, setProjectsVisibleLimit] = useState<number | undefined>(undefined);
   const [recentVisibleLimit, setRecentVisibleLimit] = useState<number | undefined>(undefined);
   const collapsedProjectFolderKeys = useMemo(
     () => new Set(preferences.threadListCollapsedProjectFolders),
@@ -1010,6 +1011,9 @@ function ChatsContent() {
     () => new Set(preferences.threadListCollapsedSections as ReadonlyArray<SidebarSectionId>),
     [preferences.threadListCollapsedSections],
   );
+  if (collapsedSections.has("projects") && projectsVisibleLimit !== undefined) {
+    setProjectsVisibleLimit(undefined);
+  }
   if (collapsedSections.has("recent") && recentVisibleLimit !== undefined) {
     setRecentVisibleLimit(undefined);
   }
@@ -1040,6 +1044,7 @@ function ChatsContent() {
       scratchProjectKeys,
       showEmptyRecent,
       collapsedSections,
+      projectsVisibleLimit,
       recentVisibleLimit,
     };
   }, [
@@ -1048,6 +1053,7 @@ function ChatsContent() {
     scratchProjectKeys,
     showEmptyRecent,
     collapsedSections,
+    projectsVisibleLimit,
     recentVisibleLimit,
   ]);
   const { projectFolders, folderScopeByKey } = useMemo(() => {
@@ -1591,6 +1597,7 @@ function ChatsContent() {
     const next = new Set(readPreferences().threadListCollapsedSections);
     if (!next.delete(section)) {
       next.add(section);
+      if (section === "projects") setProjectsVisibleLimit(undefined);
       if (section === "recent") setRecentVisibleLimit(undefined);
     }
     void savePreferences({ threadListCollapsedSections: [...next] });
@@ -1983,8 +1990,11 @@ function ChatsContent() {
             hiddenCount: entry.hiddenCount,
             nextVisibleLimit: entry.nextVisibleLimit,
             sidebarPane: inSidebar,
-            onPress: () =>
-              setRecentVisibleLimit(entry.hiddenCount > 0 ? entry.nextVisibleLimit : undefined),
+            onPress: () => {
+              const nextLimit = entry.hiddenCount > 0 ? entry.nextVisibleLimit : undefined;
+              if (entry.section === "projects") setProjectsVisibleLimit(nextLimit);
+              else setRecentVisibleLimit(nextLimit);
+            },
           },
         });
       } else if (entry.type === "list-project-folder-more") {
