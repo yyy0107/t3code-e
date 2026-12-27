@@ -8903,7 +8903,7 @@
   "68200add00794abe": "Test translation",
   "e23f2f16bade08e4": "Clear translation cache",
   "3ff3dc70aa94787d": "Model for new threads in this project.",
-  "d7aedaf2fd73c419": "Default model for new threads, selected automatically. Projects can override it.",
+  "f644a73f0a47810d": "New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.",
   "da6b32170d640ab8": "Default model for new threads. Projects can override it.",
   "7e128bf076790e29": "Automatic defaults differ. Select one environment or choose a shared model to edit effort.",
   "fccf8a01b9edab46": "Defaults differ. Select one environment or choose a shared model to edit effort.",

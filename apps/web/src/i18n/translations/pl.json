@@ -10107,7 +10107,7 @@
   "68200add00794abe": "Test translation",
   "e23f2f16bade08e4": "Clear translation cache",
   "3ff3dc70aa94787d": "Model nowych wątków w tym projekcie.",
-  "d7aedaf2fd73c419": "Domyślny model nowych wątków, wybierany automatycznie. Projekty mogą go nadpisać.",
+  "f644a73f0a47810d": "Nowe wątki używają modelu z bieżącego wątku lub ostatnio wybranego modelu. W przeciwnym razie używają modelu widocznego tutaj. Projekty mogą zastąpić to ustawienie.",
   "da6b32170d640ab8": "Domyślny model nowych wątków. Projekty mogą go nadpisać.",
   "7e128bf076790e29": "Automatyczne domyślne się różnią. Wybierz jedno środowisko albo wspólny model, aby edytować wysiłek.",
   "fccf8a01b9edab46": "Domyślne się różnią. Wybierz jedno środowisko albo wspólny model, aby edytować wysiłek.",
