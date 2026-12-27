@@ -1053,11 +1053,9 @@ export default function DiffPanel({
               omittedToolCallFiles > 0
             ? "partial"
             : "complete",
-    get blocks() {
-      return renderableFileEntries.map((entry) =>
-        diffReviewBlock(entry, fileStates.get(resolveFileDiffPath(entry.fileDiff))),
-      );
-    },
+    blocks: renderableFileEntries.map((entry) =>
+      diffReviewBlock(entry, fileStates.get(resolveFileDiffPath(entry.fileDiff))),
+    ),
   });
   const diffFileKeys = renderableFileEntries.map((file) => file.fileKey);
   const testFileCount = renderableFiles.filter((file) =>
@@ -1182,7 +1180,13 @@ export default function DiffPanel({
     if (revealDiffFile(selectedFilePath)) {
       externalRevealRef.current = key;
     }
-  }, [collapseScopeKey, selectedFilePath, selectedFileRevealRequestId, revealDiffFile]);
+  }, [
+    collapseScopeKey,
+    externalRevealRef,
+    selectedFilePath,
+    selectedFileRevealRequestId,
+    revealDiffFile,
+  ]);
 
   // A tracked repository's file is named from the thread's folder; on disk it belongs to the
   // repository's own folder, which may sit outside the thread's.
