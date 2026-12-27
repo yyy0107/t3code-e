@@ -3,6 +3,7 @@ import {
   createThreadGroupDestinationsCache,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
+  attentionFilter,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
@@ -62,6 +63,7 @@ import {
   ANDROID_READING_MAX_WIDTH,
   deriveCenteredContentHorizontalPadding,
 } from "../../lib/layout";
+import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
@@ -151,6 +153,9 @@ import {
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
+  readonly attentionOnly: boolean;
+  readonly onAttentionOnlyChange: (value: boolean) => void;
+  readonly onAttentionCountChange?: (count: number) => void;
   readonly selection: ThreadSelectionState;
   readonly onSelectionChange: (
     next: ThreadSelectionState | ((current: ThreadSelectionState) => ThreadSelectionState),
@@ -380,7 +385,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
     // A shrinking result list clamps the offset; keep the pre-search position for the list's remount.
-    if (!hasSearchQuery) {
+    if (!hasSearchQuery && !props.attentionOnly) {
       workspace?.recordScrollOffset(
         "threads",
         Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
@@ -469,7 +474,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleUnsettleThread = props.onUnsettleThread;
   const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${projectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${projectScopeKey ?? "all"}:${props.searchQuery.trim()}:${props.attentionOnly ? "1" : "0"}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -608,6 +613,7 @@ export function HomeScreen(props: HomeScreenProps) {
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
+    attentionOnly: props.attentionOnly,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -650,11 +656,15 @@ export function HomeScreen(props: HomeScreenProps) {
     item.type === "list-thread" ? [item.item.thread] : [],
   );
   const hasVisibleThreads = visibleThreads.length > 0;
-  const { onHasSelectableThreadsChange } = props;
+  const { onHasSelectableThreadsChange, onAttentionCountChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors filtered visible thread availability up to HomeRouteScreen's Android header filter menu
   useEffect(() => {
     onHasSelectableThreadsChange?.(hasVisibleThreads);
   }, [hasVisibleThreads, onHasSelectableThreadsChange]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors cross-project attention count up to HomeRouteScreen's header filter menu
+  useEffect(() => {
+    onAttentionCountChange?.(threadListLayout.attentionCount);
+  }, [threadListLayout.attentionCount, onAttentionCountChange]);
   const {
     selectionMode,
     selectedThreadKeys,
@@ -702,7 +712,7 @@ export function HomeScreen(props: HomeScreenProps) {
   if (lastListMounted !== listMounted) {
     setLastListMounted(listMounted);
     setRemountScrollIndex(
-      listMounted && Platform.OS === "android" && !hasSearchQuery
+      listMounted && Platform.OS === "android" && !hasSearchQuery && !props.attentionOnly
         ? scrollAnchor.resolve(homeListItems)
         : undefined,
     );
@@ -719,6 +729,7 @@ export function HomeScreen(props: HomeScreenProps) {
     homeListItems,
     props.visible &&
       !hasSearchQuery &&
+      !props.attentionOnly &&
       (searchMode === undefined || searchMode === "resting") &&
       pendingOrder === null &&
       activeNewTask === null &&
@@ -726,6 +737,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId,
     scopedProjectGroup?.key ?? null,
     () => listRef.current?.getState(),
+    props.attentionOnly,
   );
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
@@ -924,11 +936,12 @@ export function HomeScreen(props: HomeScreenProps) {
         selected={threadKey === selectedThreadKey}
         selectionMode={selectionMode}
         multiSelected={selectedThreadKeys.has(threadKey)}
-        onStartMultiSelect={startSelection}
+        onStartMultiSelect={props.attentionOnly ? undefined : startSelection}
         onToggleMultiSelect={toggleSelection}
         fullSwipeWidth={fullSwipeWidth}
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
+        attentionReason={item.item.attentionReason}
         variant={item.item.variant}
         outline={item.item.outline}
         groupEnd={item.item.groupEnd}
@@ -1064,7 +1077,7 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const recentSearchesOverlay = (
     <RecentSearchList
-      active={Boolean(props.searchActive) && !hasSearchQuery}
+      active={Boolean(props.searchActive) && !hasSearchQuery && !props.attentionOnly}
       onSelect={props.onSearchQueryChange}
       surface={sidebarSurface ? "drawer" : "screen"}
       contentInsetAdjustmentBehavior="never"
@@ -1076,6 +1089,31 @@ export function HomeScreen(props: HomeScreenProps) {
         paddingRight: contentSideInsets?.right ?? 0,
       }}
     />
+  );
+
+  const hasDisconnectedEnvironment = props.environments.some(
+    (environment) => environment.connectionState !== "connected",
+  );
+  const attentionCount = threadListLayout.attentionCount;
+  const attentionChipStrip = (
+    <View
+      className="flex-row items-center px-5 pb-2 pt-1"
+      style={{
+        paddingLeft: 20 + (contentSideInsets?.left ?? 0) + androidListGutter,
+        paddingRight: 20 + (contentSideInsets?.right ?? 0) + androidListGutter,
+      }}
+    >
+      <Chip
+        label={
+          attentionCount > 0 ? m(attentionFilter.badge(attentionCount)) : m(attentionFilter.label)
+        }
+        accessibilityLabel={`${m(props.attentionOnly ? attentionFilter.clear : attentionFilter.show)}. ${m(attentionFilter.accessibleCount(attentionCount))}`}
+        icon="bell.badge"
+        trailingIcon={props.attentionOnly ? "xmark" : undefined}
+        selected={props.attentionOnly}
+        onPress={() => props.onAttentionOnlyChange(!props.attentionOnly)}
+      />
+    </View>
   );
 
   if (!hasAnyThreads) {
@@ -1098,12 +1136,32 @@ export function HomeScreen(props: HomeScreenProps) {
             >
               <View className="w-full max-w-[430px]">
                 <EmptyState
-                  title={emptyState.title}
-                  detail={emptyState.detail}
-                  actionLabel={emptyState.showsAddEnvironment ? gt`Add environment` : undefined}
-                  onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
+                  title={props.attentionOnly ? m(attentionFilter.empty) : emptyState.title}
+                  detail={
+                    props.attentionOnly
+                      ? hasDisconnectedEnvironment
+                        ? m(attentionFilter.stale)
+                        : emptyState.detail
+                      : emptyState.detail
+                  }
+                  actionLabel={
+                    props.attentionOnly
+                      ? m(attentionFilter.clear)
+                      : emptyState.showsAddEnvironment
+                        ? gt`Add environment`
+                        : undefined
+                  }
+                  onAction={
+                    props.attentionOnly
+                      ? () => props.onAttentionOnlyChange(false)
+                      : emptyState.showsAddEnvironment
+                        ? props.onAddConnection
+                        : undefined
+                  }
                   action={
-                    Platform.OS === "android" && emptyState.showsAddEnvironment ? (
+                    Platform.OS === "android" &&
+                    emptyState.showsAddEnvironment &&
+                    !props.attentionOnly ? (
                       <FloatingActionButton
                         label={gt`Add environment`}
                         icon="plus"
@@ -1154,14 +1212,19 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          attentionOnly={props.attentionOnly}
+          attentionCount={attentionCount}
+          onToggleAttentionOnly={() => props.onAttentionOnlyChange(!props.attentionOnly)}
           selectionActive={selectionMode}
           onToggleSelectionMode={
-            visibleThreads.length > 0 || selectionMode
+            !props.attentionOnly && (visibleThreads.length > 0 || selectionMode)
               ? () => (selectionMode ? cancelSelection() : startSelection())
               : undefined
           }
         />
-      ) : null}
+      ) : (
+        attentionChipStrip
+      )}
     </>
   );
 
@@ -1176,6 +1239,22 @@ export function HomeScreen(props: HomeScreenProps) {
       <EmptyState
         title={gt`Search failed`}
         detail={gt`Couldn't search messages for "${{ query: props.searchQuery }}". Change the search to try again.`}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : props.attentionOnly && hasSearchQuery ? (
+      <EmptyState
+        title={m(attentionFilter.noMatch)}
+        detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+        actionLabel={m(attentionFilter.clear)}
+        onAction={() => props.onAttentionOnlyChange(false)}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : props.attentionOnly ? (
+      <EmptyState
+        title={m(attentionFilter.empty)}
+        detail={hasDisconnectedEnvironment ? m(attentionFilter.stale) : ""}
+        actionLabel={m(attentionFilter.clear)}
+        onAction={() => props.onAttentionOnlyChange(false)}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : hasSearchQuery ? (
@@ -1209,6 +1288,8 @@ export function HomeScreen(props: HomeScreenProps) {
       <View className={containerClassName}>
         <ScreenContent surface="screen">
           <View className="flex-1">
+            <HomeTopContentSpacer />
+            {attentionChipStrip}
             <View
               className="flex-1 items-center justify-center px-4"
               style={{ paddingBottom: insets.bottom }}

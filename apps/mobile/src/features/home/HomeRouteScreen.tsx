@@ -96,6 +96,7 @@ export function HomeRouteScreen() {
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
+  const [attentionCount, setAttentionCount] = useState(0);
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
@@ -156,8 +157,10 @@ export function HomeRouteScreen() {
     options: listOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
+    setAttentionOnly,
   } = useHomeListOptions(availableEnvironmentIds);
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
+  const attentionOnly = listOptions.attentionOnly;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -187,7 +190,7 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}`;
+  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}:${attentionOnly ? "1" : "0"}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -222,7 +225,8 @@ export function HomeRouteScreen() {
           accessibilityLabel: gt`Search threads`,
         }}
         filter={{
-          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+          customized:
+            selectedEnvironmentId !== null || selectedProjectKey !== null || attentionOnly,
           items: buildHomeListFilterMenuItems(
             {
               environments,
@@ -231,7 +235,10 @@ export function HomeRouteScreen() {
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
               onProjectChange: setSelectedProjectKey,
-              ...(hasSelectableThreads && !effectiveSelection.active
+              attentionOnly,
+              attentionCount,
+              onToggleAttentionOnly: () => setAttentionOnly(!attentionOnly),
+              ...(hasSelectableThreads && !effectiveSelection.active && !attentionOnly
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
             },
@@ -241,6 +248,9 @@ export function HomeRouteScreen() {
       />
 
       <HomeScreen
+        attentionOnly={attentionOnly}
+        onAttentionOnlyChange={setAttentionOnly}
+        onAttentionCountChange={setAttentionCount}
         bulkActions={threadListActions}
         catalogState={catalogState}
         environments={environments}

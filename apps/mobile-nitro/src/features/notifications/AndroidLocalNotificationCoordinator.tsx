@@ -1,3 +1,6 @@
+import { deadlineStore } from "@t3tools/client-runtime/clock";
+import { createForegroundReturnTracker } from "../../connection/appStateWakeups.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect } from "react";
@@ -40,12 +43,16 @@ const localNotificationInputsAtom = Atom.make((get) => ({
   account: get(cloudAccountAtom),
 })).pipe(Atom.withLabel("nitro:android-local-notifications:inputs"));
 
-function configureNativeDefaults(accountId: string | null, ongoingEnabled: boolean): void {
+function configureNativeDefaults(
+  deviceId: string,
+  accountId: string | null,
+  ongoingEnabled: boolean,
+): void {
   try {
     const build = t3Platform().getAppBuild();
     const scheme = build.bundleId.endsWith(".dev") ? "t3nitro-dev" : "t3nitro";
     t3Platform().configureAndroidAgentNotifications(
-      loadOrCreateDeviceId(),
+      deviceId,
       accountId ?? "local",
       scheme,
       ongoingEnabled,
@@ -64,16 +71,30 @@ export function AndroidLocalNotificationCoordinator() {
     if (Platform.OS !== "android" || !IS_SELF_HOSTED_AUTH) return;
 
     const tracker = createAndroidLocalNotificationTracker();
-    let lastConfiguredKey: string | null = null;
+    let configured: { deviceId: string; accountId: string | null; ongoing: boolean } | null = null;
+    let deadline: number | null = null;
+    let stopDeadline: (() => void) | undefined;
+    const returned = createForegroundReturnTracker(currentAppState());
 
     const evaluate = () => {
       const { threads, projectTitlesByKey, liveEnvironmentIds, preferences, account } =
         appAtomRegistry.get(localNotificationInputsAtom);
       const ongoingEnabled = preferences.liveActivitiesEnabled !== false;
-      const configKey = `${account?.userId ?? "local"}:${ongoingEnabled}`;
-      if (configKey !== lastConfiguredKey) {
-        lastConfiguredKey = configKey;
-        configureNativeDefaults(account?.userId ?? null, ongoingEnabled);
+      const accountId = account?.userId ?? null;
+      if (
+        configured === null ||
+        configured.accountId !== accountId ||
+        configured.ongoing !== ongoingEnabled
+      ) {
+        try {
+          const deviceId = loadOrCreateDeviceId();
+          if (configured?.accountId !== accountId || configured.deviceId !== deviceId)
+            tracker.reset();
+          configureNativeDefaults(deviceId, accountId, ongoingEnabled);
+          configured = { deviceId, accountId, ongoing: ongoingEnabled };
+        } catch {
+          return;
+        }
       }
 
       const payloads = tracker.observe({
@@ -88,15 +109,29 @@ export function AndroidLocalNotificationCoordinator() {
         try {
           t3Platform().deliverAndroidAgentNotification(JSON.stringify(payload));
         } catch {
-          // Non-fatal if native notification host is unavailable.
+          tracker.invalidateView();
         }
+      }
+      const next = tracker.nextDeadlineMs();
+      if (deadline === next) return;
+      stopDeadline?.();
+      deadline = next;
+      if (next !== null) {
+        const store = deadlineStore(next);
+        stopDeadline = store.subscribe(evaluate);
+        if (store.getSnapshot()) evaluate();
       }
     };
 
+    const stopAppState = onAppStateChange((state) => {
+      if (returned(state)) evaluate();
+    });
     const unsubscribe = appAtomRegistry.subscribe(localNotificationInputsAtom, evaluate);
     evaluate();
     return () => {
       unsubscribe();
+      stopAppState();
+      stopDeadline?.();
       tracker.reset();
     };
   }, []);

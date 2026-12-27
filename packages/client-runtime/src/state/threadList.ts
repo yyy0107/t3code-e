@@ -7,6 +7,8 @@ import {
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 
+import { msg, part, plural } from "gt-i18n";
+import { resolveThreadAttentionReason, type AttentionReason } from "./threadStatus.ts";
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -17,6 +19,7 @@ import {
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
 import {
+  filterSearchableThreads,
   insertLead,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -454,6 +457,120 @@ export function deriveThreadListShelves<
 }
 
 /** Message matches by `threadSearchMatchKey`, best first; `leads` marks `leadFor`. */
+export const attentionFilter = {
+  label: msg({ context: "thread list filter" })`Needs attention`,
+  show: msg({ context: "thread list filter" })`Show threads needing attention`,
+  clear: msg({ context: "thread list filter" })`Show all threads`,
+  empty: msg({ context: "thread list filter" })`No threads need attention in this view`,
+  stale: msg({ context: "thread list filter" })`Some environments are out of sync`,
+  more: msg({ context: "thread list filter" })`Show more`,
+  noMatch: msg({ context: "thread list filter" })`No matching threads`,
+  badge: (count: number) => msg({ context: "thread list filter" })`Needs attention (${{ count }})`,
+  accessibleCount: (count: number) =>
+    msg({ context: "thread list filter" })`${plural(
+      { count },
+      {
+        one: part`${{ count }} thread needs attention`,
+        other: part`${{ count }} threads need attention`,
+      },
+    )}`,
+};
+
+export interface AttentionRow {
+  readonly key: string;
+  readonly thread: EnvironmentThreadShell;
+  readonly section: Exclude<ThreadListSection, "snoozed">;
+  readonly reason: AttentionReason;
+}
+
+export interface AttentionSummary {
+  readonly rows: readonly AttentionRow[];
+  readonly total: number;
+  readonly byReason: Readonly<Record<AttentionReason, number>>;
+}
+
+export function selectThreadAttention(input: {
+  readonly partition: Pick<
+    ThreadListPartition<EnvironmentThreadShell>,
+    "pinnedThreads" | "activeThreads" | "workingThreads" | "settledThreads"
+  >;
+  readonly now: string;
+  readonly localVisits?: Readonly<Record<string, string>> | undefined;
+}): AttentionSummary {
+  const groups: Record<AttentionReason, AttentionRow[]> = {
+    approval: [],
+    input: [],
+    action: [],
+    request: [],
+    failed: [],
+    limited: [],
+    denied: [],
+    unread: [],
+  };
+  const byReason = {
+    approval: 0,
+    input: 0,
+    action: 0,
+    request: 0,
+    failed: 0,
+    limited: 0,
+    denied: 0,
+    unread: 0,
+  };
+  const seen = new Set<string>();
+  const { partition, now, localVisits } = input;
+  for (const section of ["pinned", "active", "working", "settled"] as const) {
+    for (const thread of partition[`${section}Threads`]) {
+      if (
+        thread.deletedAt != null ||
+        thread.archivedAt != null ||
+        (thread.snoozedUntil != null && effectiveSnoozed(thread, { now }))
+      )
+        continue;
+      const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+      const reason = resolveThreadAttentionReason(thread, {
+        settled: section === "settled",
+        localVisitedAt: localVisits?.[key],
+      });
+      if (reason === null || seen.has(key)) continue;
+      seen.add(key);
+      groups[reason].push({ key, thread, section, reason });
+      byReason[reason]++;
+    }
+  }
+  const rows = Object.values(groups).flat();
+  return { rows, total: rows.length, byReason };
+}
+
+const EMPTY_CONTENT_KEYS: ReadonlySet<string> = new Set();
+
+export function selectAttentionResults(input: {
+  readonly summary: AttentionSummary;
+  readonly query: string;
+  readonly messageMatches?: ThreadListMessageMatches | undefined;
+  readonly nowMs: number;
+  readonly options?: ThreadListSearchOptions<EnvironmentThreadShell>;
+}) {
+  const { rows } = input.summary;
+  if (!foldSearchQuery(input.query)) return { rows, contentOnlyThreadKeys: EMPTY_CONTENT_KEYS };
+  const byThread = new Map(rows.map((row) => [row.thread, row]));
+  const { results, contentMatches } = searchThreadList(
+    filterSearchableThreads(rows.map((row) => row.thread)),
+    input.query,
+    input.messageMatches,
+    input.nowMs,
+    input.options,
+  );
+  return {
+    rows: results.map((thread) => byThread.get(thread)!),
+    contentOnlyThreadKeys: new Set(
+      contentMatches.map((thread) =>
+        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      ),
+    ),
+  };
+}
+
 export type ThreadListMessageMatches = ReadonlyMap<string, { readonly leads?: boolean }>;
 
 export interface ThreadListSearchOptions<T> {

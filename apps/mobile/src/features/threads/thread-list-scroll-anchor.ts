@@ -12,6 +12,7 @@ interface AnchorSnapshot<ItemT extends ScrollAnchorItem> {
   readonly enabled: boolean;
   readonly environmentId: string | null;
   readonly projectKey: string | null;
+  readonly attentionOnly: boolean;
 }
 
 /** `next` only adds unpinned active rows to `prev`, above any shelf, and keeps the rest as is. */
@@ -106,10 +107,11 @@ export function useThreadListScrollAnchor<ItemT extends ScrollAnchorItem>(
   environmentId: string | null,
   projectKey: string | null,
   getListState: () => { readonly isAtStart: boolean; readonly scroll: number } | undefined,
+  attentionOnly = false,
 ) {
   const committedRef = useRef<AnchorSnapshot<ItemT> | null>(null);
   const cachedRef = useRef<{ next: AnchorSnapshot<ItemT>; allowed: boolean } | null>(null);
-  const next: AnchorSnapshot<ItemT> = { items, enabled, environmentId, projectKey };
+  const next: AnchorSnapshot<ItemT> = { items, enabled, environmentId, projectKey, attentionOnly };
   // Runs on the list wrapper in commitLayoutEffects after LegendList reads committedRef.
   const bindContainer = (node: unknown) => {
     if (node !== null) committedRef.current = next;
@@ -122,8 +124,10 @@ export function useThreadListScrollAnchor<ItemT extends ScrollAnchorItem>(
     const allowed =
       data === items &&
       enabled &&
+      !attentionOnly &&
       prev !== null &&
       prev.enabled &&
+      prev.attentionOnly === attentionOnly &&
       prev.environmentId === environmentId &&
       prev.projectKey === projectKey &&
       state !== undefined &&

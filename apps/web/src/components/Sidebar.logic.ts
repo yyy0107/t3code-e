@@ -1008,15 +1008,7 @@ export function useThreadJumpHintsVisible(
   );
 }
 
-export function resolveThreadLastVisitedAt(
-  serverLastVisitedAt: string | null | undefined,
-  localLastVisitedAt: string | undefined,
-): string | undefined {
-  // Server visits override local watermarks, including mark-unread rewinds; use local values only on older
-  // servers.
-  if (serverLastVisitedAt === undefined) return localLastVisitedAt;
-  return serverLastVisitedAt ?? undefined;
-}
+export { resolveThreadLastVisitedAt } from "@t3tools/client-runtime/state/thread-status";
 
 // Suppress trailing double-click navigation; keyboard and synthetic clicks use detail 0.
 export function isTrailingDoubleClick(detail: number): boolean {

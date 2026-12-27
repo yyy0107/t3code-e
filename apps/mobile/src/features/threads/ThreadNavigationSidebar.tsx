@@ -6,6 +6,7 @@ import {
   createThreadGroupDestinationsCache,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
+  attentionFilter,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
@@ -46,6 +47,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
@@ -233,8 +235,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
-  const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
+  const { options, setSelectedEnvironmentId, setSelectedProjectKey, setAttentionOnly } =
     useHomeListOptions(availableEnvironmentIds);
+  const attentionOnly = options.attentionOnly;
   const searchEnvironmentIds =
     options.selectedEnvironmentId === null
       ? workspaceEnvironments
@@ -308,7 +311,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const listActive = tabActive && props.visible;
-  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}:${attentionOnly ? "1" : "0"}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -452,6 +455,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
+    attentionOnly,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -531,12 +535,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     tabActive &&
       props.visible &&
       !searching &&
+      !attentionOnly &&
       pendingOrder === null &&
       activeNewTask === null &&
       shelfPreferencesLoaded,
     options.selectedEnvironmentId,
     selectedProjectKey,
     () => listRef.current?.getState(),
+    attentionOnly,
   );
 
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
@@ -700,10 +706,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             rowLayout={rowLayout}
             selectionMode={selectionMode}
             multiSelected={selectedThreadKeys.has(threadKey)}
-            onStartMultiSelect={startSelection}
+            onStartMultiSelect={attentionOnly ? undefined : startSelection}
             onToggleMultiSelect={toggleSelection}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
+            attentionReason={item.item.attentionReason}
             variant={item.item.variant}
             outline={item.item.outline}
             groupEnd={item.item.groupEnd}
@@ -897,7 +904,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         accessibilityLabel: gt`Search threads`,
       }}
       filter={{
-        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
+        customized:
+          options.selectedEnvironmentId !== null || selectedProjectKey !== null || attentionOnly,
         items: buildHomeListFilterMenuItems(
           {
             environments,
@@ -906,7 +914,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
-            ...(visibleThreads.length > 0 && !selectionMode
+            attentionOnly,
+            attentionCount: threadListLayout.attentionCount,
+            onToggleAttentionOnly: () => setAttentionOnly(!attentionOnly),
+            ...(visibleThreads.length > 0 && !selectionMode && !attentionOnly
               ? { onSelectThreads: () => startSelection() }
               : {}),
           },
@@ -919,6 +930,26 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         onRequestVisibility: props.onRequestVisibility,
       }}
     />
+  );
+  const attentionCount = threadListLayout.attentionCount;
+  const hasDisconnectedEnvironment = environments.some(
+    (environment) => environment.connectionState !== "connected",
+  );
+  const attentionChipBar = (
+    <View className="flex-row items-center px-3 pb-2 pt-1">
+      <Chip
+        label={
+          attentionCount > 0
+            ? messages(attentionFilter.badge(attentionCount))
+            : messages(attentionFilter.label)
+        }
+        accessibilityLabel={`${messages(attentionOnly ? attentionFilter.clear : attentionFilter.show)}. ${messages(attentionFilter.accessibleCount(attentionCount))}`}
+        icon="bell.badge"
+        trailingIcon={attentionOnly ? "xmark" : undefined}
+        selected={attentionOnly}
+        onPress={() => setAttentionOnly(!attentionOnly)}
+      />
+    </View>
   );
   const showAddEnvironment =
     !catalogState.isLoadingConnections &&
@@ -935,19 +966,34 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       >
         {catalogState.isLoadingConnections
           ? gt`Loading threads…`
-          : showAddEnvironment
+          : showAddEnvironment && !attentionOnly
             ? gt`No environments connected`
             : props.searchQuery.trim().length > 0
               ? threadSearch.isPending
                 ? gt`Searching thread messages…`
                 : threadSearch.failed
                   ? gt`Couldn't search thread messages`
-                  : gt`No matching threads`
-              : selectedProjectScope !== null
-                ? gt`No threads in ${{ project: selectedProjectScope.title }}`
-                : gt`No threads yet`}
+                  : attentionOnly
+                    ? messages(attentionFilter.noMatch)
+                    : gt`No matching threads`
+              : attentionOnly
+                ? hasDisconnectedEnvironment
+                  ? `${messages(attentionFilter.empty)}. ${messages(attentionFilter.stale)}`
+                  : messages(attentionFilter.empty)
+                : selectedProjectScope !== null
+                  ? gt`No threads in ${{ project: selectedProjectScope.title }}`
+                  : gt`No threads yet`}
       </Text>
-      {showAddEnvironment ? (
+      {attentionOnly ? (
+        <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
+          <Button
+            tone="secondary"
+            size="compact"
+            label={messages(attentionFilter.clear)}
+            onPress={() => setAttentionOnly(false)}
+          />
+        </View>
+      ) : showAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
           <Button
             tone="primary"
@@ -963,7 +1009,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const recentSearchesOverlay = (
     <RecentSearchList
-      active={searchActive && !searching}
+      active={searchActive && !searching && !attentionOnly}
       onSelect={props.onSearchQueryChange}
       surface="drawer"
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
@@ -1015,6 +1061,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={attentionChipBar}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -1047,7 +1094,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         }}
       >
         {listItems.length === 0 ? (
-          <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          <View className="flex-1">
+            {attentionChipBar}
+            <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          </View>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -1079,6 +1129,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={attentionChipBar}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

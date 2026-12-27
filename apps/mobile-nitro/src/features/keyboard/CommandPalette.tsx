@@ -13,6 +13,7 @@ import {
   sortProjectsByGroupOrder,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  attentionFilter,
   resolveSidebarLayoutMode,
   SIDEBAR_LAYOUT_MODE_LABELS,
   SIDEBAR_LAYOUT_MODES,
@@ -77,6 +78,7 @@ import {
   openAppLink,
   openNewChatWithDraft,
   openTabDetail,
+  revealChatsList,
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
@@ -84,7 +86,7 @@ import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { useThreadSearch } from "../../state/threadList.ts";
+import { threadAttentionOnlyAtom, useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -135,6 +137,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   "sidebarLayout:timeline": "list.bullet",
   "sidebarLayout:projects": "folder",
   "sidebarLayout:sections": "square.grid.2x2",
+  sidebarAttention: "tray",
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
@@ -408,6 +411,7 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const attentionOnly = useAtomValue(threadAttentionOnlyAtom);
 
   const contentMatchByKey = useMemo(
     () =>
@@ -542,6 +546,18 @@ function OpenCommandPaletteContent() {
         run: () => runCommand("toggleSidebar"),
       });
     }
+
+    actions.push({
+      key: "sidebarAttention",
+      kind: "action",
+      title: m(attentionOnly ? attentionFilter.clear : attentionFilter.show),
+      searchTerms: ["sidebar", "attention", "pending", "unread", m(attentionFilter.label)],
+      run: () => {
+        const next = !appAtomRegistry.get(threadAttentionOnlyAtom);
+        appAtomRegistry.set(threadAttentionOnlyAtom, next);
+        if (next) revealChatsList();
+      },
+    });
 
     for (const mode of SIDEBAR_LAYOUT_MODES) {
       if (mode === sidebarLayoutMode) continue;
@@ -718,6 +734,7 @@ function OpenCommandPaletteContent() {
     activeThread,
     activeThreadRef,
     switchBack,
+    attentionOnly,
     sidebarLayoutMode,
     canMoveWorkspace,
     shareWithGuestAllowed,

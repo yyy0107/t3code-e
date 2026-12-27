@@ -170,6 +170,24 @@ export function effectiveSnoozed(
   return !threadRaisedHandWhileSnoozed(shell);
 }
 
+/**
+ * Whether completion notifications are suppressed by snooze. A completion that landed
+ * during the snooze stays suppressed even when its update is processed after the wake.
+ */
+export function isSnoozedForNotification(
+  thread: ThreadSnoozeShell,
+  completedAt: number | null,
+  now: number | string,
+): boolean {
+  if (
+    effectiveSnoozed(thread, { now: typeof now === "number" ? new Date(now).toISOString() : now })
+  )
+    return true;
+  if (completedAt === null || !Number.isFinite(completedAt)) return false;
+  if (thread.snoozedAt != null && completedAt < Date.parse(thread.snoozedAt)) return false;
+  return effectiveSnoozed(thread, { now: new Date(completedAt).toISOString() });
+}
+
 export function threadWokeAt(
   shell: ThreadSnoozeShell,
   options: { readonly now: string },

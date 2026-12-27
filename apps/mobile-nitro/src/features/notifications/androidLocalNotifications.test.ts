@@ -1,9 +1,26 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  presentThreadShell,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { previewThreads } from "@t3tools/client-runtime/thread-row-preview-threads";
+import {
+  EnvironmentId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createAndroidLocalNotificationTracker } from "./androidLocalNotifications.ts";
+
+const base = previewThreads({
+  environmentId: EnvironmentId.make("env-1"),
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  now: Date.parse("2026-12-27T04:00:00Z"),
+  random: null,
+})[0]!.thread.source;
 
 function makeThreadShell(overrides: {
   readonly environmentId?: string;
@@ -14,61 +31,35 @@ function makeThreadShell(overrides: {
   readonly pendingApprovalId?: string | null;
   readonly pendingInputId?: string | null;
   readonly updatedAtIso?: string;
+  readonly snoozedAt?: string;
+  readonly snoozedUntil?: string;
 }): EnvironmentThreadShell {
-  const environmentId = (overrides.environmentId ?? "env-1") as EnvironmentId;
-  const id = (overrides.id ?? "thread-1") as ThreadId;
-  const projectId = (overrides.projectId ?? "proj-1") as ProjectId;
-  const updatedAtIso = overrides.updatedAtIso ?? "2026-12-27T04:00:00.000Z";
+  const updatedAt = DateTime.makeUnsafe(overrides.updatedAtIso ?? "2026-12-27T04:00:00.000Z");
   const status = overrides.status ?? "idle";
-  const pendingRuntimeRequest = overrides.pendingApprovalId
-    ? {
-        id: overrides.pendingApprovalId,
-        kind: "command_approval",
-        userOnly: false,
-      }
-    : overrides.pendingInputId
-      ? {
-          id: overrides.pendingInputId,
-          kind: "user_input",
-          userOnly: true,
-        }
-      : null;
-
-  const source = {
-    id,
-    projectId,
+  const requestId = overrides.pendingApprovalId ?? overrides.pendingInputId;
+  return presentThreadShell(EnvironmentId.make(overrides.environmentId ?? "env-1"), {
+    ...base,
+    id: ThreadId.make(overrides.id ?? "thread-1"),
+    projectId: ProjectId.make(overrides.projectId ?? "proj-1"),
     title: overrides.title ?? "Fix build",
     status,
-    activityRunStatus: status === "running" ? "running" : null,
-    delegatedFrom: null,
-    lineage: { relationshipToParent: null, parentThreadId: null, sideChat: false },
-    latestRunBackgroundWake: false,
-    latestRunQuiet: false,
-    latestRunStopRequested: false,
-    modelSelection: { provider: "codex", model: "gpt-5" },
-    pendingBackgroundTasks: [],
-    pendingRuntimeRequest,
-    settledOverride: null,
-    updatedAt: DateTime.makeUnsafe(updatedAtIso),
-  } as unknown as EnvironmentThreadShell["source"];
-
-  return {
-    environmentId,
-    id,
-    projectId,
-    title: source.title,
-    archivedAt: null,
-    deletedAt: null,
-    snoozedUntil: null,
-    updatedAt: updatedAtIso,
-    pendingBackgroundTasks: [],
-    pendingSubagentRequest: null,
-    source,
-  } as unknown as EnvironmentThreadShell;
+    activeRunId: status === "running" ? base.latestRunId : null,
+    latestRunCompletedAt: status === "failed" || status === "completed" ? updatedAt : null,
+    pendingRuntimeRequest: requestId
+      ? {
+          id: RuntimeRequestId.make(requestId),
+          kind: overrides.pendingApprovalId ? "dynamic_tool_call" : "user_input",
+          createdAt: updatedAt,
+        }
+      : null,
+    snoozedAt: overrides.snoozedAt ? DateTime.makeUnsafe(overrides.snoozedAt) : null,
+    snoozedUntil: overrides.snoozedUntil ? DateTime.makeUnsafe(overrides.snoozedUntil) : null,
+    updatedAt,
+  });
 }
 
 describe("createAndroidLocalNotificationTracker", () => {
-  const envId = "env-1" as EnvironmentId;
+  const envId = EnvironmentId.make("env-1");
   const liveEnvironmentIds = new Set<EnvironmentId>([envId]);
   const projectTitlesByKey = new Map([["env-1:proj-1", "t3code"]]);
 
@@ -125,6 +116,127 @@ describe("createAndroidLocalNotificationTracker", () => {
     ]);
   });
 
+  const snapshot = {
+    projectTitlesByKey,
+    liveEnvironmentIds,
+    notificationsOnlyWhenNeeded: false,
+    liveActivitiesEnabled: true,
+    nowMs: Date.parse("2026-12-27T04:01:00Z"),
+  };
+
+  it("observes hidden runs so a failure wakes and alerts once, but a late success stays silent", () => {
+    const tracker = createAndroidLocalNotificationTracker();
+    const snooze = { snoozedAt: "2026-12-27T04:00:00Z", snoozedUntil: "2026-12-27T05:00:00Z" };
+    const run = makeThreadShell({ ...snooze, status: "running" });
+    const failed = makeThreadShell({
+      ...snooze,
+      status: "failed",
+      updatedAtIso: "2026-12-27T04:05:00Z",
+    });
+    const late = makeThreadShell({
+      ...snooze,
+      id: "late",
+      status: "completed",
+      updatedAtIso: "2026-12-27T04:06:00Z",
+    });
+    const other = makeThreadShell({ ...snooze, id: "late", status: "running" });
+    expect(tracker.observe({ ...snapshot, threads: [run, other] })).toEqual([]);
+    const input = {
+      ...snapshot,
+      threads: [failed, other],
+      nowMs: Date.parse("2026-12-27T04:07:00Z"),
+    };
+    expect(tracker.observe(input)).toMatchObject([
+      { activity_phase: "failed", alert_path: "/threads/env-1/thread-1" },
+    ]);
+    expect(tracker.observe(input)).toEqual([]);
+    expect(
+      tracker.observe({ ...snapshot, threads: [late], nowMs: Date.parse(snooze.snoozedUntil) }),
+    ).toEqual([
+      {
+        t3_kind: "agent_activity",
+        active: "false",
+        activity_expires_at: "0",
+        updated_at: String(Date.parse(snooze.snoozedUntil)),
+      },
+    ]);
+  });
+
+  it("updates counts below the five-line preview and never repeats an alert for a rename", () => {
+    const tracker = createAndroidLocalNotificationTracker();
+    const first = Array.from({ length: 5 }, (_, i) =>
+      makeThreadShell({ id: String(i), status: "running", pendingApprovalId: String(i) }),
+    );
+    const sixth = makeThreadShell({ status: "running", updatedAtIso: "2026-12-27T03:59:00Z" });
+    const waiting = makeThreadShell({
+      status: "running",
+      updatedAtIso: "2026-12-27T03:59:00Z",
+      pendingInputId: "ask",
+    });
+    const frames = [first, [...first, sixth], [...first, waiting], [...first, sixth], first];
+    const payloads = frames.flatMap((threads) => tracker.observe({ ...snapshot, threads }));
+    expect(
+      payloads.map((p) => [p.activity_active_count, p.activity_attention_count, p.alert_path]),
+    ).toEqual([
+      ["5", "5", undefined],
+      ["6", "5", undefined],
+      ["6", "6", "/threads/env-1/thread-1"],
+      ["6", "5", undefined],
+      ["5", "5", undefined],
+    ]);
+    for (const [i, payload] of payloads.entries()) {
+      expect(payload.updated_at).toBe(String(snapshot.nowMs + i));
+      expect(payload.activity_path).toBe("/threads/env-1/0");
+      expect(payload.activity_line_4).toBe("Approval\tFix build\tt3code");
+      expect(payload.activity_line_5).toBeUndefined();
+    }
+    const rename = {
+      ...snapshot,
+      threads: first,
+      projectTitlesByKey: new Map([["env-1:proj-1", "New\tname"]]),
+    };
+    const [changed] = tracker.observe(rename);
+    expect(changed?.activity_line_0).toBe("Approval\tFix build\tNew name");
+    expect(changed?.alert_id).toBeUndefined();
+    expect(tracker.observe({ ...rename, nowMs: snapshot.nowMs + 1000 })).toEqual([]);
+    expect(tracker.observe({ ...rename, liveActivitiesEnabled: false })).toMatchObject([
+      { activity_expires_at: "0" },
+    ]);
+    expect(tracker.observe({ ...rename, liveActivitiesEnabled: false })).toEqual([]);
+  });
+
+  it("restores an old question silently at its deadline and reseeds only disconnected environments", () => {
+    const tracker = createAndroidLocalNotificationTracker();
+    const snooze = { snoozedAt: "2026-12-27T04:00:00Z", snoozedUntil: "2026-12-27T05:00:00Z" };
+    const question = makeThreadShell({ ...snooze, pendingInputId: "q", status: "running" });
+    expect(tracker.observe({ ...snapshot, threads: [question] })).toEqual([]);
+    const nowMs = Date.parse(snooze.snoozedUntil);
+    expect(tracker.nextDeadlineMs()).toBe(nowMs);
+    const [wake] = tracker.observe({ ...snapshot, threads: [question], nowMs });
+    expect(wake?.activity_attention_count).toBe("1");
+    expect(wake?.alert_id).toBeUndefined();
+    expect(tracker.nextDeadlineMs()).toBeNull();
+    const other = makeThreadShell({ environmentId: "env-2", status: "running" });
+    const both = new Set([envId, other.environmentId]);
+    tracker.observe({
+      ...snapshot,
+      liveEnvironmentIds: new Set([other.environmentId]),
+      threads: [question, other],
+      nowMs,
+    });
+    const failed = makeThreadShell({ environmentId: "env-2", status: "failed" });
+    const reconnected = {
+      ...snapshot,
+      liveEnvironmentIds: both,
+      threads: [question, failed],
+      nowMs,
+    };
+    expect(tracker.observe(reconnected)).toMatchObject([{ alert_path: "/threads/env-2/thread-1" }]);
+    expect(tracker.nextDeadlineMs()).toBe(nowMs + 300_000);
+    const [removed] = tracker.observe({ ...reconnected, threads: [question] });
+    expect(removed?.activity_line_1).toBeUndefined();
+    expect(tracker.nextDeadlineMs()).toBeNull();
+  });
   it("baselines existing threads without firing alerts, then alerts on approval and completion", () => {
     const tracker = createAndroidLocalNotificationTracker();
 

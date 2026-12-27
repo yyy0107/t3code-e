@@ -1,4 +1,5 @@
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { attentionFilter } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as Arr from "effect/Array";
@@ -53,11 +54,28 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly attentionOnly?: boolean;
+    readonly attentionCount?: number;
+    readonly onToggleAttentionOnly?: () => void;
     readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [
+    ...(props.onToggleAttentionOnly
+      ? [
+          {
+            id: "attention-only",
+            title:
+              props.attentionCount !== undefined && props.attentionCount > 0
+                ? resolve(attentionFilter.badge(props.attentionCount))
+                : resolve(attentionFilter.label),
+            icon: "bell.badge",
+            selected: props.attentionOnly === true,
+            onPress: props.onToggleAttentionOnly,
+          },
+        ]
+      : []),
     ...(props.onSelectThreads
       ? [
           {

@@ -1,4 +1,5 @@
-import { useGT } from "gt-react-native";
+import { attentionFilter } from "@t3tools/client-runtime/state/thread-list";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
@@ -17,13 +18,19 @@ export function ThreadListFilters(props: {
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly attentionOnly?: boolean;
+  readonly attentionCount?: number;
+  readonly onToggleAttentionOnly?: () => void;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { themeAppearance } = useAppearancePreferences();
+  const attentionCount = props.attentionCount ?? 0;
+  const attentionOnly = props.attentionOnly === true;
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
   );
@@ -37,6 +44,20 @@ export function ThreadListFilters(props: {
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
+      {props.onToggleAttentionOnly ? (
+        <Chip
+          label={
+            attentionCount > 0 ? m(attentionFilter.badge(attentionCount)) : m(attentionFilter.label)
+          }
+          accessibilityLabel={`${m(attentionOnly ? attentionFilter.clear : attentionFilter.show)}. ${m(attentionFilter.accessibleCount(attentionCount))}`}
+          icon="bell.badge"
+          trailingIcon={attentionOnly ? "xmark" : undefined}
+          selected={attentionOnly}
+          glass
+          colorScheme={themeAppearance}
+          onPress={props.onToggleAttentionOnly}
+        />
+      ) : null}
       <ListFilterMenu
         label={selectedEnvironment?.label ?? gt`All environments`}
         selectionIcon={selectedEnvironment?.icon}
@@ -94,7 +115,9 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {props.selectedEnvironmentId !== null ||
+      props.selectedProjectKey !== null ||
+      attentionOnly ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
@@ -102,6 +125,7 @@ export function ThreadListFilters(props: {
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
+            if (attentionOnly) props.onToggleAttentionOnly?.();
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

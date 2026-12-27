@@ -96,6 +96,9 @@ class T3KeyboardCommandsView(
     }
     if (!event.isCtrlPressed) return null
     return when {
+      event.keyCode == KeyEvent.KEYCODE_K &&
+        !event.isShiftPressed && !event.isAltPressed && !event.isMetaPressed ->
+        "commandPalette"
       event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed && event.isAltPressed ->
         "searchFileContents"
       event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed -> "files"

@@ -205,6 +205,29 @@ export function toggleActiveSidebar(): boolean {
   return true;
 }
 
+/** Idempotently reveals the Chats list across tabs, collapsed stacks, and split views. */
+export function revealChatsList(): void {
+  if (container === null || !container.isReady()) {
+    queued = { kind: "chats" };
+    return;
+  }
+  const targetTab: keyof TabRoutes = hasTab("Chats") ? "Chats" : "SettingsTab";
+  container.navigate("Tabs", { screen: targetTab });
+  const controller = getTabSplitController(targetTab);
+  if (controller !== null && !controller.isCollapsed()) {
+    if (controller.displayMode() === "detailOnly") {
+      controller.showSidebar();
+    }
+    return;
+  }
+  if (targetTab === "Chats") {
+    const stack = stackOf(targetTab);
+    if (stack !== undefined && stack.routes.length > 1) {
+      container.dispatch({ type: "POP_TO_TOP", target: stack.key });
+    }
+  }
+}
+
 /** Whether the active tab's focused detail screen has an inspector pane to toggle. */
 export function canToggleActiveInspector(): boolean {
   const active = activeTabEntry();

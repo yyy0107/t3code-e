@@ -877,6 +877,8 @@ describe("sections sidebar mode", () => {
     const projectThreads = projectIds.map((projectId, index) => ({
       ...active!,
       id: ThreadId.make(`proj-thread-${index}`),
+      hasPendingUserInput: false,
+      hasPendingApprovals: index === 3,
       projectId,
       pinnedAt: null,
     }));
@@ -893,6 +895,25 @@ describe("sections sidebar mode", () => {
       projectFolders: { groups, collapsedKeys: new Set(), visibleLimitByKey: new Map() },
       sections: { order: ["pinned", "projects", "recent"], scratchProjectKeys: new Set() },
     });
+    expect(firstLayout.attentionCount).toBe(1);
+    const filtered = buildThreadListItems({
+      threads: projectThreads,
+      environmentId: null,
+      searchQuery: "",
+      attentionOnly: true,
+      now: NOW,
+      projectFolders: {
+        groups,
+        collapsedKeys: new Set(["project-3"]),
+        visibleLimitByKey: new Map(),
+      },
+      sections: { order: ["recent", "projects", "pinned"], scratchProjectKeys: new Set() },
+      selectedThreadKey: `${active!.environmentId}:${projectThreads[0]!.id}`,
+    });
+    expect(filtered.items.map((item) => [item.thread.id, item.attentionReason])).toEqual([
+      [projectThreads[3]!.id, "approval"],
+    ]);
+    expect(buildThreadListRowItems({ ...filtered, pendingTasks: [] })).toHaveLength(1);
     const firstRows = buildThreadListRowItems({ ...firstLayout, pendingTasks: [] });
     expect(
       firstRows.filter((row) => row.type === "list-project-folder").map((row) => row.folderKey),

@@ -16,6 +16,7 @@ export interface HomeListOptions {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
+  readonly attentionOnly: boolean;
 }
 
 export interface ResolvedHomeListOptions extends HomeListOptions {
@@ -30,6 +31,7 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
       DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
         ? "updated_at"
         : DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
+    attentionOnly: false,
   };
 }
 
@@ -105,10 +107,22 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   const setProjectSortOrder = (value: HomeProjectSortOrder) => {
     updateOptions({ projectSortOrder: value });
   };
+  const setAttentionOnly = (value: boolean) => {
+    updateOptions({ attentionOnly: value });
+  };
   return {
     options: resolvedOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
     setProjectSortOrder,
+    setAttentionOnly,
+  } as const;
+}
+
+export function useAttentionOnlyOption() {
+  const shared = useContext(HomeListOptionsContext);
+  return {
+    attentionOnly: shared?.options.attentionOnly ?? false,
+    setAttentionOnly: (value: boolean) => shared?.updateOptions({ attentionOnly: value }),
   } as const;
 }

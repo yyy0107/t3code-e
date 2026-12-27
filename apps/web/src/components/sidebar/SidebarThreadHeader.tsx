@@ -1,5 +1,7 @@
-import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { attentionFilter } from "@t3tools/client-runtime/state/thread-list";
+import { setSidebarAttention } from "../../sidebarAttentionStore";
+import { useGT, useMessages } from "gt-react";
+import { InboxIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -21,6 +23,8 @@ import {
 } from "./SidebarSearchResults";
 
 export interface SidebarThreadHeaderProps {
+  attentionCount: number;
+  attentionOnly: boolean;
   hasProjects: boolean;
   projectScope: ReactNode;
   onNewThread: (event: ReactMouseEvent) => void;
@@ -40,6 +44,8 @@ export interface SidebarThreadHeaderProps {
 }
 
 export function SidebarThreadHeader({
+  attentionOnly,
+  attentionCount,
   hasProjects,
   projectScope,
   onNewThread,
@@ -58,6 +64,8 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const m = useMessages();
+  const attentionLabel = m(attentionOnly ? attentionFilter.clear : attentionFilter.show);
   const newThreadLabel = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
@@ -72,7 +80,7 @@ export function SidebarThreadHeader({
           onQueryChange={onSearchQueryChange}
           onFocus={onSearchFocus}
           onKeyDown={onSearchKeyDown}
-          isSearching={isSearching}
+          isSearching={isSearching || attentionOnly}
           resultKeys={searchResultKeys}
           highlight={searchHighlight}
         />
@@ -93,6 +101,32 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
+        <SharedTooltipTrigger
+          label={attentionLabel}
+          render={
+            <Button
+              size="xs"
+              variant={attentionOnly ? "secondary" : "ghost-muted"}
+              aria-label={attentionLabel}
+              aria-description={m(attentionFilter.accessibleCount(attentionCount))}
+              aria-pressed={attentionOnly}
+              onClick={() => {
+                setSidebarAttention(!attentionOnly);
+                if (!attentionOnly) searchInputRef.current?.focus();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !attentionOnly) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (isSearching) onClearSearch();
+                else setSidebarAttention(false);
+              }}
+            />
+          }
+        >
+          <InboxIcon aria-hidden />
+          {attentionCount > 0 ? <span className="tabular-nums">{attentionCount}</span> : null}
+        </SharedTooltipTrigger>
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}

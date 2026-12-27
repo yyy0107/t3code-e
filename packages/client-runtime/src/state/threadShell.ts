@@ -9,7 +9,7 @@ import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
-import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
+import { backgroundUserWait, requestOutlivesRun } from "@t3tools/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -237,17 +237,33 @@ export function pendingSubagentRequestsByThread(
   }> = [],
 ): ReadonlyMap<ThreadId, RolledUpRequest> {
   const requests = new Map<ThreadId, RolledUpRequest>();
+  const flag = visitChildRequests(threads, (parentId, request) => {
+    requests.set(parentId, stronger(requests.get(parentId), request));
+  });
+  for (const task of delegated) flag(task.parentThreadId, task.request);
+  return requests.size === 0 ? EMPTY_SUBAGENT_REQUESTS : requests;
+}
+
+function visitChildRequests(
+  threads: readonly OrchestrationV2ThreadShell[],
+  visit: (parentId: ThreadId, request: RolledUpRequest, child?: OrchestrationV2ThreadShell) => void,
+) {
   let byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | undefined;
   const threadOf = (threadId: ThreadId) =>
     (byId ??= new Map(threads.map((thread) => [thread.id, thread] as const))).get(threadId);
-  const flag = (firstParentId: ThreadId | null, request: RolledUpRequest, seen: Set<ThreadId>) => {
+  const flag = (
+    firstParentId: ThreadId | null,
+    request: RolledUpRequest,
+    child?: OrchestrationV2ThreadShell,
+  ) => {
+    const seen = new Set<ThreadId>(child ? [child.id] : []);
     let parentId = firstParentId;
     while (parentId !== null && !seen.has(parentId)) {
       seen.add(parentId);
       const parent = threadOf(parentId);
       // A live coordinator can answer child questions; an idle one needs the user.
       if (request === "user_input" && (parent === undefined || isChildRunLive(parent))) return;
-      requests.set(parentId, stronger(requests.get(parentId), request));
+      visit(parentId, request, child);
       parentId =
         parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
           ? parent.lineage.parentThreadId
@@ -259,7 +275,7 @@ export function pendingSubagentRequestsByThread(
     if (child.lineage.sideChat === true) {
       const request = sideChatRequest(child);
       if (parentId !== null && request !== null) {
-        requests.set(parentId, stronger(requests.get(parentId), request));
+        visit(parentId, request, child);
       }
       continue;
     }
@@ -276,10 +292,74 @@ export function pendingSubagentRequestsByThread(
     ) {
       continue;
     }
-    flag(parentId, request, new Set([child.id]));
+    flag(parentId, request, child);
   }
-  for (const task of delegated) flag(task.parentThreadId, task.request, new Set());
-  return requests.size === 0 ? EMPTY_SUBAGENT_REQUESTS : requests;
+  return flag;
+}
+
+/** Keep the identity of each live ask as it rolls up, even when only the parent is listed. */
+export function subagentWaitKeys(threads: readonly EnvironmentThreadShell[]) {
+  const sources = new Map<EnvironmentId, OrchestrationV2ThreadShell[]>();
+  const parents = new Map<string, EnvironmentThreadShell>();
+  for (const thread of threads) {
+    const group = sources.get(thread.environmentId);
+    if (group) group.push(thread.source);
+    else sources.set(thread.environmentId, [thread.source]);
+    if (thread.pendingSubagentRequest != null) {
+      parents.set(threadKey({ environmentId: thread.environmentId, threadId: thread.id }), thread);
+    }
+  }
+  const keys = new Map<string, string[]>();
+  const flags = new Map<EnvironmentId, ReturnType<typeof visitChildRequests>>();
+  const pending: Array<{ ref: ScopedThreadRef; request: RolledUpRequest; id: string }> = [];
+  const add = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    request: RolledUpRequest,
+    id: string,
+  ) => {
+    const key = threadKey({ environmentId, threadId });
+    const parent = parents.get(key);
+    if (
+      !parent ||
+      parent.pendingSubagentRequest !== (request === "approval" ? "approval" : "user_input")
+    )
+      return;
+    const ids = keys.get(key) ?? [];
+    if (ids.includes(id)) return;
+    ids.push(id);
+    keys.set(key, ids);
+    if (parent.delegatedFrom) pending.push({ ref: parent.delegatedFrom, request, id });
+  };
+  const identity = (environmentId: EnvironmentId, child: OrchestrationV2ThreadShell) => {
+    const request = child.pendingRuntimeRequest;
+    const id =
+      request && request.kind !== "auth_refresh"
+        ? request.id
+        : backgroundUserWait(child.pendingBackgroundTasks)?.id;
+    return id ? JSON.stringify([environmentId, child.id, id]) : undefined;
+  };
+  let delegatedId: string | undefined;
+  for (const [environmentId, group] of sources) {
+    flags.set(
+      environmentId,
+      visitChildRequests(group, (parentId, request, child) => {
+        const id = child ? identity(environmentId, child) : delegatedId;
+        if (id) add(environmentId, parentId, request, id);
+      }),
+    );
+    for (const child of group) {
+      if (!child.delegatedFrom || child.delegatedFrom.environmentId === environmentId) continue;
+      const request = rolledUpRequest(child, subagentRequest(child));
+      const id = identity(environmentId, child);
+      if (request && id) pending.push({ ref: child.delegatedFrom, request, id });
+    }
+  }
+  for (const { ref, request, id } of pending) {
+    delegatedId = id;
+    flags.get(ref.environmentId)?.(ref.threadId, request);
+  }
+  return keys;
 }
 
 const sameRequests = (
