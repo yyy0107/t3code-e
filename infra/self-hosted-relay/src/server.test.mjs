@@ -2212,33 +2212,37 @@ NodeTest.test(
 
       NodeAssert.equal((await fetchSnapshot()).aggregate, null);
 
-      const pubRes = await fetch(
-        `${origin}/v1/environments/${envId}/threads/thread_1/agent-activity`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${environmentCredential}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            state: {
-              environmentId: envId,
-              threadId: "thread_1",
-              projectTitle: "t3code",
-              threadTitle: "Fix notifications",
-              phase: "waiting_for_approval",
-              headline: "Approval needed",
-              modelTitle: "gpt-5",
-              updatedAt: new Date().toISOString(),
-              deepLink: `/threads/${envId}/thread_1`,
+      const publish = async (threadId, phase) => {
+        const res = await fetch(
+          `${origin}/v1/environments/${envId}/threads/${threadId}/agent-activity`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${environmentCredential}`,
+              "Content-Type": "application/json",
             },
-          }),
-        },
-      );
-      NodeAssert.equal(pubRes.status, 200);
+            body: JSON.stringify({
+              state: {
+                environmentId: envId,
+                threadId,
+                projectTitle: "t3code",
+                threadTitle: "Fix notifications",
+                phase,
+                headline: "Approval needed",
+                modelTitle: "gpt-5",
+                updatedAt: new Date().toISOString(),
+                deepLink: `/threads/${envId}/${threadId}`,
+              },
+            }),
+          },
+        );
+        NodeAssert.equal(res.status, 200);
+      };
+      await publish("thread_1", "waiting_for_approval");
 
       const liveSnapshot = await fetchSnapshot();
       NodeAssert.equal(liveSnapshot.aggregate.activeCount, 1);
+      NodeAssert.equal(liveSnapshot.aggregate.attentionCount, 1);
       NodeAssert.equal(liveSnapshot.aggregate.activities.length, 1);
       NodeAssert.equal(liveSnapshot.aggregate.activities[0].status, "Approval");
       NodeAssert.equal(liveSnapshot.aggregate.activities[0].threadTitle, "Fix notifications");
@@ -2255,6 +2259,22 @@ NodeTest.test(
         },
       );
       NodeAssert.equal(clearRes.status, 200);
+      NodeAssert.equal((await fetchSnapshot()).aggregate, null);
+
+      for (let i = 0; i < 8; i++) {
+        await publish(`thread_${i}`, i % 2 ? "waiting_for_input" : "waiting_for_approval");
+      }
+      const { aggregate } = await fetchSnapshot();
+      NodeAssert.equal(aggregate.activeCount, 8);
+      NodeAssert.equal(aggregate.attentionCount, 8);
+      NodeAssert.equal(aggregate.activities.length, 5);
+      await publish("thread_7", "completed");
+      NodeAssert.equal((await fetchSnapshot()).aggregate.attentionCount, 7);
+      const unlink = await fetch(`${origin}/v1/client/environment-links/${envId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      NodeAssert.equal(unlink.status, 200);
       NodeAssert.equal((await fetchSnapshot()).aggregate, null);
     } finally {
       await relay.close();

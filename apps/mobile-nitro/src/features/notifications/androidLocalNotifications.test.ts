@@ -72,6 +72,59 @@ describe("createAndroidLocalNotificationTracker", () => {
   const liveEnvironmentIds = new Set<EnvironmentId>([envId]);
   const projectTitlesByKey = new Map([["env-1:proj-1", "t3code"]]);
 
+  it("refreshes hidden totals and visible projects once without replaying alerts", () => {
+    const tracker = createAndroidLocalNotificationTracker();
+    const threads = Array.from({ length: 8 }, (_, index) =>
+      makeThreadShell({ id: `t-${index}`, pendingInputId: `q-${index}` }),
+    );
+    const input = {
+      threads,
+      projectTitlesByKey,
+      liveEnvironmentIds,
+      notificationsOnlyWhenNeeded: true,
+      liveActivitiesEnabled: true,
+      nowMs: 1_000,
+    };
+    const initial = tracker.observe(input);
+    expect(initial).toMatchObject([{ activity_active_count: "8", activity_attention_count: "8" }]);
+    expect(initial[0]).not.toHaveProperty("activity_line_5");
+    expect(initial[0]).not.toHaveProperty("alert_id");
+    expect(tracker.observe({ ...input, nowMs: 2_000 })).toEqual([]);
+
+    const six = { ...input, threads: threads.slice(0, 6), nowMs: 2_000 };
+    const removed = tracker.observe(six);
+    expect(removed).toMatchObject([{ activity_active_count: "6", activity_attention_count: "6" }]);
+    expect(removed[0]).not.toHaveProperty("alert_id");
+    const running = {
+      ...six,
+      threads: [...threads.slice(0, 5), makeThreadShell({ id: "t-5", status: "running" })],
+    };
+    const cleared = tracker.observe(running);
+    expect(cleared).toMatchObject([
+      { activity_active_count: "6", activity_attention_count: "5", updated_at: "2001" },
+    ]);
+    expect(cleared[0]).not.toHaveProperty("alert_id");
+
+    const renamed = {
+      ...running,
+      projectTitlesByKey: new Map([["env-1:proj-1", "工具|A\nB"]]),
+    };
+    const update = tracker.observe(renamed);
+    expect(update).toMatchObject([
+      { activity_line_0: "Input\tFix build\t工具|A B", updated_at: "2002" },
+    ]);
+    expect(update[0]).not.toHaveProperty("alert_id");
+    expect(tracker.observe(renamed)).toEqual([]);
+    const disabled = { ...renamed, liveActivitiesEnabled: false };
+    expect(tracker.observe(disabled)).toEqual([
+      { t3_kind: "agent_activity", updated_at: "2003", active: "false", activity_expires_at: "0" },
+    ]);
+    expect(tracker.observe(disabled)).toEqual([]);
+    expect(tracker.observe({ ...six, liveActivitiesEnabled: false })).toMatchObject([
+      { active: "false", alert_path: "/threads/env-1/t-5" },
+    ]);
+  });
+
   it("baselines existing threads without firing alerts, then alerts on approval and completion", () => {
     const tracker = createAndroidLocalNotificationTracker();
 

@@ -1,3 +1,4 @@
+import { androidActivitySummary } from "@t3tools/client-runtime/state/agent-activity-summary";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -9,7 +10,6 @@ import {
 
 const RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000;
 const TERMINAL_LIFETIME_MS = 5 * 60 * 1000;
-const MAX_ACTIVITY_LINES = 5;
 
 const ACTIVE_PHASES: ReadonlySet<AgentAwarenessPhase> = new Set([
   "starting",
@@ -27,16 +27,6 @@ const PHASE_PRIORITY: Readonly<Record<AgentAwarenessPhase, number>> = {
   stale: 4,
   failed: 5,
   completed: 6,
-};
-
-const STATUS_LABEL_FOR_PHASE: Readonly<Record<AgentAwarenessPhase, string>> = {
-  starting: "Connecting",
-  running: "Working",
-  waiting_for_approval: "Approval",
-  waiting_for_input: "Input",
-  stale: "Waiting",
-  completed: "Done",
-  failed: "Failed",
 };
 
 interface PriorThreadState {
@@ -90,10 +80,6 @@ function isActivePhase(phase: AgentAwarenessPhase): boolean {
   return ACTIVE_PHASES.has(phase);
 }
 
-function isAttentionPhase(phase: AgentAwarenessPhase): boolean {
-  return phase === "waiting_for_approval" || phase === "waiting_for_input";
-}
-
 function alertTitleFor(state: AgentAwarenessState): string {
   return state.headline;
 }
@@ -105,52 +91,24 @@ function alertBodyFor(state: AgentAwarenessState): string {
   return title || project || state.detail || state.headline;
 }
 
-function sanitizeLinePart(value: string): string {
-  return value.replace(/[\t\r\n]+/gu, " ").trim();
-}
-
 function buildActivityFields(
-  rows: ReadonlyArray<AgentAwarenessState>,
+  summary: ReturnType<typeof androidActivitySummary>,
   nowMs: number,
-  liveActivitiesEnabled: boolean,
 ): Record<string, string> {
-  if (!liveActivitiesEnabled || rows.length === 0) {
-    return {
-      active: "false",
-      activity_expires_at: "0",
-    };
-  }
-  const activeCount = rows.filter((row) => isActivePhase(row.phase)).length;
-  const attentionCount = rows.filter((row) => isAttentionPhase(row.phase)).length;
-  const active = activeCount > 0;
-  const hero = rows[0]!;
-  const expiresAt = active ? nowMs + RUNNING_LIFETIME_MS : nowMs + TERMINAL_LIFETIME_MS;
+  if (!summary) return { active: "false", activity_expires_at: "0" };
+  const active = summary.activeCount > 0;
   const fields: Record<string, string> = {
-    active: active ? "true" : "false",
-    activity_phase: hero.phase,
-    activity_active_count: String(activeCount),
-    activity_attention_count: String(attentionCount),
-    activity_path: hero.deepLink,
-    activity_expires_at: String(expiresAt),
+    active: String(active),
+    activity_phase: summary.phase,
+    activity_active_count: String(summary.activeCount),
+    activity_attention_count: String(summary.attentionCount),
+    activity_path: summary.path,
+    activity_expires_at: String(nowMs + (active ? RUNNING_LIFETIME_MS : TERMINAL_LIFETIME_MS)),
   };
-  for (const [index, row] of rows.slice(0, MAX_ACTIVITY_LINES).entries()) {
-    const status = STATUS_LABEL_FOR_PHASE[row.phase];
-    const title = sanitizeLinePart(row.threadTitle) || "Thread";
-    const project = sanitizeLinePart(row.projectTitle);
-    fields[`activity_line_${index}`] = `${status}\t${title}\t${project}`;
+  for (const [index, line] of summary.lines.entries()) {
+    fields[`activity_line_${index}`] = line.text;
   }
   return fields;
-}
-
-function activityFingerprint(
-  rows: ReadonlyArray<AgentAwarenessState>,
-  liveActivitiesEnabled: boolean,
-): string {
-  if (!liveActivitiesEnabled || rows.length === 0) return "empty";
-  return rows
-    .slice(0, MAX_ACTIVITY_LINES)
-    .map((row) => `${row.environmentId}:${row.threadId}:${row.phase}:${row.threadTitle}`)
-    .join("|");
 }
 
 /**
@@ -164,7 +122,7 @@ export function createAndroidLocalNotificationTracker() {
     string,
     { readonly state: AgentAwarenessState; readonly expiresAtMs: number }
   >();
-  let lastActivityFingerprint = "empty";
+  let lastActivityFingerprint: string | null = null;
   let lastEmittedMs = 0;
 
   const nextTimestamp = (nowMs: number): string => {
@@ -178,7 +136,7 @@ export function createAndroidLocalNotificationTracker() {
       seededEnvironments.clear();
       priorByThread.clear();
       recentTerminalByThread.clear();
-      lastActivityFingerprint = "empty";
+      lastActivityFingerprint = null;
     },
 
     observe(input: AndroidLocalNotificationSnapshotInput): ReadonlyArray<Record<string, string>> {
@@ -317,14 +275,15 @@ export function createAndroidLocalNotificationTracker() {
         return right.updatedAt.localeCompare(left.updatedAt);
       });
 
-      const fingerprint = activityFingerprint(activityRows, liveActivitiesEnabled);
+      const summary = liveActivitiesEnabled ? androidActivitySummary(activityRows) : null;
+      const fingerprint = summary === null ? null : JSON.stringify(summary);
       const activityChanged = fingerprint !== lastActivityFingerprint;
       if (!activityChanged && alerts.length === 0) {
         return [];
       }
       lastActivityFingerprint = fingerprint;
 
-      const baseActivity = buildActivityFields(activityRows, nowMs, liveActivitiesEnabled);
+      const baseActivity = buildActivityFields(summary, nowMs);
       if (alerts.length === 0) {
         return [{ t3_kind: "agent_activity", updated_at: nextTimestamp(nowMs), ...baseActivity }];
       }

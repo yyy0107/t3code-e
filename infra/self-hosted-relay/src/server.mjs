@@ -547,6 +547,7 @@ export function createSelfHostedRelayServer(options = {}) {
   const tunnels = new TunnelRegistry();
   const hostMetricsByEnv = new Map();
   const agentActivities = new Map();
+  let activityLinkRevision = 0;
   const nowMs = typeof options.now === "function" ? options.now : () => Date.now();
   const mintKeys = store.getOrCreateMintKeyPair();
 
@@ -566,8 +567,20 @@ export function createSelfHostedRelayServer(options = {}) {
     }
   }
 
-  function recordAgentActivity(environmentId, threadId, state) {
-    const key = `${environmentId}:${threadId}`;
+  function invalidateAgentActivities(environmentId, currentPublicKey = null) {
+    activityLinkRevision++;
+    for (const [key, entry] of agentActivities) {
+      if (
+        entry.environmentId === environmentId &&
+        entry.environmentPublicKey !== currentPublicKey
+      ) {
+        agentActivities.delete(key);
+      }
+    }
+  }
+
+  function recordAgentActivity({ environmentId, environmentPublicKey }, threadId, state) {
+    const key = JSON.stringify([environmentId, threadId]);
     const now = nowMs();
     pruneAgentActivities(now);
     if (!state || typeof state !== "object") {
@@ -590,6 +603,7 @@ export function createSelfHostedRelayServer(options = {}) {
     };
     agentActivities.set(key, {
       environmentId,
+      environmentPublicKey,
       threadId,
       projectTitle: strOr(state.projectTitle, "Project"),
       threadTitle: strOr(state.threadTitle, "Thread"),
@@ -634,6 +648,7 @@ export function createSelfHostedRelayServer(options = {}) {
       title: "T3 Code",
       subtitle,
       activeCount,
+      attentionCount,
       updatedAt: top.updatedAt,
       activities: sorted.slice(0, 5).map((entry) => ({
         environmentId: entry.environmentId,
@@ -1413,6 +1428,7 @@ export function createSelfHostedRelayServer(options = {}) {
         tunnels.disconnectHost(environmentId, "unlinked");
         hostMetricsByEnv.delete(environmentId);
         store.deleteEnvironmentLinkById(environmentId);
+        invalidateAgentActivities(environmentId);
         recordAudit({
           category: "env",
           event: "unlink",
@@ -2383,6 +2399,7 @@ export function createSelfHostedRelayServer(options = {}) {
           return;
         }
 
+        invalidateAgentActivities(environmentId, envPublicKey);
         recordAudit({
           category: "env",
           event: "link",
@@ -2421,6 +2438,7 @@ export function createSelfHostedRelayServer(options = {}) {
         tunnels.disconnectHost(environmentId, "unlinked");
         hostMetricsByEnv.delete(environmentId);
         store.deleteEnvironmentLinkById(environmentId);
+        invalidateAgentActivities(environmentId);
         recordAudit({
           category: "env",
           event: "unlink",
@@ -2824,8 +2842,11 @@ export function createSelfHostedRelayServer(options = {}) {
           sendAuthError(res, "not_authorized");
           return;
         }
+        // A link may be removed or replaced while the request body is arriving.
+        const revision = activityLinkRevision;
         const body = await readParsedBody(req);
-        recordAgentActivity(environmentId, threadId, body?.state ?? null);
+        if (revision !== activityLinkRevision && !requireEnvironmentBearer(req, res)) return;
+        recordAgentActivity(env, threadId, body?.state ?? null);
         sendJson(res, 200, { ok: true, deliveries: [] });
         return;
       }
