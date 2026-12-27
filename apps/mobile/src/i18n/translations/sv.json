@@ -4280,6 +4280,8 @@
   "63288c286cbe98fd": [["count", "plural", { "=1": "Väntar på en subagent", "other": ["Väntar på ", ["count"], " subagenter"] }]],
   "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
+  "61aaf5bfd4e72b10": "Terminalen är inte längre tillgänglig. Välj en terminal igen.",
+  "1b544002622b0946": "En terminal håller på att starta. Vänta tills den är klar och välj igen.",
   "8d8b53f61fcb4f53": [["count", "plural", { "one": [["count"], " agent"], "other": [["count"], " agenter"] }]],
   "f5655e9e3559a718": "Arbetar",
   "8f87dd57633cf866": "Behöver godkännande",

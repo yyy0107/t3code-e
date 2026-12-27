@@ -4314,6 +4314,8 @@
   "63288c286cbe98fd": [["count", "plural", { "=1": "Wartet auf einen Subagenten", "other": ["Wartet auf ", ["count"], " Subagenten"] }]],
   "cb0cedce492117a7": "Aus dem Cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
+  "61aaf5bfd4e72b10": "Dieses Terminal ist nicht mehr verfügbar. Wähle erneut ein Terminal aus.",
+  "1b544002622b0946": "Ein Terminal wird gerade gestartet. Warte, bis es bereit ist, und wähle erneut aus.",
   "8d8b53f61fcb4f53": [["count", "plural", { "one": [["count"], " Agent"], "other": [["count"], " Agenten"] }]],
   "f5655e9e3559a718": "Arbeitet",
   "8f87dd57633cf866": "Genehmigung nötig",

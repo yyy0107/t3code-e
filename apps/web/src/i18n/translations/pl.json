@@ -1442,6 +1442,7 @@
   "37c2334897cd002b": ["Faza ", ["number"]],
   "9549028c19657d3b": "Przepływ pracy",
   "8d8b53f61fcb4f53": [["count", "plural", { "few": [["count"], " agenci"], "many": [["count"], " agentów"], "one": [["count"], " agent"], "other": [["count"], " agentów"] }]],
+  "61aaf5bfd4e72b10": "Ten terminal jest już niedostępny. Wybierz terminal ponownie.",
   "dcc0fd24f848fc86": "Wyłączona",
   "990b6a78dc878559": "Minimalna",
   "d4c47b2921ebb786": "Pełna",
@@ -4076,6 +4077,7 @@
   "b9a80f392159f169": "Wycisz kartę",
   "4aade0e144617518": "Przeglądarka",
   "e656320ba55dca04": "Terminal",
+  "1b544002622b0946": "Trwa uruchamianie terminala. Poczekaj na zakończenie i wybierz ponownie.",
   "e80ac53c256085a3": "Pliki",
   "40fbe6a49d8e0c2b": "Diff",
   "3b14d39c5094189f": "Powiązane elementy",
@@ -4349,9 +4351,6 @@
   "0a6674147206c0d4": [["term", "select", { "cr": "zgłoszenie zmian", "mr": "MR", "other": "PR" }], " #", ["number"], ", status oczekujący"],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
   "81a0a9e28d128393": "Proces terminala uruchomiony",
-  "156e2b42b0b5133e": [
-    ["count", "plural", { "few": [["count"], " procesy terminala uruchomione. Otwórz terminal"], "many": [["count"], " procesów terminala uruchomionych. Otwórz terminal"], "one": [["count"], " proces terminala uruchomiony. Otwórz terminal"], "other": [["count"], " procesów terminala uruchomionych. Otwórz terminal"] }]
-  ],
   "e1d1f5b504ae072f": ["Worktree: ", ["path"], " (", ["branch"], ")"],
   "391fcf82f628f2a0": ["Worktree: ", ["path"]],
   "b30fabc48dd2052e": ["+", { "i": 1, "v": "v" }, " więcej"],
@@ -4369,6 +4368,8 @@
       }
     ]
   ],
+  "3601775b26490b4c": ["Wybierz jeden z ", ["count"], " terminali z uruchomionymi zadaniami"],
+  "b3fca91af5332e42": "W terminalu działa jeden proces. Otwórz terminal",
   "3326a14ee3ac5341": "Dodaj do czatu",
   "54346cbaeca965aa": "Kopiuj",
   "e210444d674a40d1": "Wklej",

@@ -14,14 +14,20 @@ import {
   type HostPlatform,
   type PendingModifier,
 } from "@t3tools/client-runtime/mobile-terminal-input";
-import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
+import {
+  liveTerminalMenuItem,
+  terminalChoices,
+  pickRunningTerminalSessionForBootstrap,
+  type TerminalChoice,
+  type TerminalSelection,
+} from "@t3tools/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomMount } from "@effect/atom-react";
-import { type M, msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -52,7 +58,6 @@ import { useEnvironmentPresentation } from "../../state/presentation";
 import { terminalEnvironment } from "../../state/terminal";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
 import { useServerConfigs } from "../../state/entities";
@@ -67,6 +72,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import {
   useAttachedTerminalSession,
   useKnownTerminalSessions,
+  readTerminalPickerFeed,
 } from "../../state/use-terminal-session";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktreePath } from "../../state/use-thread-detail";
@@ -82,12 +88,10 @@ import {
 } from "./terminalLaunchContext";
 import {
   basename,
-  buildTerminalMenuSessions,
   getTerminalStatusLabel,
   nextOpenTerminalId,
   previousLiveTerminalId,
   resolveTerminalSessionLabel,
-  type TerminalMenuSession,
 } from "./terminalMenu";
 import { cacheTerminalGridSize, getCachedTerminalGridSize } from "./terminalUiState";
 import { getKeyboardShowEpoch, subscribeKeyboardShowing } from "./terminalKeyboardShowing";
@@ -98,7 +102,7 @@ function TerminalHeader(props: {
   readonly canOperateTerminal: boolean;
   readonly fontSize: number;
   readonly terminalId: string;
-  readonly sessions: ReadonlyArray<TerminalMenuSession>;
+  readonly sessions: ReadonlyArray<TerminalChoice>;
   readonly status: Parameters<typeof getTerminalStatusLabel>[0];
   readonly workspaceRoot: string;
   readonly onBack: () => void;
@@ -106,7 +110,7 @@ function TerminalHeader(props: {
   readonly onDecreaseFontSize: () => void;
   readonly onIncreaseFontSize: () => void;
   readonly onOpenNewTerminal: () => void;
-  readonly onSelectTerminal: (terminalId: string) => void;
+  readonly onSelectTerminal: (selection: TerminalSelection) => void;
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
@@ -181,25 +185,14 @@ function TerminalHeader(props: {
                       },
                     ],
                   },
-                  ...props.sessions.map((session) => ({
-                    id: `terminal-session:${session.terminalId}`,
-                    title: session.displayLabel,
-                    icon: "terminal",
-                    subtitle: [
-                      getTerminalStatusLabel(
-                        {
-                          status: session.status,
-                          hasRunningSubprocess: session.hasRunningSubprocess,
-                        },
-                        resolveMessage,
-                      ),
-                      basename(session.cwd),
-                    ]
-                      .filter(Boolean)
-                      .join(" · "),
-                    selected: session.terminalId === props.terminalId,
-                    onPress: () => props.onSelectTerminal(session.terminalId),
-                  })),
+                  ...props.sessions.map((session) =>
+                    liveTerminalMenuItem(
+                      session,
+                      getTerminalStatusLabel(session, resolveMessage),
+                      props.onSelectTerminal,
+                      props.terminalId,
+                    ),
+                  ),
                   {
                     id: "terminal-new",
                     disabled: !props.canOperateTerminal,
@@ -272,22 +265,6 @@ function inferHostPlatform(environmentLabel: string | null): HostPlatform {
   }
 
   return "unknown";
-}
-
-function pickRunningTerminalSessionForBootstrap(
-  sessions: ReadonlyArray<KnownTerminalSession>,
-): KnownTerminalSession | null {
-  const running = sessions.filter(
-    (session) => session.state.status === "running" || session.state.status === "starting",
-  );
-  if (running.length === 0) {
-    return null;
-  }
-  return (
-    running.find((session) => session.target.terminalId === DEFAULT_TERMINAL_ID) ??
-    running[0] ??
-    null
-  );
 }
 
 type ThreadTerminalRouteScreenProps = StaticScreenProps<{
@@ -382,26 +359,6 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
   );
 }
 
-function readLiveTerminalSessions(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  m: M,
-): ReadonlyArray<TerminalMenuSession> {
-  if (!readEnvironmentScope(environmentId, AuthTerminalReadScope)) return [];
-  const result = appAtomRegistry.get(terminalEnvironment.metadata({ environmentId, input: null }));
-  const summaries = AsyncResult.getOrElse(result, () => []);
-  return summaries
-    .filter((summary) => summary.threadId === threadId)
-    .map((summary) => ({
-      terminalId: summary.terminalId,
-      cwd: summary.cwd,
-      status: summary.status,
-      hasRunningSubprocess: summary.hasRunningSubprocess,
-      displayLabel: resolveTerminalSessionLabel(summary.terminalId, summary, m),
-      updatedAt: summary.updatedAt,
-    }));
-}
-
 function ThreadTerminal(props: {
   readonly params: ThreadTerminalRouteScreenProps["route"]["params"];
   readonly routeEnvironmentId: EnvironmentId | null;
@@ -484,11 +441,10 @@ function ThreadTerminal(props: {
     threadId: String(selectedThread.id),
     readFallbackTerminalId: () =>
       previousLiveTerminalId({
-        sessions: readLiveTerminalSessions(
-          selectedThread.environmentId,
-          selectedThread.id,
-          messages,
-        ),
+        sessions:
+          readTerminalPickerFeed(selectedThread.environmentId)?.terminals.filter(
+            (session) => session.threadId === selectedThread.id,
+          ) ?? [],
         exitedTerminalId: terminalId,
       }),
   });
@@ -644,20 +600,19 @@ function ThreadTerminal(props: {
   const terminalBottomInset =
     (isKeyboardVisible ? keyboardHeight : 0) + (isAccessoryVisible ? TERMINAL_ACCESSORY_HEIGHT : 0);
 
-  const terminalMenuSessions: ReadonlyArray<TerminalMenuSession> = buildTerminalMenuSessions(
-    {
-      knownSessions: knownSessions ?? [],
-      workspaceRoot: selectedThreadProject?.workspaceRoot ?? null,
-      currentSession: {
-        terminalId,
-        cwd: cwd ?? null,
-        status: terminal.status,
-        hasRunningSubprocess: terminal.hasRunningSubprocess,
-        displayLabel: resolveTerminalSessionLabel(terminalId, terminal.summary, messages),
-        updatedAt: terminal.updatedAt,
-      },
-    },
+  const terminalMenuSessions = terminalChoices(
+    { environmentId: selectedThread.environmentId, threadId: selectedThread.id },
+    props.knownSessions.feed,
+    "live",
     messages,
+    {
+      terminalId,
+      cwd: cwd ?? null,
+      status: terminal.status,
+      hasRunningSubprocess: terminal.hasRunningSubprocess,
+      displayLabel: resolveTerminalSessionLabel(terminalId, terminal.summary, messages),
+      updatedAt: terminal.updatedAt,
+    },
   );
 
   const writeInput = async (
@@ -734,8 +689,9 @@ function ThreadTerminal(props: {
     terminalSessionDriver.reportGridSize(size);
   };
 
-  const handleSelectTerminal = (nextTerminalId: string) => {
-    if (nextTerminalId === terminalId) {
+  const handleSelectTerminal = (selection: TerminalSelection) => {
+    const nextTerminalId = props.knownSessions.selectTerminal(selection, messages, Dialog.alert);
+    if (nextTerminalId === null || nextTerminalId === terminalId) {
       return;
     }
 

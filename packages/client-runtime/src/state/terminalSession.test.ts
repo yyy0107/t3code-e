@@ -1,3 +1,4 @@
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -7,6 +8,12 @@ import {
   TerminalSessionSnapshot,
 } from "@t3tools/contracts/terminal";
 
+import {
+  createTerminalMetadataReducer,
+  terminalChoices,
+  terminalSelections,
+  validateTerminalChoice,
+} from "./terminalPicker.ts";
 import {
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
@@ -570,5 +577,96 @@ describe("terminal session reducers", () => {
       sequence: 8,
     });
     expect(afterError.lastSequence).toBe(4);
+  });
+});
+
+describe("terminal picker", () => {
+  const ref = { environmentId: TARGET.environmentId, threadId: TARGET.threadId };
+  const busy = { ...BASE_SNAPSHOT, hasRunningSubprocess: true, label: "vite" };
+
+  it("distinguishes same-name shells by directory and number within one thread and environment", () => {
+    const reduce = createTerminalMetadataReducer(ref.environmentId);
+    const other = { ...ref, environmentId: EnvironmentId.make("other") };
+    const feed = reduce(null, {
+      type: "snapshot",
+      terminals: [
+        { ...busy, terminalId: "term-10", cwd: "D:\\work\\web", pid: 44 },
+        { ...busy, terminalId: "term-2", cwd: "/repo/app\\tools/" },
+        { ...busy, terminalId: "term-2", cwd: "/repo/app\\tools/" },
+        { ...busy, threadId: "other" },
+        { ...busy, status: "exited" },
+        { ...busy, terminalId: "term-3", hasRunningSubprocess: false },
+      ],
+    });
+    const choices = terminalChoices(ref, feed, "running", mSource);
+    expect(choices).toMatchObject([
+      { terminalId: "term-2", displayLabel: "vite", directory: "app\\tools", qualifier: "#2" },
+      {
+        terminalId: "term-10",
+        displayLabel: "vite",
+        directory: "web",
+        qualifier: "#10",
+        selection: { shellPid: 44 },
+      },
+    ]);
+    expect(terminalChoices(other, feed, "running", mSource)).toEqual([]);
+    const second = choices[1]!.selection!;
+    expect(validateTerminalChoice(ref, second, feed, "running")).toBe("ok");
+    expect(validateTerminalChoice(other, second, feed, "running")).toBe("stale");
+    expect(validateTerminalChoice(ref, second, feed, "live")).toBe("stale");
+    expect(validateTerminalChoice(ref, second, null, "running")).toBe("unavailable");
+
+    const duplicate = reduce(feed, {
+      type: "snapshot",
+      terminals: [
+        { ...busy, terminalId: "term-2-00000000-0000-4000-8000-000000000001" },
+        { ...busy, terminalId: "term-2-00000000-0000-4000-8000-000000000002" },
+        { ...busy, terminalId: "zz-long-custom-id", label: "zz-long-custom-id" },
+      ],
+    });
+    expect(terminalChoices(ref, duplicate, "live", mSource)).toMatchObject([
+      { qualifier: "#1" },
+      { qualifier: "#2" },
+      { displayLabel: "Terminal 3" },
+    ]);
+  });
+
+  it("never retargets an old click after a busy gap, replacement, or batched remove and same-PID reinsert", () => {
+    const reduce = createTerminalMetadataReducer(ref.environmentId);
+    const initial = reduce(null, {
+      type: "snapshot",
+      terminals: [{ ...busy, status: "starting", pid: null }],
+    });
+    const starting = terminalSelections(ref, initial, "live")[0]!;
+    const running = reduce(initial, { type: "upsert", terminal: busy });
+    const task = terminalSelections(ref, running, "running")[0]!;
+    expect(validateTerminalChoice(ref, starting, running, "live")).toBe("ok");
+    const renamed = reduce(running, {
+      type: "upsert",
+      terminal: { ...busy, label: "pnpm", updatedAt: "2026-04-02T00:00:00Z" },
+    });
+    expect(validateTerminalChoice(ref, task, renamed, "running")).toBe("ok");
+    const idle = reduce(renamed, {
+      type: "upsert",
+      terminal: { ...busy, hasRunningSubprocess: false },
+    });
+    expect(validateTerminalChoice(ref, task, idle, "running")).toBe("stale");
+    const nextTask = reduce(idle, { type: "upsert", terminal: { ...busy } });
+    expect(validateTerminalChoice(ref, task, nextTask, "running")).toBe("stale");
+    expect(validateTerminalChoice(ref, starting, nextTask, "live")).toBe("ok");
+
+    const removed = reduce(nextTask, {
+      type: "remove",
+      threadId: ref.threadId,
+      terminalId: busy.terminalId,
+    });
+    const reused = reduce(removed, { type: "upsert", terminal: { ...busy } });
+    expect(validateTerminalChoice(ref, starting, reused, "live")).toBe("stale");
+    const fresh = terminalSelections(ref, reused, "live")[0]!;
+    const changed = reduce(reused, { type: "upsert", terminal: { ...busy, pid: 777 } });
+    expect(validateTerminalChoice(ref, fresh, changed, "live")).toBe("stale");
+    const exited = reduce(changed, { type: "upsert", terminal: { ...busy, status: "exited" } });
+    const restarted = reduce(exited, { type: "upsert", terminal: { ...busy } });
+    expect(validateTerminalChoice(ref, fresh, restarted, "live")).toBe("stale");
   });
 });

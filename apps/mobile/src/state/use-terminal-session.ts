@@ -1,19 +1,23 @@
+import type { M } from "gt-react-native";
+import { appAtomRegistry } from "./atom-registry";
 import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
   EMPTY_TERMINAL_SESSION_STATE,
   terminalOutputReplay,
-  type KnownTerminalSession,
+  selectKnownTerminalSessions,
+  selectLiveTerminal,
+  type TerminalSelection,
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import { AuthTerminalReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
-import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TerminalAttachInput } from "@t3tools/contracts/terminal";
 import { useMemo } from "react";
 
 import { useEnvironmentQuery } from "./query";
 import { terminalEnvironment } from "./terminal";
-import { useEnvironmentScope } from "./session";
+import { readEnvironmentScope, useEnvironmentScope } from "./session";
 
 type LegacyTerminalSessionState = TerminalSessionState & { readonly buffer: string };
 const EMPTY_LEGACY_TERMINAL_SESSION_STATE: LegacyTerminalSessionState = {
@@ -78,34 +82,30 @@ export function useKnownTerminalSessions(input: {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
 }) {
-  const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
+  const { environmentId, threadId } = input;
+  const canRead = useEnvironmentScope(environmentId, AuthTerminalReadScope);
   const metadata = useEnvironmentQuery(
-    input.environmentId === null || !canRead
-      ? null
-      : terminalEnvironment.metadata({
-          environmentId: input.environmentId,
-          input: null,
-        }),
+    environmentId !== null && canRead ? terminalEnvironment.pickerFeed(environmentId) : null,
   );
-  const sessions = useMemo((): ReadonlyArray<KnownTerminalSession> | null => {
-    if (input.environmentId === null || metadata.data === null || metadata.error !== null) {
-      return null;
-    }
-    return metadata.data
-      .filter((summary) => input.threadId === null || summary.threadId === input.threadId)
-      .map((summary) => ({
-        target: {
-          environmentId: input.environmentId!,
-          threadId: ThreadId.make(summary.threadId),
-          terminalId: summary.terminalId,
-        },
-        state: combineTerminalSessionState(summary, EMPTY_TERMINAL_BUFFER_STATE),
-      }))
-      .sort((left, right) =>
-        left.target.terminalId.localeCompare(right.target.terminalId, undefined, {
-          numeric: true,
-        }),
-      );
-  }, [input.environmentId, input.threadId, metadata.data, metadata.error]);
-  return { sessions, isPending: metadata.isPending, error: metadata.error };
+  const feed = metadata.error === null ? metadata.data : null;
+  const sessions = feed && selectKnownTerminalSessions(feed.terminals, environmentId, threadId);
+  const ref = environmentId && threadId ? { environmentId, threadId } : null;
+  return {
+    ref,
+    feed,
+    sessions,
+    isPending: metadata.isPending && !feed,
+    error: metadata.error,
+    selectTerminal: (
+      selection: TerminalSelection,
+      resolve: M,
+      alert: (title: string, message: string) => void,
+    ) =>
+      ref &&
+      selectLiveTerminal(ref, selection, readTerminalPickerFeed(ref.environmentId), resolve, alert),
+  };
+}
+
+export function readTerminalPickerFeed(environmentId: EnvironmentId) {
+  return terminalEnvironment.readPickerFeed(appAtomRegistry, environmentId, readEnvironmentScope);
 }

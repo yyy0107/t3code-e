@@ -4593,6 +4593,8 @@
   "63288c286cbe98fd": [["count", "plural", { "=1": "Oczekiwanie na subagenta", "few": ["Oczekiwanie na ", ["count"], " subagenty"], "many": ["Oczekiwanie na ", ["count"], " subagentów"], "other": ["Oczekiwanie na ", ["count"], " subagentów"] }]],
   "cb0cedce492117a7": "Z pamięci podręcznej",
   "37c2334897cd002b": ["Faza ", ["number"]],
+  "61aaf5bfd4e72b10": "Ten terminal jest już niedostępny. Wybierz terminal ponownie.",
+  "1b544002622b0946": "Trwa uruchamianie terminala. Poczekaj na zakończenie i wybierz ponownie.",
   "8d8b53f61fcb4f53": [["count", "plural", { "few": [["count"], " agenty"], "many": [["count"], " agentów"], "one": [["count"], " agent"], "other": [["count"], " agentów"] }]],
   "f5655e9e3559a718": "Pracuje",
   "8f87dd57633cf866": "Wymaga zatwierdzenia",

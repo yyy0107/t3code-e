@@ -80,6 +80,7 @@ import { runtimeConnectionErrorText } from "../connection/environmentStatusText"
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useRemoteEnvironmentRuntime } from "../../state/use-remote-environment-registry";
+import { terminalChoices, type TerminalSelection } from "@t3tools/client-runtime/state/terminal";
 import { useKnownTerminalSessions } from "../../state/use-terminal-session";
 import { uuidv4 } from "../../lib/uuid";
 import {
@@ -97,11 +98,7 @@ import {
 } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
-import {
-  buildTerminalMenuSessions,
-  nextOpenTerminalId,
-  resolveProjectScriptTerminalId,
-} from "../terminal/terminalMenu";
+import { nextOpenTerminalId, resolveProjectScriptTerminalId } from "../terminal/terminalMenu";
 import {
   resolvePreferredThreadWorktreePath,
   stagePendingTerminalLaunch,
@@ -967,17 +964,11 @@ function ThreadRouteContent(
         })
       : null,
   );
-  const { sessions: knownTerminalSessions } = useKnownTerminalSessions({
+  const terminals = useKnownTerminalSessions({
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
   });
-  const terminalMenuSessions = buildTerminalMenuSessions(
-    {
-      knownSessions: knownTerminalSessions ?? [],
-      workspaceRoot: selectedThreadProject?.workspaceRoot ?? null,
-    },
-    m,
-  );
+  const terminalMenuSessions = terminalChoices(terminals.ref, terminals.feed, "live", m);
   const selectedThreadDetailWorktreePath = selectedThreadDetail?.thread.worktreePath ?? null;
   const handleReconnectEnvironment = () => {
     if (!environmentId) {
@@ -1181,20 +1172,14 @@ function ThreadRouteContent(
     });
   };
 
-  const handleOpenTerminal = (nextTerminalId?: string | null) => {
-    if (
-      !selectedThread ||
-      !selectedThreadProject?.workspaceRoot ||
-      (!readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope) &&
-        !readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope))
-    ) {
-      return;
-    }
-
+  const handleOpenTerminal = (selection: TerminalSelection) => {
+    if (!selectedThread || !selectedThreadProject?.workspaceRoot) return;
+    const terminalId = terminals.selectTerminal(selection, m, Dialog.alert);
+    if (terminalId === null) return;
     void navigation.navigate("ThreadTerminal", {
       environmentId: String(selectedThread.environmentId),
       threadId: String(selectedThread.id),
-      ...(nextTerminalId ? { terminalId: nextTerminalId } : {}),
+      terminalId,
     });
   };
 
@@ -1209,7 +1194,7 @@ function ThreadRouteContent(
 
     const nextId = nextOpenTerminalId({
       listedTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
-      ...(knownTerminalSessions === null ||
+      ...(terminals.sessions === null ||
       !readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope)
         ? { uniqueSuffix: uuidv4() }
         : {}),
@@ -1232,7 +1217,7 @@ function ThreadRouteContent(
 
     const targetTerminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
-      ...(knownTerminalSessions === null ||
+      ...(terminals.sessions === null ||
       !readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope)
         ? { uniqueSuffix: uuidv4() }
         : {}),

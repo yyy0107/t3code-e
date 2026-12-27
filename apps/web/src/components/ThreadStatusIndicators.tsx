@@ -47,6 +47,8 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
 import {
+  useRef,
+  useState,
   type ComponentType,
   type ReactNode,
   type AnimationEvent,
@@ -71,7 +73,20 @@ import {
   useSharedPullRequestSummary,
   useSharedThreadPullRequestBadge,
 } from "../state/pullRequests";
-import { useThreadRunningTerminalIds } from "../state/terminalSessions";
+import { readTerminalPickerFeed, useThreadRunningTerminalIds } from "../state/terminalSessions";
+import {
+  sameTerminalSelections,
+  terminalChoices,
+  terminalSelections,
+  terminalUnavailableMessage,
+  validateTerminalChoice,
+  type TerminalChoice,
+  type TerminalSelection,
+} from "@t3tools/client-runtime/state/terminal";
+import { closingTerminalIds } from "./terminal/closingTerminals";
+import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemLabel, MenuItemDetail } from "./ui/menu";
+import { toastManager } from "./ui/toast";
+import { stackedThreadToast } from "./ui/toastHelpers";
 import { useBranchPullRequestLinkedElsewhere } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useUiStateStore } from "../uiStateStore";
@@ -1093,11 +1108,11 @@ export function resolveDisplayedThreadPrProvider(input: {
   return undefined;
 }
 
-export function terminalStatusFromRunningIds(
-  runningTerminalIds: ReadonlyArray<string>,
+export function terminalStatusFromRunningCount(
+  count: number,
   resolve: MessageResolver = mSource,
 ): TerminalStatusIndicator | null {
-  if (runningTerminalIds.length === 0) {
+  if (count === 0) {
     return null;
   }
   return {
@@ -1119,51 +1134,72 @@ function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
 
 export function ThreadTerminalStatusButton({
   threadRef,
-  terminalIds,
+  terminals,
   onThreadActivate,
 }: {
   threadRef: ScopedThreadRef;
-  terminalIds: readonly string[];
+  terminals: readonly TerminalSelection[];
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const terminalId = terminalIds[0];
-  if (terminalId === undefined) return null;
-  const status = terminalStatusFromRunningIds(terminalIds, messages);
-  const label = gt`${plural(
-    { count: terminalIds.length },
-    {
-      one: part`${{ count: terminalIds.length }} terminal process running. Open terminal`,
-      other: part`${{ count: terminalIds.length }} terminal processes running. Open terminal`,
-    },
-  )}`;
-  return (
+  const [opened, setOpened] = useState<readonly TerminalChoice[] | null>(null);
+  const activated = useRef(false);
+  const first = terminals[0];
+  const status = terminalStatusFromRunningCount(terminals.length, messages);
+  if (!first) return null;
+  if (opened && opened[0]?.selection?.epoch !== first.epoch) setOpened(null);
+  const multiple = terminals.length > 1 || opened !== null;
+  const count = opened?.length ?? terminals.length;
+  const label = multiple
+    ? gt`Tasks running in ${{ count }} terminals. Choose a terminal`
+    : gt`1 terminal process running. Open terminal`;
+  const unavailable = () =>
+    toastManager.add(
+      stackedThreadToast({ type: "info", title: messages(terminalUnavailableMessage) }),
+    );
+  const show = (selection: TerminalSelection) => {
+    const feed = readTerminalPickerFeed(threadRef.environmentId);
+    const { terminalId } = selection.target;
+    if (
+      validateTerminalChoice(threadRef, selection, feed, "running") !== "ok" ||
+      closingTerminalIds(threadRef).includes(terminalId) ||
+      (!multiple &&
+        !sameTerminalSelections(terminals, terminalSelections(threadRef, feed, "running")))
+    ) {
+      unavailable();
+      return;
+    }
+    activated.current = true;
+    revealThreadTerminal(threadRef, terminalId, {
+      sheetLayout: readRightPanelSheetLayout(threadPopoutWindow(threadRef) ?? window),
+    });
+    onThreadActivate(threadRef);
+  };
+  const button = (
+    <button
+      type="button"
+      aria-label={label}
+      data-testid={`sidebar-terminal-status-${threadRef.threadId}`}
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        status?.colorClass,
+      )}
+      onPointerEnter={preloadThreadTerminalDrawer}
+      onFocus={preloadThreadTerminalDrawer}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!multiple) show(first);
+      }}
+    />
+  );
+  const trigger = (
     <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          aria-label={label}
-          data-testid={`sidebar-terminal-status-${threadRef.threadId}`}
-          className={cn(
-            "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            status?.colorClass,
-          )}
-          onPointerEnter={preloadThreadTerminalDrawer}
-          onFocus={preloadThreadTerminalDrawer}
-          onPointerDown={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            // A popped-out thread draws its drawer and panel in its own window.
-            revealThreadTerminal(threadRef, terminalId, {
-              sheetLayout: readRightPanelSheetLayout(threadPopoutWindow(threadRef) ?? window),
-            });
-            onThreadActivate(threadRef);
-          }}
-        />
-      }
+      key={multiple ? "menu" : first.membership}
+      render={multiple ? <MenuTrigger render={button} /> : button}
       label={label}
     >
       <TerminalIcon
@@ -1171,6 +1207,57 @@ export function ThreadTerminalStatusButton({
         onAnimationStart={synchronizeTerminalPulse}
       />
     </SharedTooltipTrigger>
+  );
+  if (!multiple) return trigger;
+  return (
+    <Menu
+      open={opened !== null}
+      onOpenChange={(open) => {
+        if (!open) {
+          setOpened(null);
+          return;
+        }
+        const feed = readTerminalPickerFeed(threadRef.environmentId);
+        if (!sameTerminalSelections(terminals, terminalSelections(threadRef, feed, "running"))) {
+          unavailable();
+          return;
+        }
+        activated.current = false;
+        setOpened(terminalChoices(threadRef, feed, "running", messages));
+      }}
+    >
+      {trigger}
+      <MenuPopup
+        align="start"
+        finalFocus={() => !activated.current}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        {opened?.map(({ terminalId, selection, displayLabel, qualifier, directory }) => (
+          <MenuItem
+            key={terminalId}
+            disabled={
+              !selection || !terminals.some((item) => item.membership === selection.membership)
+            }
+            onClick={() => {
+              if (selection) show(selection);
+            }}
+          >
+            {qualifier && <span className="shrink-0 tabular-nums">{qualifier}</span>}
+            <MenuItemLabel>{displayLabel}</MenuItemLabel>
+            {directory && (
+              <MenuItemDetail>
+                <span className="block max-w-32 truncate" dir="ltr">
+                  {directory}
+                </span>
+              </MenuItemDetail>
+            )}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -1359,7 +1446,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
     ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
     : null;
   const remoteMachine = useEnvironmentMachineKind(isRemoteThread ? thread.environmentId : null);
-  const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
+  const terminalStatus = terminalStatusFromRunningCount(runningTerminalIds.length, m);
 
   if (!terminalStatus && !isRemoteThread) {
     return null;

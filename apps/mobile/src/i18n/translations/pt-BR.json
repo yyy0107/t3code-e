@@ -4281,6 +4281,8 @@
   "63288c286cbe98fd": [["count", "plural", { "=1": "Aguardando um subagente", "other": ["Aguardando ", ["count"], " subagentes"] }]],
   "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
+  "61aaf5bfd4e72b10": "Este terminal não está mais disponível. Escolha um terminal novamente.",
+  "1b544002622b0946": "Um terminal está sendo iniciado. Aguarde a conclusão e escolha novamente.",
   "8d8b53f61fcb4f53": [["count", "plural", { "one": [["count"], " agente"], "other": [["count"], " agentes"] }]],
   "f5655e9e3559a718": "Trabalhando",
   "8f87dd57633cf866": "Precisa de aprovação",

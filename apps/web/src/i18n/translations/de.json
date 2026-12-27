@@ -1101,6 +1101,7 @@
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [["count", "plural", { "one": [["count"], " Agent"], "other": [["count"], " Agenten"] }]],
+  "61aaf5bfd4e72b10": "Dieses Terminal ist nicht mehr verfügbar. Wähle erneut ein Terminal aus.",
   "dcc0fd24f848fc86": "Aus",
   "990b6a78dc878559": "Minimal",
   "d4c47b2921ebb786": "Vollständig",
@@ -3750,6 +3751,7 @@
   "b9a80f392159f169": "Tab stummschalten",
   "4aade0e144617518": "Browser",
   "e656320ba55dca04": "Terminal",
+  "1b544002622b0946": "Ein Terminal wird gerade gestartet. Warte, bis es bereit ist, und wähle erneut aus.",
   "e80ac53c256085a3": "Dateien",
   "40fbe6a49d8e0c2b": "Diff",
   "3b14d39c5094189f": "Verknüpfte Elemente",
@@ -4006,7 +4008,6 @@
   "0a6674147206c0d4": [["term", "select", { "cr": ["Änderungsanfrage #", ["number"], ", Status ausstehend"], "mr": ["MR #", ["number"], ", Status ausstehend"], "other": ["PR #", ["number"], ", Status ausstehend"] }]],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
   "81a0a9e28d128393": "Terminal-Prozess läuft",
-  "156e2b42b0b5133e": [["count", "plural", { "one": [["count"], " Terminal-Prozess läuft. Terminal öffnen"], "other": [["count"], " Terminal-Prozesse laufen. Terminal öffnen"] }]],
   "e1d1f5b504ae072f": ["Worktree: ", ["path"], " (", ["branch"], ")"],
   "391fcf82f628f2a0": ["Worktree: ", ["path"]],
   "b30fabc48dd2052e": ["+", { "i": 1, "v": "v" }, " weitere"],
@@ -4019,6 +4020,8 @@
       { "one": [["term", "select", { "cr": [["count"], " Änderungsanfrage"], "mr": [["count"], " Merge Request"], "other": [["count"], " Pull Request"] }]], "other": [["term", "select", { "cr": [["count"], " Änderungsanfragen"], "mr": [["count"], " Merge Requests"], "other": [["count"], " Pull Requests"] }]] }
     ]
   ],
+  "3601775b26490b4c": ["In ", ["count"], " Terminals laufen Aufgaben. Terminal auswählen"],
+  "b3fca91af5332e42": "In einem Terminal läuft ein Prozess. Terminal öffnen",
   "3326a14ee3ac5341": "Zum Chat hinzufügen",
   "54346cbaeca965aa": "Kopieren",
   "e210444d674a40d1": "Einfügen",

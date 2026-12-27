@@ -1,3 +1,4 @@
+import { AuthTerminalReadScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
@@ -9,11 +10,11 @@ import {
   type TerminalCloseInput,
   type TerminalOpenInput,
   type TerminalResizeInput,
-  type TerminalSummary,
   type TerminalWriteInput,
 } from "@t3tools/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -25,25 +26,27 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentSubscriptionAtomFamily,
+  environmentConnectionAtom,
   isAtomCommandInterrupted,
   runAtomCommand,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
+import {
+  subscribeDynamicWithSession,
+  subscribeDynamicWithInput,
+  type EnvironmentRpcInput,
+} from "../rpc/client.ts";
 import {
   applyTerminalAttachStreamEvent,
-  applyTerminalMetadataStreamEvent,
   EMPTY_TERMINAL_BUFFER_STATE,
   nextTerminalAttachSeedState,
   type TerminalBufferState,
 } from "./terminalSession.ts";
 import { terminalOutputText } from "./terminalOutput.ts";
 
-interface TerminalMetadataFeed {
-  readonly terminals: ReadonlyArray<TerminalSummary>;
-  readonly snapshotId: string | symbol;
-}
+import { createTerminalMetadataReducer, type TerminalMetadataFeed } from "./terminalPicker.ts";
+import type { RpcSession } from "../rpc/session.ts";
 
 interface CachedTerminalBuffer {
   readonly buffer: TerminalBufferState;
@@ -195,21 +198,45 @@ export function createTerminalEnvironmentAtoms<R, E>(
       ? Stream.concat(Stream.fromEffect(Effect.sync(() => latest)), updates)
       : updates;
   };
-  const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
+  const metadataStream = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
-    subscribe: (_input: null) =>
-      subscribe(WS_METHODS.subscribeTerminalMetadata, {}).pipe(
-        Stream.scan(
-          (): TerminalMetadataFeed => ({ terminals: [], snapshotId: Symbol() }),
-          (feed, event): TerminalMetadataFeed => ({
-            terminals: applyTerminalMetadataStreamEvent(feed.terminals, event),
-            snapshotId: event.type === "snapshot" ? (event.managerId ?? Symbol()) : feed.snapshotId,
-          }),
-        ),
-        // The scan seed is not an authoritative empty server snapshot.
-        Stream.drop(1),
-      ),
+    subscribe: (_input: null, environmentId) => {
+      const reduce = createTerminalMetadataReducer(environmentId);
+      let feed: TerminalMetadataFeed | null = null;
+      let active: RpcSession | undefined;
+      return subscribeDynamicWithSession(WS_METHODS.subscribeTerminalMetadata, (session) =>
+        Effect.sync(() => {
+          active = session;
+          feed = null;
+          return {};
+        }),
+      ).pipe(
+        Stream.filterMap(([session, event]) => {
+          if (active !== session) return Result.failVoid;
+          feed = reduce(feed, event);
+          return feed === null ? Result.failVoid : Result.succeed({ session, feed });
+        }),
+      );
+    },
   });
+  const metadataValues = Atom.family((stream: ReturnType<typeof metadataStream>) =>
+    Atom.mapResult(stream, ({ feed }) => feed),
+  );
+  const metadataFeed = (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
+    metadataValues(metadataStream(target));
+  // A durable subscription retains its last success while the replacement socket waits for a snapshot.
+  const pickerFeed = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const metadata = get(metadataStream({ environmentId, input: null }));
+      const connection = get(environmentConnectionAtom(runtime, environmentId));
+      const current = AsyncResult.isSuccess(connection) ? connection.value : null;
+      return AsyncResult.map(metadata, ({ session, feed }) =>
+        current?.[0].phase === "connected" && Option.getOrNull(current[1]) === session
+          ? feed
+          : null,
+      );
+    }).pipe(Atom.withLabel(`terminal-picker:${environmentId}`)),
+  );
   const terminalMetadataSummaries = Atom.family((feed: ReturnType<typeof metadataFeed>) =>
     Atom.mapResult(feed, ({ terminals }) => terminals),
   );
@@ -291,6 +318,16 @@ export function createTerminalEnvironmentAtoms<R, E>(
       },
     }),
     metadataFeed,
+    pickerFeed,
+    readPickerFeed: (
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+      readScope: (environmentId: EnvironmentId, scope: AuthEnvironmentScope) => boolean,
+    ) => {
+      if (!readScope(environmentId, AuthTerminalReadScope)) return null;
+      const result = registry.get(pickerFeed(environmentId));
+      return AsyncResult.isSuccess(result) ? result.value : null;
+    },
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
     open,
@@ -671,3 +708,4 @@ export function createTerminalSession(
 }
 
 export * from "./terminalSession.ts";
+export * from "./terminalPicker.ts";
