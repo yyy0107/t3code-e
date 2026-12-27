@@ -1,3 +1,4 @@
+import { resolveReviewAnchors } from "@t3tools/client-runtime/review-anchors";
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
@@ -28,11 +29,28 @@ import {
   buildReviewCommentRenderablePatch,
   diffReviewSelectionId,
   formatReviewCommentFence,
-  relocateDiffReviewComment,
+  diffReviewBlock,
+  type ReviewCommentContext,
   resolveDiffReviewAnchor,
   resolveDiffReviewPosition,
-  restoreDiffReviewCommentRange,
 } from "./reviewCommentContext";
+
+function projected(
+  fileDiff: Parameters<typeof diffReviewBlock>[0]["fileDiff"],
+  note: ReviewCommentContext,
+) {
+  return (
+    resolveReviewAnchors(
+      {
+        sectionId: note.sectionId,
+        scopeKey: "test",
+        listing: "complete",
+        blocks: [diffReviewBlock({ fileDiff, fileKey: "file", fileVersion: 1 })],
+      },
+      [note],
+    ).placements.get(note.id)?.comment ?? null
+  );
+}
 
 describe("review comment context parsing", () => {
   it("keeps attribute-like and closing-block text as data in file comments", () => {
@@ -321,7 +339,9 @@ describe("review comment context parsing", () => {
     });
 
     const shifted = patch("shifted", ["@@ -0,0 +1,5 @@", "+new", "+new", "+dup", "+keep", "+dup"]);
-    expect(restoreDiffReviewCommentRange(shifted, commentOn(2))).toEqual(at(4));
+    expect(projected(shifted, commentOn(2))?.selection).toEqual(at(4));
+    const replaced = patch("replaced", ["@@ -0,0 +1,3 @@", "+dup", "+other", "+dup"]);
+    expect(projected(replaced, commentOn(2))).toBeNull();
     // Deleted rows above shift row indices, not line numbers; the nearer copy must not win.
     const unmoved = patch("unmoved", [
       "@@ -1,3 +1,3 @@",
@@ -332,7 +352,7 @@ describe("review comment context parsing", () => {
       "+keep",
       "+dup",
     ]);
-    expect(restoreDiffReviewCommentRange(unmoved, commentOn(3))).toEqual(at(3));
+    expect(projected(unmoved, commentOn(3))?.selection).toEqual(at(3));
   });
 
   it("relocates a patch comment onto CRLF working-tree lines", () => {
@@ -361,14 +381,17 @@ describe("review comment context parsing", () => {
     const refreshed = parsePatchFiles(patchAt(7), { cacheKeyPrefix: "review-crlf-hydrated" })[0]!
       .files[0]!;
     // A rewrapped file reuses the relocation; new line arrays under the same hunks must not.
-    const beforeHydration = relocateDiffReviewComment(refreshed, comment);
+    const beforeHydration = projected(refreshed, comment);
     expect(beforeHydration?.startIndex).toBe(2);
-    expect(relocateDiffReviewComment({ ...refreshed }, comment)).toBe(beforeHydration);
+    const rows = diffReviewBlock({ fileDiff: refreshed, fileKey: "file", fileVersion: 1 }).lines;
+    expect(
+      diffReviewBlock({ fileDiff: { ...refreshed }, fileKey: "file", fileVersion: 1 }).lines,
+    ).toBe(rows);
     const edited = {
       ...refreshed,
       additionLines: refreshed.additionLines.map((line) => line.replace("LINE 5", "LINE five")),
     };
-    expect(relocateDiffReviewComment(edited, comment)).toBeNull();
+    expect(projected(edited, comment)).toBeNull();
     const file = (line5: string) =>
       ["new a", "new b", "line 1", "line 2", "line 3", "line 4", line5, "line 6", ""].join("\r\n");
     hydratePartialDiff("merge", refreshed, {
@@ -376,7 +399,7 @@ describe("review comment context parsing", () => {
       newFile: { name: "src/app.ts", contents: file("LINE 5") },
     });
 
-    const relocated = relocateDiffReviewComment(refreshed, comment);
+    const relocated = projected(refreshed, comment);
 
     expect(relocated?.selection).toEqual({
       start: 7,

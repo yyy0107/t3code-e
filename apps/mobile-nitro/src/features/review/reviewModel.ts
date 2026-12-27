@@ -1,3 +1,4 @@
+import { reviewRepositoryFolder } from "@t3tools/client-runtime/review-anchors";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import {
@@ -874,15 +875,9 @@ export function filterReviewParsedDiffToFolder(
   folders: ReadonlyArray<string>,
 ): ReviewParsedDiff {
   if (parsedDiff.kind !== "files") return parsedDiff;
-  const files = parsedDiff.files.filter((file) => {
-    let owner = "";
-    for (const candidate of folders) {
-      if (candidate.length > owner.length && file.path.startsWith(`${candidate}/`)) {
-        owner = candidate;
-      }
-    }
-    return owner === folder;
-  });
+  const files = parsedDiff.files.filter(
+    (file) => reviewRepositoryFolder(file.path, folders) === folder,
+  );
   return {
     ...parsedDiff,
     files,

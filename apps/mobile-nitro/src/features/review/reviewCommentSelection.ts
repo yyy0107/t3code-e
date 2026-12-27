@@ -1,9 +1,7 @@
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
 import * as Atom from "effect/reactivity/Atom";
 
-import type { ReviewInlineComment } from "./nativeReviewDiffAdapter.ts";
 import type { ReviewRenderableLineRow } from "./reviewModel.ts";
-import type { PendingReviewComment } from "../../state/reviewComments.ts";
 
 export type ThreadReviewCommentTarget = ReviewCommentTarget<ReviewRenderableLineRow>;
 
@@ -50,18 +48,3 @@ export const reviewCommentSelectionAtom = Atom.make(EMPTY_REVIEW_COMMENT_SELECTI
   Atom.keepAlive,
   Atom.withLabel("nitro:review-comment-selection"),
 );
-
-/** A pending comment as the diff draws it under its lines. */
-export function inlineReviewComment({ record }: PendingReviewComment): ReviewInlineComment {
-  return {
-    id: record.contextId,
-    sectionId: record.sectionId,
-    sectionTitle: record.sectionTitle,
-    filePath: record.filePath,
-    startIndex: record.startIndex,
-    endIndex: record.endIndex,
-    rangeLabel: record.rangeLabel,
-    text: record.text,
-    diff: record.diff,
-  };
-}

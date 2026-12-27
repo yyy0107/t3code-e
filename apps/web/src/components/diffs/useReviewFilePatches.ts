@@ -192,6 +192,7 @@ export function useReviewFilePatches({
       return [
         file.path,
         {
+          pending: !patch || patch._tag === "Initial" || patch.waiting,
           error:
             patch?._tag === "Failure" ||
             (patch?._tag === "Success" &&

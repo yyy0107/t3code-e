@@ -1,3 +1,4 @@
+import { updateReviewDraft, type ReviewAnchorChange } from "@t3tools/client-runtime/review-anchors";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -454,6 +455,27 @@ export function setComposerDraftContext(
     ...current,
     [draftKey]: { ...normalizeDraft(current[draftKey]), context },
   }));
+}
+
+export function updateDraftReviewComments(
+  draftKey: string,
+  changes: readonly ReviewAnchorChange[],
+  remove?: ReviewAnchorChange["expected"],
+): boolean {
+  let changed = false;
+  updateComposerDrafts((current) => {
+    const draft = current[draftKey];
+    if (!draft) return current;
+    const next = updateReviewDraft(draft.text, draft.context, changes, remove);
+    if (!next) return current;
+    changed = true;
+    return withComposerDraft(current, draftKey, {
+      ...draft,
+      text: next.text,
+      context: next.context.records.length ? next.context : undefined,
+    });
+  });
+  return changed;
 }
 
 export function insertComposerDraftContext(

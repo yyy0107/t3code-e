@@ -1,3 +1,18 @@
+import {
+  confirmReviewRebind,
+  isCurrentReviewRebind,
+  nativeReviewAnchorSection,
+  nativeReviewRebindRows,
+  resolveReviewAnchors,
+  selectNativeReviewAnchor,
+  type ReviewRebind,
+} from "@t3tools/client-runtime/review-anchors";
+import {
+  reviewAnchorCopy as copy,
+  reviewCommentRangeText,
+} from "@t3tools/client-runtime/review-anchor-copy";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { environmentPresentations } from "../../state/environments.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
@@ -40,7 +55,9 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import {
   addReviewComment,
   pendingReviewCommentsAtom,
-  relocateReviewComments,
+  removeReviewComment,
+  replaceReviewComments,
+  reviewCommentsReadyAtom,
 } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -55,7 +72,6 @@ import { ChangedFilesInspectorPane } from "./ChangedFilesInspectorPane.tsx";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
-  inlineReviewComment,
   isSameReviewCommentSelectionScope,
   reviewCommentSelectionAtom,
 } from "./reviewCommentSelection.ts";
@@ -123,10 +139,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const threadId = inspector?.threadId ?? routeParams.threadId;
   const canUseInspector = useCanUseSplitInspector() && inspector === undefined;
   const split = useOptionalSplitView();
-  const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId,
-    threadId,
-  }));
+  const threadRef = useMemo<ScopedThreadRef>(
+    () => ({ environmentId, threadId }),
+    [environmentId, threadId],
+  );
   const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
   const gitCwd = access.canReadFiles ? cwd : null;
@@ -206,7 +222,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     baseSection?.kind === "turn" && turnText !== null
       ? { ...baseSection, diff: turnText }
       : baseSection;
-  const sectionKey = `${cwd ?? ""}:${section?.id ?? "none"}`;
+  const sectionKey = JSON.stringify([
+    environmentId,
+    threadId,
+    cwd,
+    section?.id,
+    section?.source?.baseRef,
+  ]);
   const diffText = section?.diff;
   const files = section?.files;
   const truncated = section?.truncated;
@@ -225,25 +247,79 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     [diffText, files, truncated, source, sectionKey, m, locale],
   );
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
-  const sectionId = section?.id;
-  // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
-  useEffect(() => {
-    if (sectionId === undefined || parsed.kind !== "files") return;
-    relocateReviewComments(threadRef, sectionId, parsed.files);
-  }, [parsed, sectionId, threadRef]);
-  const comments = useMemo(
-    () =>
-      pending
-        .filter(
-          (comment) =>
-            comment.record.sectionId === section?.id && comment.record.text.trim().length > 0,
-        )
-        .map(inlineReviewComment),
-    [pending, section?.id],
+  const ready = useAtomValue(reviewCommentsReadyAtom);
+  const connected = useAtomValue(
+    environmentPresentations.connectionAtom(environmentId),
+    (connection) => connection?.phase === "connected",
   );
+  const query =
+    section?.kind === "turn" ? turnResult : section ? previewFor(section.kind).result : null;
+  const incomplete = section && section.kind !== "turn" ? previewFor(section.kind).result : null;
+  const anchorSection = useMemo(
+    () =>
+      nativeReviewAnchorSection({
+        scopeKey: sectionKey,
+        sectionId: section?.id,
+        repository: section?.repositoryGroups
+          ? { selected: null, folders: section.repositoryGroups.map((item) => item.relativePath) }
+          : undefined,
+        pending: !ready || !query || query._tag === "Initial" || query.waiting || diffText == null,
+        failed:
+          !connected ||
+          query?._tag === "Failure" ||
+          (section?.kind !== "turn" && !access.canReadFiles),
+        incomplete:
+          !!truncated ||
+          !!source?.patchesDeferred ||
+          !!section?.unlistedRepositories?.length ||
+          (incomplete?._tag === "Success" && !!incomplete.value.incomplete),
+        parsed,
+      }),
+    [
+      sectionKey,
+      section?.id,
+      ready,
+      query,
+      diffText,
+      connected,
+      section?.kind,
+      access.canReadFiles,
+      truncated,
+      source?.patchesDeferred,
+      section?.unlistedRepositories,
+      section?.repositoryGroups,
+      incomplete,
+      parsed,
+    ],
+  );
+  const anchors = useMemo(
+    () =>
+      resolveReviewAnchors(
+        anchorSection,
+        pending.map(({ record }) => record),
+      ),
+    [anchorSection, pending],
+  );
+  const [intent, setIntent] = useState<ReviewRebind | null>(null);
+  const [checkList, setCheckList] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
+  if (intent && !isCurrentReviewRebind(anchorSection, anchors, intent)) {
+    setIntent(null);
+    setChanged(intent.issue.scopeKey === sectionKey);
+  }
+  if (checkList && (checkList !== sectionKey || !anchors.issues.length)) setCheckList(null);
+  useEffect(() => {
+    if (anchors.changes.length) replaceReviewComments(threadRef, anchors.changes);
+  }, [anchors.changes, threadRef]);
   const data = useMemo(
-    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments, locale, resolve: m }),
-    [parsed, comments, locale, m],
+    () =>
+      getCachedNativeReviewDiffData({
+        parsedDiff: parsed,
+        placements: anchors.placements,
+        locale,
+        resolve: m,
+      }),
+    [parsed, anchors.placements, locale, m],
   );
 
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
@@ -307,6 +383,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     if (section === null || scope === null) return;
     const target = data.commentTargetsByRowId.get(rowId);
     if (target === undefined) return;
+    if (intent) {
+      setIntent(selectNativeReviewAnchor(anchorSection, intent, target, gesture === "longPress"));
+      return;
+    }
     const base = {
       sectionId: section.id,
       sectionTitle: section.title,
@@ -442,7 +522,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const commentCount = pending.length;
   const subtitle = [
-    section?.subtitle,
+    anchors.issues.length ? m(copy.count(anchors.issues.length)) : section?.subtitle,
     commentCount > 0
       ? m(
           msg`${plural({ count: commentCount }, { one: part`${{ count: commentCount }} comment`, other: part`${{ count: commentCount }} comments` })}`,
@@ -466,8 +546,17 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ...(subtitle ? { subtitle } : {}),
         }}
         actions={{
-          items:
-            inspector === undefined
+          items: [
+            ...(anchors.issues.length && !intent
+              ? [
+                  {
+                    id: "checks",
+                    title: m(copy.title),
+                    systemImage: checkList ? "xmark" : "exclamationmark.bubble",
+                  },
+                ]
+              : []),
+            ...(inspector === undefined
               ? [{ id: "files", title: m(msg("Jump to file")), systemImage: "list.bullet" }]
               : [
                   {
@@ -475,9 +564,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
                     title: m(msg("Expand")),
                     systemImage: "arrow.up.left.and.arrow.down.right",
                   },
-                ],
+                ]),
+          ],
           onSelect: (id) => {
-            if (id === "maximize") inspector?.onMaximize();
+            if (id === "checks") {
+              clearSelection();
+              setChanged(false);
+              setCheckList(checkList ? null : sectionKey);
+            } else if (id === "maximize") inspector?.onMaximize();
             else jumpToFile();
           },
         }}
@@ -529,10 +623,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           }
           collapsedFileIds={[...collapsed]}
           viewedFileIds={[...viewed]}
-          selectedRowIds={selectedRowIds}
+          selectedRowIds={
+            intent ? nativeReviewRebindRows(intent, data.rowIdByCommentLineId) : selectedRowIds
+          }
           collapsedCommentIds={[...collapsedComments]}
           wordWrap={wordWrap}
-          extraBottomInset={selectionTitle !== null ? 80 : 0}
+          extraBottomInset={intent ? 160 : selectionTitle !== null ? 80 : 0}
           handle={handle}
           refreshing={loading}
           onPressLine={onPressLine}
@@ -551,7 +647,123 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           onPullToRefresh={refresh}
         />
       )}
-      {selectionTitle === null ? null : (
+      {checkList ? (
+        <View
+          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+          style={{ background: theme.screen }}
+        >
+          <ScrollPage
+            lazy
+            gap={16}
+            paddingTop={16}
+            paddingHorizontal={16}
+            paddingBottom={selectionBarBottom}
+          >
+            <Button compact label={m(copy.cancel)} onPress={() => setCheckList(null)} />
+            <Text fontSize={15} color={theme.secondary} numberOfLines={0}>
+              {m(copy.sending)}
+            </Text>
+            {anchors.issues.map((issue) => (
+              <View
+                key={issue.note.contextId}
+                layout={{ gap: 10, padding: 12 }}
+                style={{ background: theme.groupedCard, cornerRadius: 14 }}
+              >
+                <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
+                  {issue.note.filePath} {reviewCommentRangeText(issue.note.rangeLabel, m)}
+                </Text>
+                <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                  {m(copy.reason(issue.reason))}
+                </Text>
+                {issue.targetPath && issue.targetPath !== issue.note.filePath ? (
+                  <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+                    {issue.targetPath}
+                  </Text>
+                ) : null}
+                <Text fontSize={13} color={theme.foreground} numberOfLines={0}>
+                  {issue.note.diff}
+                </Text>
+                {issue.note.text ? (
+                  <Text fontSize={15} color={theme.foreground} numberOfLines={0}>
+                    {issue.note.text}
+                  </Text>
+                ) : null}
+                <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {issue.targetPath ? (
+                    <Button
+                      compact
+                      tone="primary"
+                      label={m(copy.select)}
+                      onPress={() => {
+                        setCheckList(null);
+                        setIntent({ issue });
+                        const file = data.files.find((file) => file.path === issue.targetPath);
+                        if (file) scrollToChangedFile(file.id);
+                      }}
+                    />
+                  ) : null}
+                  <Button
+                    compact
+                    tone="danger"
+                    label={m(copy.remove)}
+                    onPress={() => removeReviewComment(threadRef, issue.note.contextId)}
+                  />
+                </View>
+              </View>
+            ))}
+            <Button label={m(copy.cancel)} onPress={() => setCheckList(null)} />
+          </ScrollPage>
+        </View>
+      ) : intent || changed ? (
+        <View
+          layout={{
+            position: "absolute",
+            left: insets.left + 16,
+            right: insets.right + 16,
+            bottom: selectionBarBottom,
+            padding: 12,
+            gap: 8,
+          }}
+          style={{ background: theme.groupedCard, cornerRadius: 20 }}
+        >
+          {intent ? (
+            <Text fontSize={14} color={theme.foreground} numberOfLines={1}>
+              {intent.issue.targetPath ?? intent.issue.note.filePath}{" "}
+              {reviewCommentRangeText(intent.target?.replacement?.rangeLabel ?? "", m)}
+            </Text>
+          ) : null}
+          <Text fontSize={13} color={theme.secondary} numberOfLines={3}>
+            {changed
+              ? m(copy.changed)
+              : intent?.target
+                ? (intent.target.replacement?.diff ?? m(copy.shorter))
+                : m(copy.select)}
+          </Text>
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {intent ? (
+              <Button
+                label={m(copy.confirm)}
+                tone="primary"
+                compact
+                disabled={!intent.target?.replacement}
+                onPress={() => {
+                  const change = confirmReviewRebind(anchorSection, anchors, intent);
+                  if (!change || !replaceReviewComments(threadRef, [change])) setChanged(true);
+                  setIntent(null);
+                }}
+              />
+            ) : null}
+            <Button
+              label={m(copy.cancel)}
+              compact
+              onPress={() => {
+                setIntent(null);
+                setChanged(false);
+              }}
+            />
+          </View>
+        </View>
+      ) : selectionTitle === null ? null : (
         <View
           layout={{
             position: "absolute",
@@ -605,7 +817,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           </Pressable>
         </View>
       )}
-      {selectionTitle === null && quotedCount > 0 ? (
+      {!checkList && !intent && !changed && selectionTitle === null && quotedCount > 0 ? (
         <View
           layout={{
             position: "absolute",

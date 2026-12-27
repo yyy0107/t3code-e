@@ -1,3 +1,12 @@
+import {
+  placedReviewComments,
+  type ReviewMessageResolver,
+} from "@t3tools/client-runtime/review-anchor-copy";
+import {
+  NATIVE_REVIEW_MAX_FILE_ROWS,
+  nativeReviewLines,
+  type ReviewAnchors,
+} from "@t3tools/client-runtime/review-anchors";
 import { wordDiffCannotStayWithinCoverage } from "@t3tools/client-runtime/word-diff-coverage";
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
 import { diffChangeMarker, findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
@@ -27,6 +36,7 @@ import {
 
 /** apps/mobile's draft review comment, reduced to what the rows show. */
 export interface ReviewInlineComment {
+  readonly blockId?: string;
   readonly id: string;
   readonly sectionId: string;
   readonly sectionTitle: string;
@@ -42,8 +52,6 @@ const NATIVE_REVIEW_MAX_WORD_DIFF_RANGE_COUNT = 4;
 const NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE = 0.45;
 // Keep eager word matching within the old 2,000-row budget while retaining more rendered rows.
 const NATIVE_REVIEW_MAX_WORD_DIFF_COMPARISONS = 1_000;
-// Bound the rows serialized to the native heap before mapping and word matching.
-const NATIVE_REVIEW_MAX_FILE_ROWS = 100_000;
 const TRUNCATED_FILE_NOTICE = msg("This diff is too large to show in full.");
 const NATIVE_HEX_COLOR = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})([\da-f]{2})?$/i;
 const NATIVE_RGBA_COLOR =
@@ -156,13 +164,12 @@ export interface NativeReviewDiffCommentTarget {
   readonly lineIndex: number;
 }
 
-type NoticeText = typeof m<string>;
-
 export interface BuildNativeReviewDiffDataInput {
-  readonly resolve?: NoticeText;
+  readonly resolve?: ReviewMessageResolver;
   readonly locale?: string;
   readonly parsedDiff: ReviewParsedDiff;
   readonly comments?: ReadonlyArray<ReviewInlineComment>;
+  readonly placements?: ReviewAnchors["placements"];
 }
 
 interface CachedNativeReviewDiffData {
@@ -205,6 +212,7 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
   return JSON.stringify(
     comments.map((comment) => [
       comment.id,
+      comment.blockId,
       comment.sectionId,
       comment.sectionTitle,
       comment.filePath,
@@ -269,7 +277,7 @@ function createNoticeRow(fileId: string, suffix: string, text: string): NativeRe
 
 function noticeRowsForFile(
   file: ReviewRenderableFile,
-  m: NoticeText,
+  m: ReviewMessageResolver,
 ): ReadonlyArray<NativeReviewDiffRow> {
   if (file.notice) {
     return [
@@ -427,7 +435,7 @@ function mapLineRow(
 
 function prepareFileRows(
   file: ReviewRenderableFile,
-  m: NoticeText,
+  m: ReviewMessageResolver,
   locale: string | undefined,
 ): PreparedNativeReviewFileRows {
   const cached = nativeReviewFileRowsCache.get(file);
@@ -451,7 +459,7 @@ function prepareFileRows(
     file.rows.length > NATIVE_REVIEW_MAX_FILE_ROWS
       ? file.rows.slice(0, NATIVE_REVIEW_MAX_FILE_ROWS)
       : file.rows;
-  const lineRows = sourceRows.filter((row): row is ReviewRenderableLineRow => row.kind === "line");
+  const lineRows = nativeReviewLines(sourceRows);
   let lineIndex = 0;
   sourceRows.forEach((row, rowIndex) => {
     if (row.kind === "hunk") {
@@ -521,13 +529,19 @@ function insertFileComments(
   for (const comment of comments) {
     // A refresh can move the quoted lines; follow them before trusting the stored indices.
     const found =
-      findDiffExcerptInRows(
-        file.sourceRows,
-        comment.diff,
-        comment.startIndex,
-        comment.endIndex - comment.startIndex + 1,
-      ).found ?? comment;
-    if (found.startIndex >= file.lines.length) continue;
+      comment.blockId !== undefined
+        ? comment
+        : (findDiffExcerptInRows(
+            file.sourceRows,
+            comment.diff,
+            comment.startIndex,
+            comment.endIndex - comment.startIndex + 1,
+          ).found ?? comment);
+    if (
+      found.startIndex >= file.lines.length ||
+      (comment.blockId !== undefined && found.endIndex >= file.lines.length)
+    )
+      continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);
     if (endIndex < 0) continue;
     const existing = commentsByEndIndex.get(endIndex);
@@ -640,7 +654,13 @@ function buildCommentedNativeReviewDiffData(
   for (const comment of comments) {
     const files = filesByPath.get(comment.filePath);
     if (!files) continue;
-    const file = files.length === 1 ? files[0]! : pickCommentedFile(files, comment);
+    const file =
+      comment.blockId !== undefined
+        ? files.find((item) => item.fileId === comment.blockId)
+        : files.length === 1
+          ? files[0]!
+          : pickCommentedFile(files, comment);
+    if (!file) continue;
     const existing = commentsByFile.get(file);
     if (existing) {
       existing.push(comment);
@@ -663,7 +683,9 @@ function buildCommentedNativeReviewDiffData(
 export function getCachedNativeReviewDiffData(
   input: BuildNativeReviewDiffDataInput,
 ): NativeReviewDiffData {
-  const comments = input.comments ?? [];
+  const comments = input.placements
+    ? placedReviewComments(input.placements, input.resolve)
+    : (input.comments ?? []);
   const commentsKey = buildReviewCommentsCacheKey(comments);
   const previous = nativeReviewDiffDataCache.get(input.parsedDiff);
   const cached = previous?.locale === input.locale ? previous : undefined;

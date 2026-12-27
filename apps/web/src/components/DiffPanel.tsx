@@ -96,6 +96,8 @@ import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "./DiffWorkerPoolProvider";
 import { DiffStatLabel } from "./chat/DiffStatLabel";
+import { diffReviewBlock } from "~/reviewCommentContext";
+import { DiffReviewChecks, useDiffReview } from "./diffs/DiffReviewChecks";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
 import { DiffFileTree } from "./diffs/DiffFileTree";
 import { FileExplorerPane } from "./files/FileExplorerPane";
@@ -127,6 +129,7 @@ import {
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useEnvironmentConnection } from "../state/presentation";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { serverEnvironment } from "../state/server";
@@ -339,6 +342,9 @@ export default function DiffPanel({
     (draftThread ? scopeThreadRef(draftThread.environmentId, draftThread.threadId) : null);
   const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null, messages);
   const { canReadFiles } = fileAccess;
+  const { connection, isReady: catalogReady } = useEnvironmentConnection(
+    activeThread?.environmentId ?? null,
+  );
   const activeProjectId = activeThread?.projectId ?? null;
   const activeProject = useProject(
     activeThread && activeProjectId
@@ -1016,6 +1022,43 @@ export default function DiffPanel({
     pathOccurrences.set(pathKey, occurrence + 1);
     return { ...entry, fileKey: `${pathKey}:${occurrence}` };
   });
+  const review = useDiffReview(composerDraftTarget, {
+    scopeKey: JSON.stringify([
+      activeThread?.environmentId,
+      typeof composerDraftTarget === "string" ? "draft" : "thread",
+      typeof composerDraftTarget === "string" ? composerDraftTarget : composerDraftTarget.threadId,
+      activeCwd,
+      isGitSelection ? gitCwd : repositoryFilter,
+      reviewSectionId,
+      isGitSelection ? (selectedBaseRef ?? selectedGitSource?.baseRef) : null,
+      diffIgnoreWhitespace,
+    ]),
+    sectionId: reviewSectionId,
+    repository: repositorySections.length
+      ? {
+          selected: selectedSection?.relativePath ?? null,
+          folders: repositorySections.map((item) => item.relativePath),
+        }
+      : undefined,
+    listing:
+      selectedPatchError ||
+      renderablePatch?.kind === "raw" ||
+      (isGitSelection && !canReadFiles) ||
+      (catalogReady && connection?.phase !== "connected")
+        ? "error"
+        : !visible || !catalogReady || selectedPatchQuery.isPending || !hasResolvedPatch
+          ? "loading"
+          : (isGitSelection && preview?.incomplete) ||
+              (isSelectedPatchTruncated && !lazySource) ||
+              omittedToolCallFiles > 0
+            ? "partial"
+            : "complete",
+    get blocks() {
+      return renderableFileEntries.map((entry) =>
+        diffReviewBlock(entry, fileStates.get(resolveFileDiffPath(entry.fileDiff))),
+      );
+    },
+  });
   const diffFileKeys = renderableFileEntries.map((file) => file.fileKey);
   const testFileCount = renderableFiles.filter((file) =>
     isTestChangedFile(resolveFileDiffPath(file)),
@@ -1023,7 +1066,12 @@ export default function DiffPanel({
   // Hiding is display-only: lazy loading indexes into the full list. A requested file stays visible.
   const isFileShown = (file: FileDiffMetadata) => {
     const path = resolveFileDiffPath(file);
-    return !hideTestFiles || path === selectedFilePath || !isTestChangedFile(path);
+    return (
+      !hideTestFiles ||
+      path === selectedFilePath ||
+      path === review.intent?.issue.targetPath ||
+      !isTestChangedFile(path)
+    );
   };
   const shownFileEntries = renderableFileEntries.filter(({ fileDiff }) => isFileShown(fileDiff));
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
@@ -1067,9 +1115,6 @@ export default function DiffPanel({
     collapsed:
       collapsedDiffFileKeys.has(fileKey) || fileDiff.cacheKey?.endsWith(":pending") === true,
   }));
-  const pendingFiles = renderableFiles.filter(
-    (file) => file.cacheKey?.endsWith(":pending") && isFileShown(file),
-  );
   const allDiffFilesCollapsed = areAllDiffFilesCollapsed(shownFileKeys, collapsedDiffFileKeys);
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
   const fileTreeEntries = fileTreeOpen
@@ -1968,6 +2013,9 @@ export default function DiffPanel({
 
   return (
     <DiffPanelShell mode={mode} header={headerRow}>
+      {activeThread && visible ? (
+        <DiffReviewChecks key={review.scopeKey} review={review} reveal={revealDiffFile} />
+      ) : null}
       {!activeThread ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           <T>Select a thread to inspect turn diffs.</T>
@@ -2108,7 +2156,7 @@ export default function DiffPanel({
                     codeViewKey={codeViewMountKey}
                     className="h-full min-h-0 overflow-auto"
                     files={codeViewFiles}
-                    pendingFiles={pendingFiles}
+                    review={review}
                     renderCodeViewFooter={renderLoadingBoundary}
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}

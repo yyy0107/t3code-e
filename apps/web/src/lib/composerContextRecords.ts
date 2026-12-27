@@ -142,17 +142,7 @@ export function reviewCommentSectionText(sectionTitle: string, resolve: MessageR
   return number === undefined ? sectionTitle : resolve(msg`PR #${{ number }} review`);
 }
 
-/** A stored `rangeLabel` such as "+12 to +15" or "L3 to L9" for display. */
-export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
-  const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
-  return range === null
-    ? rangeLabel
-    : resolve(
-        msg({
-          context: "a range of lines in a file or diff",
-        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
-      );
-}
+export { reviewCommentRangeText } from "@t3tools/client-runtime/review-anchor-copy";
 
 // Older records keep region and drawing counts only in the English summary.
 function previewAnnotationShapeCounts(

@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { buildReviewCommentContextRecord } from "@t3tools/shared/reviewCommentFormat";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -222,6 +223,7 @@ import {
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
   setComposerDraftText,
+  updateDraftReviewComments,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
@@ -708,6 +710,54 @@ describe("mobile composer drafts", () => {
       fileUri: "file:///notes.txt",
     };
     const options = { appendReference: true, skipImageReferencesWithoutText: true } as const;
+
+    it("retains the photo, its chip and surrounding text when retargeting and removing a review quote", () => {
+      const key = "environment-1:review-with-image";
+      setComposerDraftText(key, "Look at ");
+      appendComposerDraftAttachments(key, [image], options);
+      const before = getComposerDraftSnapshot(key);
+      const quote = (n: number) =>
+        buildReviewCommentContextRecord(
+          {
+            sectionId: "git:working-tree",
+            sectionTitle: "Uncommitted",
+            filePath: "a.ts",
+            lines: [
+              {
+                content: "after",
+                change: "add",
+                newLineNumber: n,
+                oldLineNumber: null,
+                newPosition: n,
+                oldPosition: 1,
+              },
+            ],
+            startIndex: 0,
+            endIndex: 0,
+          },
+          "",
+          ComposerContextId.make("review-1"),
+        );
+      const expected = quote(2);
+      const replacement = quote(4);
+      const chip = formatComposerContextReference(expected);
+      insertComposerDraftContext(key, {
+        text: `${chip} and ${chip}`,
+        context: { version: 1, records: [expected] },
+      });
+      const original = getComposerDraftSnapshot(key);
+      expect(updateDraftReviewComments(key, [{ expected, replacement }])).toBe(true);
+      const next = getComposerDraftSnapshot(key);
+      expect(next.text).toBe(
+        original.text.replaceAll(chip, formatComposerContextReference(replacement)),
+      );
+      expect(next.attachments).toEqual(before.attachments);
+      expect(updateDraftReviewComments(key, [], replacement)).toBe(true);
+      const removed = getComposerDraftSnapshot(key);
+      expect(removed.text).toBe(original.text.replaceAll(chip, ""));
+      expect(removed.context).toEqual(before.context);
+      expect(removed.attachments).toEqual(before.attachments);
+    });
 
     it("adds image chips only once the prompt has text, and always chips other files", () => {
       const key = "environment-1:image-only-draft";

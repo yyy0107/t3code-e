@@ -1,3 +1,9 @@
+import {
+  nativeReviewAnchorSection,
+  resolveReviewAnchors,
+  referencedReviewNotes,
+  updateReviewDraft,
+} from "@t3tools/client-runtime/review-anchors";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -14,7 +20,6 @@ import {
 } from "./nativeReviewDiffAdapter";
 import {
   parseReviewInlineComments,
-  relocateDraftReviewComments,
   reviewCommentComposerDraft,
   type ReviewInlineComment,
 } from "./reviewCommentSelection";
@@ -192,26 +197,56 @@ describe("getCachedNativeReviewDiffData", () => {
         `@@ -0,0 +1,${lines.length} @@`,
         ...lines.map((line) => `+${line}`),
       ].join("\n");
-    const comment: ReviewInlineComment = {
-      ...makeComment("On THREE"),
-      filePath: "a",
-      startIndex: 2,
-      endIndex: 2,
-      rangeLabel: "+3",
-      diff: "@@ -0,0 +3,1 @@\n+THREE",
-    };
-    const rowsAfter = (lines: ReadonlyArray<string>) =>
-      getCachedNativeReviewDiffData({
-        parsedDiff: buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree"),
-        comments: [comment],
-      }).rows.flatMap((row) =>
-        row.kind === "line"
-          ? [`line ${row.newLineNumber}: ${row.content}`]
-          : row.kind === "comment"
-            ? [`comment: ${row.commentText}`]
-            : [],
+    const parse = (lines: readonly string[]) =>
+      buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree");
+    const parsedBefore = parse(["one", "two", "THREE"]);
+    if (parsedBefore.kind !== "files") throw new Error("Expected files");
+    const before = parsedBefore.files[0]!;
+    const draft = reviewCommentComposerDraft(
+      {
+        sectionId: "git:working-tree",
+        sectionTitle: "Dirty worktree",
+        filePath: "a",
+        lines: before.rows.filter((row) => row.kind === "line"),
+        startIndex: 2,
+        endIndex: 2,
+      },
+      "On THREE",
+    );
+    const context = { version: 1 as const, records: draft.records };
+    const render = (lines: readonly string[]) => {
+      const parsedDiff = parse(lines);
+      const section = nativeReviewAnchorSection({
+        scopeKey: "test",
+        sectionId: "git:working-tree",
+        pending: false,
+        failed: false,
+        incomplete: false,
+        parsed: parsedDiff,
+      });
+      const { placements, changes } = resolveReviewAnchors(
+        section,
+        referencedReviewNotes(draft.text, context),
       );
-
+      const data = getCachedNativeReviewDiffData({ parsedDiff, placements });
+      expect(getCachedNativeReviewDiffData({ parsedDiff, placements })).toBe(data);
+      expect(
+        getCachedNativeReviewDiffData({ parsedDiff, placements: new Map() }).rows.some(
+          (row) => row.kind === "comment",
+        ),
+      ).toBe(false);
+      return {
+        changes,
+        rows: data.rows.flatMap((row) =>
+          row.kind === "line"
+            ? [`line ${row.newLineNumber}: ${row.content}`]
+            : row.kind === "comment"
+              ? [`comment: ${row.commentText}`]
+              : [],
+        ),
+      };
+    };
+    const rowsAfter = (lines: readonly string[]) => render(lines).rows;
     expect(rowsAfter(["one", "two", "THREE"])).toEqual([
       "line 1: one",
       "line 2: two",
@@ -225,30 +260,17 @@ describe("getCachedNativeReviewDiffData", () => {
       "line 4: THREE",
       "comment: On THREE",
     ]);
+    expect(rowsAfter(["one", "two", "other"])).toEqual([
+      "line 1: one",
+      "line 2: two",
+      "line 3: other",
+    ]);
     expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
 
-    // The queued record itself follows, so its chip and the sent message name the new line.
-    const filesFor = (lines: ReadonlyArray<string>) => {
-      const parsed = buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree");
-      return parsed.kind === "files" ? parsed.files : [];
-    };
-    const before = filesFor(["one", "two", "THREE"])[0]!;
-    const draft = reviewCommentComposerDraft(
-      {
-        sectionId: "git:working-tree",
-        sectionTitle: "Dirty worktree",
-        filePath: "a",
-        lines: before.rows.filter((row) => row.kind === "line"),
-        startIndex: 2,
-        endIndex: 2,
-      },
-      "On THREE",
-    );
-    const moved = relocateDraftReviewComments(
+    const moved = updateReviewDraft(
       draft.text,
-      { version: 1, records: draft.records },
-      "git:working-tree",
-      filesFor(["new", "one", "two", "THREE"]),
+      context,
+      render(["new", "one", "two", "THREE"]).changes,
     );
     expect(moved?.text).toContain("[a +4]");
     expect(parseReviewInlineComments(moved!.text, moved!.context)).toMatchObject([

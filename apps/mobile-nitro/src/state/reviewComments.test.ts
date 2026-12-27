@@ -3,7 +3,10 @@ import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
 } from "@t3tools/contracts/composerContext";
-import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
+import {
+  buildReviewCommentContextRecord,
+  type ReviewCommentTarget,
+} from "@t3tools/shared/reviewCommentFormat";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -134,6 +137,7 @@ it("takes only captured review comments and restores them ahead of newer ones", 
     appAtomRegistry,
     pendingReviewCommentsAtom,
     takeReviewComments,
+    replaceReviewComments,
     waitForReviewCommentsLoaded,
   } = await launch();
   await waitForReviewCommentsLoaded();
@@ -158,7 +162,11 @@ it("takes only captured review comments and restores them ahead of newer ones", 
   await write;
 
   write = storage.nextWrite();
+  const expected = appAtomRegistry.get(pendingReviewCommentsAtom(ref))[0]!.record;
   const taken = takeReviewComments(ref, "hello", capturedIds);
+  expect(
+    replaceReviewComments(ref, [{ expected, replacement: { ...expected, rangeLabel: "+8" } }]),
+  ).toBe(false);
   expect(taken.context?.records).toMatchObject([{ text: "before send" }]);
   expect(
     appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record.text),
@@ -173,6 +181,15 @@ it("takes only captured review comments and restores them ahead of newer ones", 
     appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record.text),
   ).toEqual(["before send", "added during upload"]);
   expect(await write).toContain("before send");
+  const replacement = buildReviewCommentContextRecord(
+    { ...target, lines: [{ ...target.lines[0]!, newPosition: 8, newLineNumber: 8 }] },
+    expected.text,
+    expected.contextId,
+  );
+  write = storage.nextWrite();
+  expect(replaceReviewComments(ref, [{ expected, replacement }])).toBe(true);
+  expect(appAtomRegistry.get(pendingReviewCommentsAtom(ref))[0]?.reference).toContain("main.ts +8");
+  expect(await write).toContain(replacement.contextId);
 });
 
 it("restores saved comments after restart and merges edits made before load finishes", async () => {

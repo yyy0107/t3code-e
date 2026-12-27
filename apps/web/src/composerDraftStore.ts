@@ -1,4 +1,8 @@
 import {
+  reviewAnchorReplacement,
+  type ReviewAnchorChange,
+} from "@t3tools/client-runtime/review-anchors";
+import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
   rememberComposerImageBytes,
@@ -859,6 +863,10 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     handler: ComposerContextInsertionHandler | null,
   ) => (() => void) | undefined;
+  replaceReviewComments: (
+    threadRef: ComposerThreadTarget,
+    changes: readonly ReviewAnchorChange<ReviewCommentContext>[],
+  ) => boolean;
   setReviewComments: (
     threadRef: ComposerThreadTarget,
     comments: ReadonlyArray<ReviewCommentContext>,
@@ -4530,6 +4538,36 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               contextInsertionHandlers.delete(threadKey);
             }
           };
+        },
+        replaceReviewComments: (threadRef, changes) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey || !changes.length) return false;
+          let changed = false;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            if (!existing) return state;
+            const references = new Map<string, string>();
+            const reviewComments = existing.reviewComments.map((current) => {
+              const next = reviewAnchorReplacement(current, changes);
+              if (!next || !isReviewCommentContext(next)) return current;
+              const reference = reviewCommentContextReference(next);
+              references.set(reference.contextId, formatInlineContextReference(reference));
+              return next;
+            });
+            if (!references.size) return state;
+            changed = true;
+            const prompt = replaceComposerContextReferences(
+              existing.prompt,
+              (ref) => references.get(ref.contextId) ?? ref.source,
+            );
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: { ...existing, prompt, reviewComments },
+              },
+            };
+          });
+          return changed;
         },
         setReviewComments: (threadRef, comments) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);

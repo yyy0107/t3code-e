@@ -1,3 +1,4 @@
+import { reviewCommentRangeText } from "@t3tools/client-runtime/review-anchor-copy";
 import { useSyncExternalStore } from "react";
 import {
   type OrchestrationMessageContext,
@@ -18,11 +19,10 @@ import {
 import {
   buildReviewCommentContextRecord,
   formatReviewCommentContext,
-  relocateReviewComment,
   type ReviewCommentTarget as SharedReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 
-import type { ReviewRenderableFile, ReviewRenderableLineRow } from "./reviewModel";
+import type { ReviewRenderableLineRow } from "./reviewModel";
 import { mSource, msg } from "gt-react-native";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -37,6 +37,7 @@ export {
 export type ReviewCommentTarget = SharedReviewCommentTarget<ReviewRenderableLineRow>;
 
 export interface ReviewInlineComment {
+  readonly blockId?: string;
   readonly id: string;
   readonly sectionId: string;
   readonly sectionTitle: string;
@@ -224,17 +225,7 @@ function readNonNegativeInteger(value: string | undefined): number | null {
   return Number(value);
 }
 
-/** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
-export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
-  const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
-  return range === null
-    ? rangeLabel
-    : resolve(
-        msg({
-          context: "a range of lines in a file or diff",
-        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
-      );
-}
+export { reviewCommentRangeText };
 
 const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
   ["File comment", msg("File comment")],
@@ -363,38 +354,6 @@ export function parseReviewInlineComments(
     });
   }
   return comments;
-}
-
-/**
- * The draft with its queued comments on `sectionId` moved onto the lines they quote in `files`,
- * chips included, or null when none moved.
- */
-export function relocateDraftReviewComments(
-  text: string,
-  context: OrchestrationMessageContext | undefined,
-  sectionId: string,
-  files: ReadonlyArray<ReviewRenderableFile>,
-): { text: string; context: OrchestrationMessageContext } | null {
-  if (!context) return null;
-  const moved = new Map<string, ReviewCommentContextRecord>();
-  const records = context.records.map((record) => {
-    if (record.kind !== "review-comment" || "payload" in record || record.sectionId !== sectionId) {
-      return record;
-    }
-    const file = files.find((candidate) => candidate.path === record.filePath);
-    const relocated = file && relocateReviewComment(record, file.rows);
-    if (!relocated) return record;
-    moved.set(record.contextId, relocated);
-    return relocated;
-  });
-  if (moved.size === 0) return null;
-  return {
-    text: replaceComposerContextReferences(text, (reference) => {
-      const record = moved.get(reference.contextId);
-      return record ? formatComposerContextReference(record) : reference.source;
-    }),
-    context: { ...context, records },
-  };
 }
 
 export function parseReviewCommentMessageSegments(

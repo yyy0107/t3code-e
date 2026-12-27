@@ -50,6 +50,8 @@ vi.mock("./StyledDiffCodeView", () => ({
       )),
 }));
 
+import { diffReviewBlock } from "~/reviewCommentContext";
+import { DiffReviewChecks, useDiffReview } from "./DiffReviewChecks";
 import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
 
@@ -87,10 +89,38 @@ function view(
 ) {
   return (
     <StrictMode>
+      <Review files={files} codeViewKey={codeViewKey} pendingFiles={pendingFiles} />
+    </StrictMode>
+  );
+}
+
+function Review({
+  files,
+  codeViewKey,
+  pendingFiles,
+}: {
+  files: ReturnType<typeof file>[];
+  codeViewKey: string;
+  pendingFiles: FileDiffMetadata[];
+}) {
+  const review = useDiffReview(target, {
+    scopeKey: "test",
+    sectionId: "unstaged",
+    listing: "complete",
+    blocks: [
+      ...files.map((entry) => diffReviewBlock(entry)),
+      ...pendingFiles.map((fileDiff) =>
+        diffReviewBlock({ fileDiff, fileKey: fileDiff.name, fileVersion: 0 }),
+      ),
+    ],
+  });
+  return (
+    <>
+      <DiffReviewChecks review={review} reveal={() => {}} />
       <AnnotatableCodeView
         codeViewKey={codeViewKey}
         files={files}
-        pendingFiles={pendingFiles}
+        review={review}
         sectionId="unstaged"
         sectionTitle="Uncommitted"
         composerDraftTarget={target}
@@ -99,7 +129,7 @@ function view(
         renderHeaderPrefix={() => null}
         onFileCollapsedChange={() => {}}
       />
-    </StrictMode>
+    </>
   );
 }
 
@@ -139,6 +169,37 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
 }
 
 describe("diff comment drafts", () => {
+  it("keeps an unsubmitted comment off replacement code until a fresh selection is confirmed", async () => {
+    using _drafts = setup();
+    await using screen = await render(view([file("a.ts")]), { container });
+    await click("Comment on a.ts");
+    await typeComment("Still writing");
+    const replaced = file("a.ts", 2, "change", undefined, "@@ -1 +1 @@\n-old\n+other\n");
+    await screen.rerender(view([replaced]));
+    expect(container.querySelector("[data-annotation]")).toBeNull();
+    expect(container.textContent).toContain("Still writing");
+    expect(container.textContent).toContain("+new");
+    await click("Select new lines");
+    await click("Comment on a.ts");
+    await act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(container.textContent).toContain("Still writing");
+    expect(container.textContent).not.toContain("Use new location");
+    await click("Select new lines");
+    await click("Comment on a.ts");
+    await screen.rerender(view([{ ...replaced, fileVersion: 3 }]));
+    expect(container.textContent).toContain("The diff changed again.");
+    expect(container.textContent).not.toContain("Use new location");
+    await click("Select new lines");
+    await click("Comment on a.ts");
+    await click("Use new location");
+    expect(editor().value).toBe("Still writing");
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments ?? []).toEqual(
+      [],
+    );
+  });
+
   it("keeps the text and quoted line through refresh and a provisional lazy patch", async () => {
     using _drafts = setup();
     const original = file("shared.ts", 1, "rename-pure", "old.ts");
@@ -175,5 +236,42 @@ describe("diff comment drafts", () => {
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
+    const before = useComposerDraftStore.getState().getComposerDraft(target)!.reviewComments[0]!;
+    const replaced = file(
+      "shared.ts",
+      3,
+      "change",
+      undefined,
+      "@@ -1 +1,2 @@\n-old\n+inserted\n+other\n",
+    );
+    await screen.rerender(view([replaced]));
+    expect(container.querySelector("[data-annotation]")).toBeNull();
+    await click("1 comment to check");
+    expect(container.textContent).toContain("+new");
+    await click("Select new lines");
+    const step = (key: string, shiftKey = false) =>
+      act(() => {
+        container
+          .querySelector("[aria-keyshortcuts]")!
+          .dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
+      });
+    await step("ArrowDown");
+    await step("ArrowUp", true);
+    expect(container.querySelector("pre")?.textContent).toContain("+inserted\n+other");
+    await step("ArrowDown");
+    await step("ArrowUp");
+    expect(container.querySelector("pre")?.textContent).not.toContain("+other");
+    expect(useComposerDraftStore.getState().getComposerDraft(target)!.reviewComments).toEqual([
+      before,
+    ]);
+    await click("Use new location");
+    expect(useComposerDraftStore.getState().getComposerDraft(target)!.reviewComments).toEqual([
+      expect.objectContaining({
+        id: before.id,
+        text: before.text,
+        diff: expect.stringContaining("+inserted"),
+      }),
+    ]);
+    expect(container.querySelector("[data-annotation]")?.textContent).toContain(before.text);
   });
 });

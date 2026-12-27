@@ -1,3 +1,7 @@
+import {
+  reviewAnchorReplacement,
+  type ReviewAnchorChange,
+} from "@t3tools/client-runtime/review-anchors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -13,7 +17,6 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   buildReviewCommentContextRecord,
-  relocateReviewComment,
   type ReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 import * as Atom from "effect/reactivity/Atom";
@@ -238,29 +241,21 @@ export function addPullRequestContext(
   return true;
 }
 
-/** Moves pending comments on `sectionId` onto the lines they quote in refreshed `files`. */
-export function relocateReviewComments(
+export function replaceReviewComments(
   ref: ScopedThreadRef,
-  sectionId: string,
-  files: ReadonlyArray<{
-    readonly path: string;
-    readonly rows: Parameters<typeof relocateReviewComment>[1];
-  }>,
-): void {
+  changes: readonly ReviewAnchorChange[],
+): boolean {
+  if (!loaded || !changes.length) return false;
   const key = threadKey(ref);
-  const current = readPending(key);
-  let moved = false;
-  const next = current.map((comment) => {
-    if (comment.record.sectionId !== sectionId || comment.record.pullRequest !== undefined) {
-      return comment;
-    }
-    const file = files.find((candidate) => candidate.path === comment.record.filePath);
-    const record = file && relocateReviewComment(comment.record, file.rows);
-    if (!record) return comment;
-    moved = true;
+  let changed = false;
+  const next = readPending(key).map((item) => {
+    const record = reviewAnchorReplacement(item.record, changes);
+    if (!record) return item;
+    changed = true;
     return { reference: formatComposerContextReference(record), record };
   });
-  if (moved) setPending(key, next);
+  if (changed) setPending(key, next);
+  return changed;
 }
 
 export function removeReviewComment(ref: ScopedThreadRef, contextId: string): void {
