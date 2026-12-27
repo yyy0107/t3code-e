@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   fetchSelfHostedReleaseVersion,
   findSelfHostedEnvironmentUpdate,
+  isNewerSelfHostedAndroidRelease,
+  parseAndroidAppVersion,
   parseSelfHostedFeedVersion,
   selfHostedReleaseFeedFiles,
 } from "./selfHostedRelease.ts";
@@ -115,5 +117,47 @@ describe("selfHostedRelease", () => {
     });
 
     expect(version).toBe("0.1.19-nightly.20261227.12");
+  });
+
+  it("parses Android appVersion strings into versionName and versionCode", () => {
+    expect(parseAndroidAppVersion("0.1.18-nightly.20261227.23902 (2026122713)")).toEqual({
+      versionName: "0.1.18-nightly.20261227.23902",
+      versionCode: 2026122713,
+    });
+    expect(parseAndroidAppVersion("0.1.19")).toEqual({
+      versionName: "0.1.19",
+      versionCode: 0,
+    });
+  });
+
+  it("detects newer self-hosted Android releases on higher versionCode or newer semver at equal versionCode", () => {
+    // Higher versionCode always updates
+    expect(
+      isNewerSelfHostedAndroidRelease(
+        { versionName: "0.1.19-nightly.20261227.23902", versionCode: 2026122713 },
+        { versionName: "0.1.19-nightly.20261227.23902", versionCode: 2026122714 },
+      ),
+    ).toBe(true);
+    // Same versionCode with newer semver (e.g. 0.1.18 -> 0.1.19) still offers update
+    expect(
+      isNewerSelfHostedAndroidRelease(
+        { versionName: "0.1.18-nightly.20261227.23902", versionCode: 2026122713 },
+        { versionName: "0.1.19-nightly.20261227.23902", versionCode: 2026122713 },
+      ),
+    ).toBe(true);
+    // Identical versionCode and versionName is up to date
+    expect(
+      isNewerSelfHostedAndroidRelease(
+        { versionName: "0.1.19-nightly.20261227.23902", versionCode: 2026122713 },
+        { versionName: "0.1.19-nightly.20261227.23902", versionCode: 2026122713 },
+      ),
+    ).toBe(false);
+    // Lower versionCode must never be offered (Android rejects downgrade)
+    expect(
+      isNewerSelfHostedAndroidRelease(
+        { versionName: "0.1.18-nightly.20261227.23902", versionCode: 2026122713 },
+        { versionName: "0.1.19-nightly.20261227.23902", versionCode: 2026122712 },
+      ),
+    ).toBe(false);
   });
 });

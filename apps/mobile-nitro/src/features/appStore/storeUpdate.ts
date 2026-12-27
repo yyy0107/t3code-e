@@ -3,6 +3,11 @@ import {
   fetchAppStoreUpdate,
   storePageUrl,
 } from "@t3tools/client-runtime/app-store";
+import {
+  isNewerSelfHostedAndroidRelease,
+  parseAndroidAppVersion,
+} from "@t3tools/client-runtime/relay";
+import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
 
@@ -37,25 +42,24 @@ export const selfHostedReleaseAtom = Atom.make<SelfHostedAndroidRelease | null>(
   Atom.withLabel("nitro:self-hosted-release"),
 );
 
-function parseLocalVersionCode(): number {
-  const raw = t3Platform().appVersion();
-  const match = /\((\d+)\)\s*$/u.exec(raw);
-  return match ? Number(match[1]) : 0;
-}
-
 async function readSelfHostedAndroidUpdate(): Promise<string | null> {
   const relayUrl = getActiveRelayUrl().replace(/\/+$/u, "");
-  const accessToken = await readSelfHostedAccessToken();
-  if (!accessToken) {
+  if (relayUrl.length === 0) {
     appAtomRegistry.set(selfHostedReleaseAtom, null);
     return null;
   }
-  const feedUrl = `${relayUrl}/releases/android-nightly.json?t=${Date.now()}`;
+  const accessToken = await readSelfHostedAccessToken().catch(() => null);
+  const cacheBust = DateTime.toEpochMillis(DateTime.nowUnsafe());
+  const feedUrl = `${relayUrl}/releases/android-nightly.json?t=${cacheBust}`;
   const response = await fetch(feedUrl, {
     cache: "no-store",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
+    ...(accessToken
+      ? {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      : {}),
   });
   if (!response.ok) return null;
   const data = (await response.json()) as Partial<SelfHostedAndroidRelease>;
@@ -67,8 +71,13 @@ async function readSelfHostedAndroidUpdate(): Promise<string | null> {
   ) {
     return null;
   }
-  const localCode = parseLocalVersionCode();
-  if (localCode > 0 && data.versionCode <= localCode) {
+  const localVersion = parseAndroidAppVersion(t3Platform().appVersion());
+  if (
+    !isNewerSelfHostedAndroidRelease(localVersion, {
+      versionCode: data.versionCode,
+      versionName: data.versionName,
+    })
+  ) {
     appAtomRegistry.set(selfHostedReleaseAtom, null);
     return null;
   }
@@ -78,7 +87,7 @@ async function readSelfHostedAndroidUpdate(): Promise<string | null> {
     apkUrl: data.apkUrl,
   };
   appAtomRegistry.set(selfHostedReleaseAtom, release);
-  return String(release.versionCode);
+  return release.versionName;
 }
 
 async function resolveAuthenticatedApkUrl(baseApkUrl: string, relayUrl: string): Promise<string> {

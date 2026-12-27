@@ -18,6 +18,63 @@ export interface SelfHostedEnvironmentPlatform {
 }
 
 const FEED_VERSION_PATTERN = /^\s*version\s*:\s*['"]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)['"]?\s*$/m;
+const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const APP_VERSION_WITH_CODE_PATTERN = /^(.*?)\s*\((\d+)\)\s*$/u;
+
+export interface ParsedAndroidAppVersion {
+  readonly versionName: string | null;
+  readonly versionCode: number;
+}
+
+/** Parses Android `t3Platform().appVersion()` strings like `"0.1.19-nightly.20261227.23902 (2026122713)"`. */
+export function parseAndroidAppVersion(raw: string): ParsedAndroidAppVersion {
+  const trimmed = raw.trim();
+  const match = APP_VERSION_WITH_CODE_PATTERN.exec(trimmed);
+  if (match) {
+    const candidateName = match[1]?.trim() ?? "";
+    return {
+      versionName: candidateName.length > 0 ? candidateName : null,
+      versionCode: Number(match[2]),
+    };
+  }
+  return {
+    versionName: trimmed.length > 0 ? trimmed : null,
+    versionCode: 0,
+  };
+}
+
+/**
+ * Determines whether a self-hosted Android APK release is an installable update over `local`.
+ * Android PackageInstaller rejects `remote.versionCode < local.versionCode`, but allows both
+ * strictly higher `versionCode` and same-`versionCode` upgrades when `versionName` advances.
+ */
+export function isNewerSelfHostedAndroidRelease(
+  local: {
+    readonly versionName?: string | null | undefined;
+    readonly versionCode: number;
+  },
+  remote: {
+    readonly versionName: string;
+    readonly versionCode: number;
+  },
+): boolean {
+  if (local.versionCode <= 0) {
+    const localName = local.versionName?.trim() ?? "";
+    const remoteName = remote.versionName.trim();
+    if (SEMVER_PATTERN.test(localName) && SEMVER_PATTERN.test(remoteName)) {
+      return compareSemverVersions(remoteName, localName) > 0;
+    }
+    return true;
+  }
+  if (remote.versionCode > local.versionCode) return true;
+  if (remote.versionCode < local.versionCode) return false;
+  const localName = local.versionName?.trim() ?? "";
+  const remoteName = remote.versionName.trim();
+  if (SEMVER_PATTERN.test(localName) && SEMVER_PATTERN.test(remoteName)) {
+    return compareSemverVersions(remoteName, localName) > 0;
+  }
+  return false;
+}
 
 export class SelfHostedReleaseLookupError extends Schema.TaggedError<SelfHostedReleaseLookupError>()(
   "SelfHostedReleaseLookupError",
