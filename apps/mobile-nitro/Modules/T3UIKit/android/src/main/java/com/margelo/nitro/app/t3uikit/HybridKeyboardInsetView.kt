@@ -14,9 +14,12 @@ import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
+import android.view.SurfaceView
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.webkit.WebView
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.view.ViewCompat
@@ -419,10 +422,31 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
+  private fun overlapsTopBlurRegion(target: View): Boolean {
+    val fadeHeightPx = topEdgeBlurView.height
+    if (fadeHeightPx <= 0) return false
+    if (!target.isLaidOut) return true
+    val captureBottom = fadeHeightPx + topEdgeBlurView.capturePadPx
+    var top = 0f
+    var current: View? = target
+    while (current != null && current !== this) {
+      val parent = current.parent as? View ?: return true
+      top += current.top + current.translationY - parent.scrollY
+      current = parent
+    }
+    if (current !== this) return true
+    return top < captureBottom && top + target.height > 0f
+  }
+
   @Suppress("OVERRIDE_DEPRECATION")
   override fun onDescendantInvalidated(child: View, target: View) {
     super.onDescendantInvalidated(child, target)
-    if (topEdgeFadeHeight > 0f && !isNativeOverlay(child) && (boundListView == null || child === boundListView)) {
+    if (
+      topEdgeFadeHeight > 0f &&
+      !isNativeOverlay(child) &&
+      (boundListView == null || child === boundListView) &&
+      overlapsTopBlurRegion(target)
+    ) {
       topEdgeBlurView.onSourceInvalidated()
     }
   }
@@ -538,6 +562,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
  */
 private class TopEdgeBlurView(context: Context) : View(context) {
   private val density = context.resources.displayMetrics.density
+  val capturePadPx: Int = (BLUR_EDGE_PAD_DP * density).roundToInt()
   private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val softMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
@@ -703,7 +728,14 @@ private class TopEdgeBlurView(context: Context) : View(context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canvas.isHardwareAccelerated) return false
     val src = sourceView ?: return false
     if (!src.isLaidOut || src.width <= 0 || src.height <= 0) return false
-    if (!ensureRecordedNodes(src, w, h)) return false
+    val captureH = h + capturePadPx
+    // Re-entering a hardware WebView/SurfaceView/TextureView via draw() into an offscreen
+    // RenderEffect RenderNode corrupts its compositor functor for that frame and causes blank flashes.
+    if (hasOverlappingHardwareSurface(src, 0f, captureH.toFloat())) {
+      dirty = true
+      return false
+    }
+    if (!ensureRecordedNodes(src, w, h, captureH)) return false
     val softNode = softBlurNode ?: return false
     val deepNode = deepBlurNode ?: return false
     if (!softNode.hasDisplayList() || !deepNode.hasDisplayList()) return false
@@ -730,10 +762,86 @@ private class TopEdgeBlurView(context: Context) : View(context) {
     return true
   }
 
-  private fun ensureRecordedNodes(src: View, w: Int, h: Int): Boolean {
+  private fun isHardwareSurfaceView(view: View): Boolean =
+    view is WebView || view is SurfaceView || view is TextureView
+
+  private fun containsHardwareSurface(view: View): Boolean {
+    if (view.visibility != View.VISIBLE || view.alpha <= 0f) return false
+    if (isHardwareSurfaceView(view)) return true
+    if (view is ViewGroup) {
+      for (i in 0 until view.childCount) {
+        if (containsHardwareSurface(view.getChildAt(i))) return true
+      }
+    }
+    return false
+  }
+
+  private fun hasOverlappingHardwareSurface(
+    view: View,
+    clipTop: Float,
+    clipBottom: Float,
+  ): Boolean {
+    if (view.visibility != View.VISIBLE || view.alpha <= 0f) return false
+    val top = view.top + view.translationY
+    val bottom = top + view.height
+    if (bottom <= clipTop || top >= clipBottom) return false
+    if (isHardwareSurfaceView(view)) return true
+    if (view is ViewGroup) {
+      val nextClipTop = clipTop - top + view.scrollY
+      val nextClipBottom = clipBottom - top + view.scrollY
+      for (i in 0 until view.childCount) {
+        if (hasOverlappingHardwareSurface(view.getChildAt(i), nextClipTop, nextClipBottom)) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  private fun drawVisibleSlice(
+    canvas: Canvas,
+    view: View,
+    clipTop: Float,
+    clipBottom: Float,
+  ) {
+    if (view.visibility != View.VISIBLE || view.alpha <= 0f) return
+    val left = view.left + view.translationX
+    val top = view.top + view.translationY
+    val bottom = top + view.height
+    if (bottom <= clipTop || top >= clipBottom) return
+    if (isHardwareSurfaceView(view)) return
+
+    if (view is ViewGroup && containsHardwareSurface(view)) {
+      val save = canvas.save()
+      canvas.translate(left, top)
+      view.background?.draw(canvas)
+      canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
+      val nextClipTop = clipTop - top + view.scrollY
+      val nextClipBottom = clipBottom - top + view.scrollY
+      for (i in 0 until view.childCount) {
+        drawVisibleSlice(canvas, view.getChildAt(i), nextClipTop, nextClipBottom)
+      }
+      canvas.restoreToCount(save)
+      return
+    }
+
+    val save = canvas.save()
+    canvas.translate(left, top)
+    if (view.alpha < 1f) {
+      canvas.saveLayerAlpha(
+        0f,
+        0f,
+        view.width.toFloat(),
+        view.height.toFloat(),
+        (view.alpha * 255f).roundToInt(),
+      )
+    }
+    view.draw(canvas)
+    canvas.restoreToCount(save)
+  }
+
+  private fun ensureRecordedNodes(src: View, w: Int, h: Int, captureH: Int): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-    val padPx = (BLUR_EDGE_PAD_DP * density).roundToInt()
-    val captureH = h + padPx
     val nodeW = max(1, (w * SCALE).roundToInt())
     val nodeH = max(1, (captureH * SCALE).roundToInt())
 
@@ -772,8 +880,7 @@ private class TopEdgeBlurView(context: Context) : View(context) {
       val rc = srcNode.beginRecording(nodeW, nodeH)
       rc.drawColor(baseScreenBg)
       rc.scale(SCALE, SCALE)
-      rc.translate(src.left + src.translationX, src.top + src.translationY)
-      src.draw(rc)
+      drawVisibleSlice(rc, src, 0f, captureH.toFloat())
     } catch (_: Throwable) {
       return false
     } finally {
