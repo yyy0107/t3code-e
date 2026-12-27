@@ -1,4 +1,9 @@
 import { updateReviewDraft, type ReviewAnchorChange } from "@t3tools/client-runtime/review-anchors";
+import {
+  prepareCheckDraft,
+  type CheckDraft,
+} from "@t3tools/client-runtime/pull-request-agent-tasks";
+import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -2355,6 +2360,49 @@ export function removeComposerDraftsForEnvironment(
         !draftKey.startsWith(environmentPrefix) && draft.project?.environmentId !== environmentId,
     ),
   );
+}
+
+export function insertCheckDraft(
+  existingKey: string | undefined,
+  draft: Extract<CheckDraft, { kind: "ready" }>,
+  context: ReviewCommentContextRecord,
+) {
+  const { environmentId, projectId, headBranch, url } = draft.intent.origin;
+  const key = existingKey ?? newTaskDraftKey(newDraftId());
+  let inserted = false;
+  updateComposerDrafts((current) => {
+    const existing = normalizeDraft(current[key]);
+    const next = prepareCheckDraft({
+      draft,
+      target: [key],
+      text: existing.text,
+      records: existing.context?.records ?? [],
+      context,
+    });
+    if (!next) return current;
+    const { text, records } = next;
+    inserted = true;
+    next.remember();
+    rememberComposerDraftSelection(key, text, { start: text.length, end: text.length });
+    return withComposerDraft(current, key, {
+      ...existing,
+      text,
+      context: { version: 1, records },
+      ...(existingKey === undefined
+        ? {
+            project: { environmentId, projectId, createdAt: new Date().toISOString() },
+            workspaceSelection: {
+              mode: "worktree",
+              branch: headBranch,
+              worktreePath: null,
+              startFromOrigin: false,
+              pullRequestReference: url,
+            },
+          }
+        : {}),
+    });
+  });
+  return inserted ? key : null;
 }
 
 export function createNewTaskDraft(

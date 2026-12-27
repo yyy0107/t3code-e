@@ -1,4 +1,15 @@
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
+} from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "~/state/session";
+import { writeCheckHandoff, type CheckHandoff } from "../pullRequest/checkHandoff";
+import {
+  checkDraftChoices,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
@@ -36,7 +47,6 @@ import {
 } from "~/state/query";
 
 import {
-  buildFixFindingsHandoff,
   buildResolveConflictsPrompt,
   classifyPullRequestChecks,
   describePullRequestChecks,
@@ -193,6 +203,14 @@ export function ThreadDetailsPrRow({
   );
   const [confirmingMerge, setConfirmingMerge] = useState(false);
 
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canCheckout = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const source = reference && { environmentId, input: reference };
+  const checks =
+    detail && source && canRead && canOperate && (composerTarget !== undefined || canCheckout)
+      ? checkDraftChoices(detail, source)
+      : null;
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
       ? pendingAction
@@ -216,12 +234,14 @@ export function ThreadDetailsPrRow({
   const mergeMethodKey =
     selectedMergeMethod === "fast-forward" ? "fastForward" : selectedMergeMethod;
 
-  const handOff = (kind: "conflicts" | "findings", task: PullRequestThreadTask) => {
+  const handOff = (kind: "conflicts" | "checks", task: PullRequestThreadTask | CheckHandoff) => {
     if (composerTarget === undefined) {
       void startHandoff(kind, task);
       return;
     }
-    writeHandoffToComposer(composerTarget, task);
+    if ("intent" in task) {
+      if (!detail || !writeCheckHandoff(task, composerTarget, m, { detail })) return;
+    } else writeHandoffToComposer(composerTarget, task);
     toastManager.add({
       type: "success",
       title: gt`Added to the composer`,
@@ -243,24 +263,12 @@ export function ThreadDetailsPrRow({
   };
 
   const startFixChecks = () => {
-    if (detail === null) return;
-    handOff(
-      "findings",
-      buildFixFindingsHandoff({
-        number: detail.number,
-        title: detail.title,
-        url: detail.url,
-        headBranch: detail.headBranch,
-        baseBranch: detail.baseBranch,
-        state: detail.state,
-        isDraft: detail.isDraft,
-        reviewThreads: [],
-        comments: [],
-        checks: detail.checks,
-        commentsTruncated: false,
-        inThisThread: composerTarget !== undefined,
-      }),
-    );
+    if (!checks || !source) return;
+    handOff("checks", {
+      intent: checks.all,
+      source,
+      project: scopeProjectRef(environmentId, source.input.projectId),
+    });
   };
 
   const statePresentation =
@@ -469,14 +477,14 @@ export function ThreadDetailsPrRow({
             )} as ready for review`,
             onClick: () => void perform("ready"),
           }
-        : rowAction === "fix"
+        : rowAction === "fix" && checks
           ? {
               label: gt({ context: "verb, fixes failing checks" })`Fix`,
               pendingLabel: gt({ context: "verb, fixes failing checks" })`Fix`,
-              pending: handoff === "findings",
+              pending: handoff === "checks",
               destructive: true,
               suffix:
-                handoff === "findings" ? (
+                handoff === "checks" ? (
                   <Spinner size="xs" aria-label={gt`Preparing fix`} />
                 ) : (
                   newThreadSuffix

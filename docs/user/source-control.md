@@ -69,6 +69,7 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
 
 - **Create**: Commit, push, and open PRs from a thread's [Git actions](#show-git-actions). Configure AI-generated commit/PR writing style in **Settings → Source control & issues → Commits & pull requests** (**Repository conventions** or **Custom instructions**).
 - **Review**: Open **Pull requests** to inspect diffs, comments, checks, commits, and request reviewers. Draft line comments stay local until submitted. If new commits are pushed while you review, click **Load new commits** before merging or submitting.
+- **Fix failing checks**: From an open PR's **Checks** section (or the thread details PR row), choose **Fix failing checks** or an individual failing check's **Fix** action to insert a CI-only fix draft into the composer without replacing existing draft text, attachments, or review comments. Single-check actions are only offered when the check name is unique and the check list is complete.
 - **Saved views**: Save and update filter/sort setups under **Views → Save current view** (stored per device).
 - **Mark files viewed**: Check off files in the **Code** tab to collapse them (reopens as **Changed** on new pushes). Syncs natively with GitHub; stored on your T3 Code server for other hosts.
 - **Mobile**: Open **Pull requests** across environments (cached lists, details, guides, and diffs stay readable offline). Tap **Work on PR** to start a worktree thread on the PR's branch.

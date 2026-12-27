@@ -1,4 +1,4 @@
-import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import type { PullRequestHelperAction } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
 import type {
@@ -12,15 +12,16 @@ import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 export function pullRequestAgentThreadActions(
   threads: PullRequestLinkedThreadsResult["threads"],
-  task: PullRequestAgentTask,
+  task: PullRequestHelperAction,
   canAsk: boolean,
   resolve: MessageResolver = mSource,
+  token: string = task,
 ): MenuAction[] {
   const active: MenuAction[] = [];
   const settled: MenuAction[] = [];
   for (const thread of threads) {
     const action = {
-      id: `${task}:${thread.id}`,
+      id: `${token}:${thread.id}`,
       title: thread.title,
       subtitle: thread.archivedAt
         ? resolve(msg("Archived thread"))
@@ -34,11 +35,11 @@ export function pullRequestAgentThreadActions(
   }
   return [
     ...(canAsk
-      ? [{ id: `${task}:new`, title: resolve(msg("Start a new thread")), image: "plus" }]
+      ? [{ id: `${token}:new`, title: resolve(msg("Start a new thread")), image: "plus" }]
       : []),
     ...active,
     ...(settled.length
-      ? [{ id: `${task}:settled`, title: resolve(msg("Settled threads")), subactions: settled }]
+      ? [{ id: `${token}:settled`, title: resolve(msg("Settled threads")), subactions: settled }]
       : []),
   ];
 }

@@ -112,6 +112,10 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   label: "web-queued-run-edits",
 });
 
+export function isEditingQueuedRun(ref: ScopedThreadRef) {
+  return queuedRunEdits.get(scopedThreadKey(ref)) !== null;
+}
+
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
   readonly prompt: string;

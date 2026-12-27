@@ -316,20 +316,26 @@ export function beginNewChat(): void {
 }
 
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */
-export function beginNewChatFromPullRequest(input: {
+export function beginNewChatFromPullRequest(
+  input: Parameters<typeof pullRequestChatDraft>[0],
+): NewChatDraft {
+  const draft = pullRequestChatDraft(input);
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
+}
+
+export function pullRequestChatDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly pullRequestReference: string;
 }): NewChatDraft {
-  const draft: NewChatDraft = {
+  return {
     ...freshDraft(),
     environmentId: input.environmentId,
     projectId: input.projectId,
     workspaceMode: "worktree",
     pullRequestReference: input.pullRequestReference,
   };
-  appAtomRegistry.set(newChatDraftAtom, draft);
-  return draft;
 }
 
 /** Opens a draft on one of a group's projects, for a thread that joins the group. */

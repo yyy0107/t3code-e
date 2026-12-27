@@ -140,6 +140,7 @@ import {
   TimelineCommitRow,
   TimelineDiscussionRow,
 } from "./PullRequestTimeline.tsx";
+import { usePullRequestAgent } from "./pullRequestAgent.ts";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
@@ -522,10 +523,10 @@ function FilesMore(props: Rows["filesMore"]) {
   return <TextButton label={m(msg("Load more files"))} busy={props.busy} onPress={loadMoreFiles} />;
 }
 
-function AgentRow(props: Rows["agent"]) {
+function AgentRow() {
   const overview = useContext(OverviewContext);
   if (overview === null) return null;
-  return <PullRequestAgentCard params={overview.params} pr={props.pr} />;
+  return <PullRequestAgentCard agent={overview.agent} />;
 }
 
 /** apps/mobile's WorkflowRunsAbout under the description: the runs about this pull request. */
@@ -657,7 +658,7 @@ const renderers: ListRenderers<Rows> = {
   header: ({ item }) => <PullRequestHeader pr={item.data.pr} />,
   status: ({ item }) => <PullRequestStatusCard pr={item.data.pr} activity={item.data.activity} />,
   labels: ({ item }) => <PullRequestLabels pr={item.data.pr} />,
-  agent: ({ item }) => <AgentRow pr={item.data.pr} />,
+  agent: () => <AgentRow />,
   stack: ({ item }) => <PullRequestStackCard number={item.data.number} />,
   description: ({ item }) => <PullRequestDescription pr={item.data.pr} />,
   artifacts: ({ item }) => <Artifacts {...item.data} />,
@@ -1326,10 +1327,12 @@ export function PullRequestScreen() {
     [],
   );
   const artifactsEnabled = !!artifacts;
+  const agent = usePullRequestAgent(params, pr);
   const overview: OverviewContextValue = useMemo(
     () => ({
       params,
       pr,
+      agent,
       activity,
       permissions,
       action,
@@ -1343,6 +1346,7 @@ export function PullRequestScreen() {
     }),
     [
       action,
+      agent,
       activity,
       expanded,
       artifactsEnabled,

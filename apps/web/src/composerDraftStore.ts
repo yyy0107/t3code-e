@@ -870,6 +870,7 @@ interface ComposerDraftStoreState {
   setReviewComments: (
     threadRef: ComposerThreadTarget,
     comments: ReadonlyArray<ReviewCommentContext>,
+    nextPrompt?: string,
   ) => void;
   removeReviewComment: (threadRef: ComposerThreadTarget, commentId: string) => void;
   addThreadContexts: (
@@ -4569,7 +4570,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
           return changed;
         },
-        setReviewComments: (threadRef, comments) => {
+        setReviewComments: (threadRef, comments, nextPrompt) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
           const reviewComments = comments
@@ -4578,7 +4579,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const retainedIds = new Set(reviewComments.map((comment) => comment.id));
-            let prompt = existing.prompt;
+            let prompt = nextPrompt ?? existing.prompt;
             for (const previous of existing.reviewComments) {
               if (retainedIds.has(previous.id)) continue;
               prompt = removeInlineContextReference(

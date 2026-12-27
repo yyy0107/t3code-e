@@ -16,6 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
@@ -71,6 +72,13 @@ import {
   usePullRequestDefaultMergeMethodResolver,
   writeHandoffToComposer,
 } from "./usePullRequestActions";
+import { checkDraftChoices, type CheckIntent } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  checkFailure,
+  checkTargetAvailable,
+  writeCheckHandoff,
+  type CheckHandoff,
+} from "./checkHandoff";
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
 import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
@@ -1011,6 +1019,7 @@ export function PullRequestDetailPanel({
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
   const checkoutRoot =
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
+  const canReadChecks = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
   const prepareThread = usePreparePullRequestThreadAction({
     environmentId: actingEnvironmentId,
@@ -1220,7 +1229,7 @@ export function PullRequestDetailPanel({
 
   const startHandoff = async (
     kind: string,
-    task: { prompt: string; reviewComments?: ReadonlyArray<ReviewCommentContext> } | null,
+    task: ThreadTask | CheckHandoff | null,
     mode: "worktree" | "local" = "worktree",
     options?: { readonly preclaimed?: boolean },
   ) => {
@@ -1234,7 +1243,10 @@ export function PullRequestDetailPanel({
     }
     if (attachTarget !== null && task !== null) {
       releaseClaim();
-      writeHandoffToComposer(attachTarget, task);
+      if ("intent" in task) {
+        if (!detail || checksStale || !writeCheckHandoff(task, attachTarget, resolve, { detail }))
+          return;
+      } else writeHandoffToComposer(attachTarget, task);
       toastManager.add({
         type: "success",
         title: resolve(msg("Added to the composer")),
@@ -1299,6 +1311,10 @@ export function PullRequestDetailPanel({
         description: resolve(msg("Try again from the project, or open a thread first.")),
       });
       return;
+    }
+    if (task && "intent" in task && !checkTargetAvailable(task, opened.draftId, true)) {
+      setHandoff(null);
+      return checkFailure(resolve, "stale", toastId);
     }
     const checkout = prepareThread.run({
       reference: handoffSummary.url,
@@ -1377,7 +1393,10 @@ export function PullRequestDetailPanel({
       );
       return;
     }
-    await openThreadWithTask(projectRef, task, opened);
+    if ("intent" in task) {
+      if (!writeCheckHandoff(task, opened.draftId, resolve, { checkout: prepared.value, toastId }))
+        return;
+    } else await openThreadWithTask(projectRef, task, opened);
     toastManager.update(
       toastId,
       prepared.value.isOnPullRequestHead
@@ -1655,6 +1674,19 @@ export function PullRequestDetailPanel({
       ? "pending"
       : latestChecksState;
   const checksStale = checksState !== detailChecksState;
+  const checkSource = { environmentId, input: reference };
+  const checkChoices =
+    detail && !checksStale && canReadChecks && canOperateThread && canFixFindings
+      ? checkDraftChoices(detail, checkSource)
+      : null;
+  const fixChecks = useStableCallback((intent: CheckIntent) => {
+    if (!checkChoices || !detail || intent.origin.url !== detail.url) return;
+    void startHandoff("checks", {
+      intent,
+      source: checkSource,
+      project: scopeProjectRef(actingEnvironmentId, acting?.projectId ?? detail.projectId),
+    });
+  });
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,
@@ -2453,6 +2485,7 @@ export function PullRequestDetailPanel({
                   observedAt={observedAt}
                   activityPending={activityPending}
                   checksStale={checksStale}
+                  {...(checkChoices ? { checkChoices, onFixChecks: fixChecks } : {})}
                   activityError={activityError}
                   pendingFinding={handoff}
                   fixFindingLabel={handoffLabels.fixFinding}

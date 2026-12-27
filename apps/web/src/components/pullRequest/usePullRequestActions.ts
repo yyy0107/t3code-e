@@ -42,6 +42,12 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { toastManager } from "../ui/toast";
+import {
+  checkFailure,
+  checkTargetAvailable,
+  writeCheckHandoff,
+  type CheckHandoff,
+} from "./checkHandoff";
 import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
 import {
   checkoutFailureDescription,
@@ -479,10 +485,11 @@ export function usePullRequestHandoffs({
 
   const startHandoff = async (
     kind: string,
-    task: PullRequestThreadTask | null,
+    task: PullRequestThreadTask | CheckHandoff | null,
     mode: "worktree" | "local" = "worktree",
   ) => {
     if (!detail || handoff !== null) return;
+    if (task && "intent" in task && !prepareThread.isAllowed) return checkFailure(m, "stale");
     setHandoff(kind);
     // Dismissing the loading toast cancels the handoff before it touches a draft.
     const cancel = new AbortController();
@@ -521,6 +528,10 @@ export function usePullRequestHandoffs({
         description: m(msg("Try again from the project, or open a thread first.")),
       });
       return "failed";
+    }
+    if (task && "intent" in task && !checkTargetAvailable(task, opened.draftId, true)) {
+      setHandoff(null);
+      return checkFailure(m, "stale", toastId);
     }
     const checkout = prepareThread.run({
       reference: detail.url,
@@ -598,7 +609,10 @@ export function usePullRequestHandoffs({
       );
       return;
     }
-    writeHandoffToComposer(opened.draftId, task);
+    if ("intent" in task) {
+      if (!writeCheckHandoff(task, opened.draftId, m, { checkout: prepared.value, toastId }))
+        return;
+    } else writeHandoffToComposer(opened.draftId, task);
     toastManager.update(
       toastId,
       prepared.value.isOnPullRequestHead

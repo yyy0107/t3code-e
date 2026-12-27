@@ -170,6 +170,10 @@ export function waitForReviewCommentsLoaded(): Promise<void> {
   return load();
 }
 
+export function reviewCommentsInFlight(ref: ScopedThreadRef) {
+  return inFlight.has(threadKey(ref));
+}
+
 export function readPendingReviewComments(
   ref: ScopedThreadRef,
 ): ReadonlyArray<PendingReviewComment> {

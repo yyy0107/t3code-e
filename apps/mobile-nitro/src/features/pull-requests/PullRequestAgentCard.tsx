@@ -1,21 +1,19 @@
-import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { usePullRequestAgent } from "./pullRequestAgent.ts";
-import type { PullRequestParams } from "./pullRequestDiff.ts";
+import type { usePullRequestAgent } from "./pullRequestAgent.ts";
 import { CardGroup, CardRow, SectionHeading } from "./PullRequestUI.tsx";
 
 /**
  * apps/mobile's PullRequestControls agent tools, as an overview card: work on the pull request in
  * a thread, run a helper, or open a thread already linked to it.
  */
-export function PullRequestAgentCard(props: {
-  readonly params: PullRequestParams;
-  readonly pr: PullRequestDetail;
+export function PullRequestAgentCard({
+  agent,
+}: {
+  readonly agent: ReturnType<typeof usePullRequestAgent>;
 }) {
-  const agent = usePullRequestAgent(props.params, props.pr);
   const m = useMessages();
   if (!agent.canAsk && agent.threads.length === 0) return null;
   const helpers = agent.actions.filter((action) => action.task !== "ask" && !action.disabled);
