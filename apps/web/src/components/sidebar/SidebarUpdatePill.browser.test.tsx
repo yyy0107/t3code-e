@@ -7,6 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { ForgeViewSwitcher } from "../ForgeViewSwitcher";
 import { Sidebar, SidebarProvider } from "../ui/sidebar";
 import { SidebarChromeFooter } from "./SidebarChrome";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -218,8 +219,8 @@ describe("SidebarUpdatePill install", () => {
 
 describe("SidebarChromeFooter at the narrowest sidebar", () => {
   it.each([
-    ["one update button", "up-to-date", 6],
-    ["the manual update notice and Update everything", "manual", 7],
+    ["one update button", "up-to-date", 5],
+    ["the manual update notice and Update everything", "manual", 6],
   ] as const)("keeps every button inside with %s", async (_, status, count) => {
     await page.viewport(1280, 800);
     setup({ ...nightlyUpdate([]), status }, { hasUpdates: true });
@@ -237,5 +238,37 @@ describe("SidebarChromeFooter at the narrowest sidebar", () => {
     expect(last.element().getBoundingClientRect().right).toBeLessThanOrEqual(
       footer.getBoundingClientRect().right,
     );
+  });
+
+  it("merges Pull requests, Issues, and Git graph into one button synced with the top-left switcher", async () => {
+    localStorage.removeItem("t3code.lastForgeNavigationEntry");
+    localStorage.removeItem("t3code.hiddenNavigationEntries");
+    await page.viewport(1280, 800);
+    setup(null, { hasUpdates: false });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar>
+          <SidebarChromeFooter isElectron={false} />
+        </Sidebar>
+        <ForgeViewSwitcher current="pullRequests" />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByRole("button", { name: "Pull requests" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Git graph" })).not.toBeInTheDocument();
+
+    const switcher = screen.getByRole("button", { name: "Pull requests, switch list" });
+    await userEvent.click(switcher);
+    await expect.element(page.getByRole("menuitemradio", { name: "Issues" })).toBeVisible();
+    const gitGraphOption = page.getByRole("menuitemradio", { name: "Git graph" });
+    await expect.element(gitGraphOption).toBeVisible();
+    await userEvent.click(gitGraphOption);
+
+    await vi.waitFor(() => {
+      expect(screen.router?.state.location.pathname).toBe("/git-graph");
+    });
+    await expect.element(screen.getByRole("button", { name: "Back" })).toBeVisible();
+    localStorage.removeItem("t3code.lastForgeNavigationEntry");
   });
 });

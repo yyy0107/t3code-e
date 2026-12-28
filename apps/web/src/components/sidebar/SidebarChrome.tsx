@@ -1,19 +1,24 @@
 import {
+  NAVIGATION_ENTRY_LABELS,
+  resolveActiveForgeNavigationEntry,
+  resolveVisibleForgeNavigationEntries,
+} from "@t3tools/client-runtime/navigation-entries";
+import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
-  GitGraphIcon,
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { useLastForgeNavigationEntry } from "../../hooks/useLastForgeNavigationEntry";
 import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -43,15 +48,12 @@ import {
   SidebarTrigger,
   useSidebarMobile,
 } from "../ui/sidebar";
-import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
-import { readIssueListPreferences } from "../issue/issueListPreferences";
-import { IssueGlyph } from "../issue/issuePresentation";
+import { FORGE_NAVIGATION_ICONS, navigateToForgeEntry } from "../ForgeViewSwitcher";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -248,6 +250,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
+  const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
@@ -257,25 +260,23 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const [lastForgeEntry] = useLastForgeNavigationEntry();
+  const visibleForgeEntries = resolveVisibleForgeNavigationEntries({
+    hiddenEntries,
+    pullRequestsSupported,
+    issuesSupported,
+  });
+  const activeForgeEntry = resolveActiveForgeNavigationEntry(lastForgeEntry, visibleForgeEntries);
+  const ActiveForgeIcon = activeForgeEntry ? FORGE_NAVIGATION_ICONS[activeForgeEntry] : null;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
   };
-  const handlePullRequestsClick = () => {
+  const handleForgeClick = () => {
+    if (!activeForgeEntry) return;
     closeMobileSidebar();
-    void navigate({
-      to: "/pull-requests",
-      search: readPullRequestListPreferences(),
-    });
-  };
-  const handleIssuesClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/issues", search: readIssueListPreferences() });
-  };
-  const handleGitGraphClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/git-graph" });
+    navigateToForgeEntry(navigate, activeForgeEntry);
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -328,25 +329,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
+          {activeForgeEntry && ActiveForgeIcon ? (
             <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label={gt`Pull requests`}
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
-          {issuesSupported && !hiddenEntries.includes("issues") ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt({ context: "sidebar link to the list of issues" })`Issues`}
-              onClick={handleIssuesClick}
-            />
-          ) : null}
-          {!hiddenEntries.includes("gitGraph") ? (
-            <SidebarUtilityItem
-              icon={<GitGraphIcon />}
-              label={gt`Git graph`}
-              onClick={handleGitGraphClick}
+              icon={<ActiveForgeIcon />}
+              label={m(NAVIGATION_ENTRY_LABELS[activeForgeEntry])}
+              onClick={handleForgeClick}
             />
           ) : null}
           {!hiddenEntries.includes("usage") ? (

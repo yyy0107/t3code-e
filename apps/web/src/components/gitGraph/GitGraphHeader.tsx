@@ -8,7 +8,6 @@ import {
   FolderPlusIcon,
   FolderTreeIcon,
   GitBranchIcon,
-  GitGraphIcon,
   GlobeIcon,
   Maximize2Icon,
   Rows2Icon,
@@ -20,7 +19,9 @@ import {
 } from "lucide-react";
 
 import { isElectron } from "../../env";
+import { ForgeViewSwitcher } from "../ForgeViewSwitcher";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -123,12 +124,11 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
     <div className="shrink-0 border-b border-border/70 bg-background">
       <WorkspacePageHeader electron={isElectron} className="justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
-          <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-foreground">
-            <GitGraphIcon aria-hidden className="size-4 text-muted-foreground" />
-            <span className="hidden sm:inline">
-              <T>Git graph</T>
-            </span>
-          </span>
+          <WorkspaceBreadcrumb ariaLabel={gt`Git graph breadcrumb`} className="shrink-0">
+            <WorkspaceBreadcrumbItem current>
+              <ForgeViewSwitcher current="gitGraph" compactIcon />
+            </WorkspaceBreadcrumbItem>
+          </WorkspaceBreadcrumb>
 
           {props.projectGroups.length > 0 ? (
             <div className="min-w-0 max-w-64 flex-1 sm:flex-initial">
