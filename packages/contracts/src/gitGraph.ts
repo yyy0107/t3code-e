@@ -92,6 +92,7 @@ export const GitGraphLogInput = Schema.Struct({
   limit: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(500))),
   skip: Schema.optionalKey(NonNegativeInt),
   refFilter: Schema.optionalKey(GitRefName),
+  defaultToLocalMain: Schema.optionalKey(Schema.Boolean),
   includeRemotes: Schema.optionalKey(Schema.Boolean),
   includeTags: Schema.optionalKey(Schema.Boolean),
   author: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),

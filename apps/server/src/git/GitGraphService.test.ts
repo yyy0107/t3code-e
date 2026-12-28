@@ -146,4 +146,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitGraphService"
       assert.equal(switched.createdTrackingBranch, false);
     }).pipe(Effect.scoped, Effect.provide(layerGitGraphTest())),
   );
+
+  it.effect(
+    "defaults log to local main, then master, then all refs when defaultToLocalMain is set",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-git-graph-default-ref-" });
+        const service = yield* GitGraphService.GitGraphService;
+
+        yield* runGitSetup(cwd, ["init", "-b", "master"]);
+        yield* fs.writeFileString(path.join(cwd, "a.txt"), "base\n");
+        yield* runGitSetup(cwd, ["add", "a.txt"]);
+        yield* runGitSetup(cwd, ["commit", "-m", "master commit"]);
+
+        yield* runGitSetup(cwd, ["checkout", "-b", "feat/side"]);
+        yield* fs.writeFileString(path.join(cwd, "b.txt"), "side\n");
+        yield* runGitSetup(cwd, ["add", "b.txt"]);
+        yield* runGitSetup(cwd, ["commit", "-m", "feature commit"]);
+
+        // Falls back to local master when local main does not exist (even while on feat/side).
+        const masterDefault = yield* service.getLog({ cwd, defaultToLocalMain: true });
+        assert.deepEqual(
+          masterDefault.commits.map((commit) => commit.subject),
+          ["master commit"],
+        );
+
+        // Local main takes precedence over local master when both exist.
+        yield* runGitSetup(cwd, ["branch", "main", "feat/side"]);
+        const mainDefault = yield* service.getLog({ cwd, defaultToLocalMain: true });
+        assert.deepEqual(
+          mainDefault.commits.map((commit) => commit.subject),
+          ["feature commit", "master commit"],
+        );
+
+        // Without local main or master, falls back to all refs.
+        yield* runGitSetup(cwd, ["branch", "-D", "main", "master"]);
+        const allFallback = yield* service.getLog({ cwd, defaultToLocalMain: true });
+        assert.deepEqual(
+          allFallback.commits.map((commit) => commit.subject),
+          ["feature commit", "master commit"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerGitGraphTest())),
+  );
 });

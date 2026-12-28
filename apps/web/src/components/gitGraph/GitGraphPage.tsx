@@ -1,6 +1,10 @@
 import {
+  buildGitGraphLogRefFilterInput,
   computeGitGraphLayout,
+  GIT_GRAPH_ALL_REFS_VALUE,
   matchThreadsToCommits,
+  normalizeGitGraphRefFilterSelection,
+  resolveGitGraphRefFilterState,
 } from "@t3tools/client-runtime/git-graph-layout";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -160,7 +164,7 @@ export function GitGraphPage() {
           skip: 0,
           includeRemotes,
           includeTags,
-          ...(search.refFilter ? { refFilter: search.refFilter } : {}),
+          ...buildGitGraphLogRefFilterInput(search.refFilter),
           ...(search.author ? { author: search.author } : {}),
           ...(search.search ? { search: search.search } : {}),
         }
@@ -220,6 +224,10 @@ export function GitGraphPage() {
     (selectedProjectKey !== null && retainedLog?.projectKey === selectedProjectKey
       ? retainedLog.data
       : null);
+  const refFilterState = resolveGitGraphRefFilterState({
+    selectedRefFilter: search.refFilter,
+    refs: logData?.refs ?? [],
+  });
   const worktrees = logData?.worktrees ?? [];
   const effectiveCwd = resolveEffectiveCwd(selectedProject, worktrees, search.cwd);
 
@@ -465,7 +473,7 @@ export function GitGraphPage() {
   };
 
   const hasActiveFilters =
-    search.refFilter !== undefined ||
+    refFilterState.isCustomRefFilter ||
     authorDraft.trim().length > 0 ||
     searchDraft.trim().length > 0 ||
     !includeRemotes ||
@@ -659,10 +667,12 @@ export function GitGraphPage() {
             setSavedPreferences(nextPrefs);
           }}
           refs={logData?.refs ?? []}
-          refFilter={search.refFilter}
+          refFilter={refFilterState.displayedRefFilter}
           onRefFilterChange={(refFilter) => {
             setExtraPages(null);
-            updateSearch({ refFilter });
+            updateSearch({
+              refFilter: normalizeGitGraphRefFilterSelection(refFilter, refFilterState.defaultRef),
+            });
           }}
           authorDraft={authorDraft}
           onAuthorDraftChange={setAuthorDraft}
@@ -768,7 +778,7 @@ export function GitGraphPage() {
                 worktrees={worktrees}
                 effectiveCwd={effectiveCwd}
                 refs={logData?.refs ?? []}
-                refFilter={search.refFilter}
+                refFilter={refFilterState.displayedRefFilter}
                 threadCountByWorktree={threadCountByWorktree}
                 canCreateWorktree={canCreateWorktree}
                 canRemoveWorktree={canRemoveWorktree}
@@ -784,7 +794,12 @@ export function GitGraphPage() {
                 onRemoveWorktree={(worktree) => setRemoveWorktreeTarget(worktree)}
                 onToggleRefFilter={(nextRef) => {
                   setExtraPages(null);
-                  updateSearch({ refFilter: nextRef });
+                  updateSearch({
+                    refFilter: normalizeGitGraphRefFilterSelection(
+                      nextRef ?? GIT_GRAPH_ALL_REFS_VALUE,
+                      refFilterState.defaultRef,
+                    ),
+                  });
                 }}
               />
             ) : null}

@@ -2,9 +2,14 @@ import type { GitGraphCommit, GitGraphRef, GitGraphWorktree } from "@t3tools/con
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildGitGraphLogRefFilterInput,
   computeGitGraphLayout,
   getGitGraphLaneColor,
+  GIT_GRAPH_ALL_REFS_VALUE,
   matchThreadsToCommits,
+  normalizeGitGraphRefFilterSelection,
+  resolveDefaultGitGraphRef,
+  resolveGitGraphRefFilterState,
 } from "./gitGraphLayout.ts";
 
 function makeCommit(
@@ -145,5 +150,92 @@ describe("matchThreadsToCommits", () => {
 
     expect(matched.get(shaB)?.map((b) => b.threadId)).toEqual(["t1"]);
     expect(matched.get(shaA)?.map((b) => b.threadId)).toEqual(["t2"]);
+  });
+});
+
+describe("git graph default ref resolution", () => {
+  const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const makeRef = (name: string, kind: GitGraphRef["kind"]): GitGraphRef => ({
+    name,
+    fullName:
+      kind === "local"
+        ? `refs/heads/${name}`
+        : kind === "remote"
+          ? `refs/remotes/${name}`
+          : `refs/tags/${name}`,
+    kind,
+    commitSha: sha,
+    isCurrent: false,
+    isRemote: kind === "remote",
+    worktreePath: null,
+  });
+
+  it("prefers local main, then local master, and ignores remote/tag refs", () => {
+    expect(
+      resolveDefaultGitGraphRef([
+        makeRef("origin/main", "remote"),
+        makeRef("main", "tag"),
+        makeRef("master", "local"),
+        makeRef("main", "local"),
+      ]),
+    ).toBe("main");
+
+    expect(
+      resolveDefaultGitGraphRef([
+        makeRef("origin/main", "remote"),
+        makeRef("feat/x", "local"),
+        makeRef("master", "local"),
+      ]),
+    ).toBe("master");
+
+    expect(
+      resolveDefaultGitGraphRef([
+        makeRef("origin/main", "remote"),
+        makeRef("origin/master", "remote"),
+        makeRef("develop", "local"),
+      ]),
+    ).toBeNull();
+  });
+
+  it("resolves displayed filter, custom state, and RPC input across default, all-refs, and explicit selections", () => {
+    const refsWithMaster = [makeRef("feat/x", "local"), makeRef("master", "local")];
+
+    expect(buildGitGraphLogRefFilterInput(undefined)).toEqual({ defaultToLocalMain: true });
+    expect(buildGitGraphLogRefFilterInput(GIT_GRAPH_ALL_REFS_VALUE)).toEqual({});
+    expect(buildGitGraphLogRefFilterInput("feat/x")).toEqual({ refFilter: "feat/x" });
+
+    expect(
+      resolveGitGraphRefFilterState({ selectedRefFilter: undefined, refs: refsWithMaster }),
+    ).toEqual({
+      defaultRef: "master",
+      displayedRefFilter: "master",
+      isCustomRefFilter: false,
+    });
+
+    expect(
+      resolveGitGraphRefFilterState({
+        selectedRefFilter: GIT_GRAPH_ALL_REFS_VALUE,
+        refs: refsWithMaster,
+      }),
+    ).toEqual({
+      defaultRef: "master",
+      displayedRefFilter: undefined,
+      isCustomRefFilter: true,
+    });
+
+    expect(
+      resolveGitGraphRefFilterState({ selectedRefFilter: "feat/x", refs: refsWithMaster }),
+    ).toEqual({
+      defaultRef: "master",
+      displayedRefFilter: "feat/x",
+      isCustomRefFilter: true,
+    });
+
+    expect(normalizeGitGraphRefFilterSelection("master", "master")).toBeUndefined();
+    expect(normalizeGitGraphRefFilterSelection(GIT_GRAPH_ALL_REFS_VALUE, "master")).toBe(
+      GIT_GRAPH_ALL_REFS_VALUE,
+    );
+    expect(normalizeGitGraphRefFilterSelection(GIT_GRAPH_ALL_REFS_VALUE, null)).toBeUndefined();
+    expect(normalizeGitGraphRefFilterSelection("feat/x", "master")).toBe("feat/x");
   });
 });

@@ -330,3 +330,75 @@ export function visibleGitGraphRefs(refs: ReadonlyArray<GitGraphRef>): ReadonlyA
   const hasCurrentBranch = refs.some((ref) => ref.kind === "local" && ref.isCurrent);
   return refs.filter((ref) => !(hasCurrentBranch && ref.kind === "head"));
 }
+
+export const GIT_GRAPH_ALL_REFS_VALUE = "__all__";
+
+/**
+ * Picks the default local ref when no explicit ref filter is set:
+ * local `main` first, then local `master`, otherwise `null` (all refs).
+ */
+export function resolveDefaultGitGraphRef(refs: ReadonlyArray<GitGraphRef>): string | null {
+  let hasMaster = false;
+  for (const ref of refs) {
+    if (ref.kind !== "local") continue;
+    if (ref.name === "main") return "main";
+    if (ref.name === "master") hasMaster = true;
+  }
+  return hasMaster ? "master" : null;
+}
+
+export function buildGitGraphLogRefFilterInput(selectedRefFilter: string | null | undefined): {
+  readonly refFilter?: string;
+  readonly defaultToLocalMain?: true;
+} {
+  if (selectedRefFilter === GIT_GRAPH_ALL_REFS_VALUE) {
+    return {};
+  }
+  if (selectedRefFilter) {
+    return { refFilter: selectedRefFilter };
+  }
+  return { defaultToLocalMain: true };
+}
+
+export interface GitGraphRefFilterState {
+  readonly defaultRef: string | null;
+  readonly displayedRefFilter: string | undefined;
+  readonly isCustomRefFilter: boolean;
+}
+
+export function resolveGitGraphRefFilterState(input: {
+  readonly selectedRefFilter: string | null | undefined;
+  readonly refs: ReadonlyArray<GitGraphRef>;
+}): GitGraphRefFilterState {
+  const defaultRef = resolveDefaultGitGraphRef(input.refs);
+  if (input.selectedRefFilter === GIT_GRAPH_ALL_REFS_VALUE) {
+    return {
+      defaultRef,
+      displayedRefFilter: undefined,
+      isCustomRefFilter: defaultRef !== null,
+    };
+  }
+  if (input.selectedRefFilter) {
+    return {
+      defaultRef,
+      displayedRefFilter: input.selectedRefFilter,
+      isCustomRefFilter: input.selectedRefFilter !== defaultRef,
+    };
+  }
+  return {
+    defaultRef,
+    displayedRefFilter: defaultRef ?? undefined,
+    isCustomRefFilter: false,
+  };
+}
+
+export function normalizeGitGraphRefFilterSelection(
+  nextValue: string | null | undefined,
+  defaultRef: string | null,
+): string | undefined {
+  if (!nextValue) return undefined;
+  if (nextValue === GIT_GRAPH_ALL_REFS_VALUE) {
+    return defaultRef === null ? undefined : GIT_GRAPH_ALL_REFS_VALUE;
+  }
+  return nextValue === defaultRef ? undefined : nextValue;
+}

@@ -227,6 +227,16 @@ function parseRefsOutput(
   return refs;
 }
 
+function resolveDefaultLocalRef(refs: ReadonlyArray<GitGraphRef>): GitGraphRef | undefined {
+  let masterRef: GitGraphRef | undefined;
+  for (const ref of refs) {
+    if (ref.kind !== "local") continue;
+    if (ref.name === "main") return ref;
+    if (ref.name === "master") masterRef = ref;
+  }
+  return masterRef;
+}
+
 /**
  * Bounds top-level refs returned over the wire so huge repositories (10k+ remote refs/tags)
  * never send multi-megabyte payloads or freeze native dropdown menus, while prioritizing active
@@ -247,6 +257,7 @@ function boundLogRefs(
     const isPriority =
       ref.isCurrent ||
       ref.worktreePath !== null ||
+      (ref.kind === "local" && (ref.name === "main" || ref.name === "master")) ||
       (activeRefFilter !== undefined &&
         (ref.name === activeRefFilter || ref.fullName === activeRefFilter));
     if (isPriority) {
@@ -826,8 +837,14 @@ const make = Effect.gen(function* () {
       `--format=%H${FIELD_SEP}%h${FIELD_SEP}%P${FIELD_SEP}%an${FIELD_SEP}%ae${FIELD_SEP}%aI${FIELD_SEP}%cn${FIELD_SEP}%cI${FIELD_SEP}%s${RECORD_SEP}`,
     ];
 
+    const defaultLocalRef =
+      !input.refFilter && input.defaultToLocalMain ? resolveDefaultLocalRef(parsedRefs) : undefined;
+    const effectiveRefFilter = input.refFilter ?? defaultLocalRef?.name;
+
     if (input.refFilter) {
       logArgs.push(input.refFilter);
+    } else if (defaultLocalRef) {
+      logArgs.push(defaultLocalRef.fullName);
     } else {
       logArgs.push("--branches");
       if (includeRemotes) logArgs.push("--remotes");
@@ -891,7 +908,7 @@ const make = Effect.gen(function* () {
       isDetachedHead: headState.isDetachedHead,
       hasRemotes,
       commits,
-      refs: boundLogRefs(parsedRefs, input.refFilter),
+      refs: boundLogRefs(parsedRefs, effectiveRefFilter),
       worktrees,
       workingTreeSummary,
       nextSkip: hasMore ? skip + commits.length : null,

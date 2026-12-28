@@ -1,3 +1,4 @@
+import { GIT_GRAPH_ALL_REFS_VALUE } from "@t3tools/client-runtime/git-graph-layout";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { GitGraphRef, GitGraphWorktree } from "@t3tools/contracts/gitGraph";
@@ -46,8 +47,6 @@ export interface GitGraphProjectGroup {
   readonly environmentLabel: string;
   readonly projects: ReadonlyArray<EnvironmentProject>;
 }
-
-const ALL_REFS_VALUE = "__all__";
 
 interface GitGraphHeaderProps {
   readonly projectGroups: ReadonlyArray<GitGraphProjectGroup>;
@@ -117,7 +116,7 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
   const remoteRefs = capRefs(allRemoteRefs);
   const tagRefs = capRefs(allTagRefs);
 
-  const refSelectValue = props.refFilter ?? ALL_REFS_VALUE;
+  const refSelectValue = props.refFilter ?? GIT_GRAPH_ALL_REFS_VALUE;
   const refSelectLabel = props.refFilter !== undefined ? props.refFilter : gt`All refs`;
 
   return (
@@ -388,11 +387,8 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
             <Select
               value={refSelectValue}
               onValueChange={(value) => {
-                if (!value || value === ALL_REFS_VALUE) {
-                  props.onRefFilterChange(undefined);
-                } else {
-                  props.onRefFilterChange(value);
-                }
+                if (!value) return;
+                props.onRefFilterChange(value);
               }}
             >
               <SelectTrigger size="compact" aria-label={gt`Filter by branch or ref`}>
@@ -406,7 +402,7 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
                 </span>
               </SelectTrigger>
               <SelectPopup align="start" matchTriggerWidth={false} className="min-w-48 max-w-72">
-                <SelectItem value={ALL_REFS_VALUE}>
+                <SelectItem value={GIT_GRAPH_ALL_REFS_VALUE}>
                   <T>All refs</T>
                 </SelectItem>
                 {localRefs.length > 0 ? (
@@ -416,7 +412,7 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
                     </SelectGroupLabel>
                     {localRefs.map((ref) => (
                       <SelectItem key={ref.fullName} value={ref.name}>
-                        <span dir="ltr" className="truncate">
+                        <span dir="ltr" className="block truncate pr-2">
                           {ref.name}
                         </span>
                       </SelectItem>
@@ -430,7 +426,7 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
                     </SelectGroupLabel>
                     {remoteRefs.map((ref) => (
                       <SelectItem key={ref.fullName} value={ref.name}>
-                        <span dir="ltr" className="truncate">
+                        <span dir="ltr" className="block truncate pr-2">
                           {ref.name}
                         </span>
                       </SelectItem>
@@ -444,7 +440,7 @@ export function GitGraphHeader(props: GitGraphHeaderProps) {
                     </SelectGroupLabel>
                     {tagRefs.map((ref) => (
                       <SelectItem key={ref.fullName} value={ref.name}>
-                        <span dir="ltr" className="truncate">
+                        <span dir="ltr" className="block truncate pr-2">
                           {ref.name}
                         </span>
                       </SelectItem>

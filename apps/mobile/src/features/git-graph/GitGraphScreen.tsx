@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import {
+  buildGitGraphLogRefFilterInput,
   computeGitGraphLayout,
+  GIT_GRAPH_ALL_REFS_VALUE,
   matchThreadsToCommits,
+  normalizeGitGraphRefFilterSelection,
+  resolveGitGraphRefFilterState,
   visibleGitGraphRefs,
   type GitGraphLayoutRow,
   type GitGraphThreadBadge,
@@ -329,7 +333,7 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
       limit: PAGE_SIZE,
       includeRemotes,
       includeTags,
-      ...(refFilter ? { refFilter } : {}),
+      ...buildGitGraphLogRefFilterInput(refFilter),
       ...(debouncedSearch.length > 0 ? { search: debouncedSearch } : {}),
     };
   }, [activeCwd, debouncedSearch, includeRemotes, includeTags, refFilter]);
@@ -421,6 +425,14 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
     (activeProjectKey !== null && retainedLog?.projectKey === activeProjectKey
       ? retainedLog.data
       : null);
+  const refFilterState = useMemo(
+    () =>
+      resolveGitGraphRefFilterState({
+        selectedRefFilter: refFilter,
+        refs: logResult?.refs ?? [],
+      }),
+    [logResult?.refs, refFilter],
+  );
   const allCommits = useMemo(
     () => (logResult ? mergePaginatedCommits(logResult.commits, activeExtra?.commits ?? []) : []),
     [activeExtra?.commits, logResult],
@@ -434,7 +446,8 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
     logResult.workingTreeSummary &&
     logResult.workingTreeSummary.totalCount > 0 &&
     debouncedSearch.length === 0 &&
-    refFilter === null,
+    (refFilterState.displayedRefFilter === undefined ||
+      refFilterState.displayedRefFilter === logResult.currentBranch),
   );
 
   const graphLayout = useMemo(
@@ -670,11 +683,12 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
   const refFilterActions: GitGraphMenuAction[] = useMemo(() => {
     const refs = logResult?.refs ?? [];
     const seen = new Set<string>();
+    const displayedRefFilter = refFilterState.displayedRefFilter;
     const choices: GitGraphMenuAction[] = [
       {
-        id: "__all__",
+        id: GIT_GRAPH_ALL_REFS_VALUE,
         title: gt`All branches & tags`,
-        state: refFilter === null ? "on" : "off",
+        state: displayedRefFilter === undefined ? "on" : "off",
       },
     ];
     const maxActions = 120;
@@ -683,18 +697,20 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
       if (ref.kind === "remote" && !includeRemotes) continue;
       if (ref.kind === "tag" && !includeTags) continue;
       if (seen.has(ref.name)) continue;
-      if (choices.length >= maxActions && ref.name !== refFilter && !ref.isCurrent) continue;
+      if (choices.length >= maxActions && ref.name !== displayedRefFilter && !ref.isCurrent) {
+        continue;
+      }
       seen.add(ref.name);
       choices.push({
         id: ref.name,
         title: ref.name,
-        state: refFilter === ref.name ? "on" : "off",
+        state: displayedRefFilter === ref.name ? "on" : "off",
       });
     }
     return choices;
-  }, [gt, includeRemotes, includeTags, logResult?.refs, refFilter]);
+  }, [gt, includeRemotes, includeTags, logResult?.refs, refFilterState.displayedRefFilter]);
 
-  const hasActiveFilters = refFilter !== null || searchText.trim().length > 0;
+  const hasActiveFilters = refFilterState.isCustomRefFilter || searchText.trim().length > 0;
   const bottomClearance = Math.max(
     Platform.OS === "ios" ? contentBottomInset : insets.bottom,
     workspace?.bottomClearance ?? 0,
@@ -923,13 +939,15 @@ export function GitGraphScreen(props: { readonly headerTrailing?: ReactNode } = 
             contentContainerStyle={{ gap: 8, paddingVertical: 1 }}
           >
             <ListFilterMenu
-              label={refFilter ?? gt`All refs`}
+              label={refFilterState.displayedRefFilter ?? gt`All refs`}
               accessibilityLabel={gt`Filter by branch or tag`}
               selectionIcon="arrow.triangle.branch"
-              active={refFilter !== null}
+              active={refFilterState.isCustomRefFilter}
               actions={refFilterActions}
               onSelect={(id) => {
-                setRefFilter(id === "__all__" ? null : id);
+                setRefFilter(
+                  normalizeGitGraphRefFilterSelection(id, refFilterState.defaultRef) ?? null,
+                );
                 setExtraPages(null);
               }}
             />

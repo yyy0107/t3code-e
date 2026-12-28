@@ -1,9 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  buildGitGraphLogRefFilterInput,
   computeGitGraphLayout,
+  GIT_GRAPH_ALL_REFS_VALUE,
   type GitGraphLayoutRow,
   type GitGraphThreadBadge,
   matchThreadsToCommits,
+  normalizeGitGraphRefFilterSelection,
+  resolveGitGraphRefFilterState,
   visibleGitGraphRefs,
 } from "@t3tools/client-runtime/git-graph-layout";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -561,7 +565,7 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
           skip,
           includeRemotes,
           includeTags,
-          ...(refFilter ? { refFilter } : {}),
+          ...buildGitGraphLogRefFilterInput(refFilter),
           ...(trimmedSearch.length > 0 ? { search: trimmedSearch } : {}),
         },
       }),
@@ -640,13 +644,22 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
   );
   const worktrees: ReadonlyArray<GitGraphWorktree> = firstPage?.worktrees ?? [];
   const refs: ReadonlyArray<GitGraphRef> = firstPage?.refs ?? [];
+  const refFilterState = useMemo(
+    () =>
+      resolveGitGraphRefFilterState({
+        selectedRefFilter: refFilter,
+        refs,
+      }),
+    [refFilter, refs],
+  );
   const workingTreeSummary = firstPage?.workingTreeSummary ?? null;
   const isRepo = firstPage?.isRepo ?? true;
   const hasRemotes = firstPage?.hasRemotes ?? false;
   const showWorkingTreeRow =
     isRepo &&
     searchQuery.trim().length === 0 &&
-    refFilter === null &&
+    (refFilterState.displayedRefFilter === undefined ||
+      refFilterState.displayedRefFilter === firstPage?.currentBranch) &&
     workingTreeSummary !== null &&
     workingTreeSummary.totalCount > 0;
 
@@ -685,8 +698,13 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
   }, [allThreads, isRepo, m, refs, selectedProject, worktrees]);
 
   const branchOptions = useMemo(
-    () => buildBranchFilterOptions({ refs, includeRemotes, activeRefFilter: refFilter }),
-    [includeRemotes, refFilter, refs],
+    () =>
+      buildBranchFilterOptions({
+        refs,
+        includeRemotes,
+        activeRefFilter: refFilterState.displayedRefFilter ?? null,
+      }),
+    [includeRemotes, refFilterState.displayedRefFilter, refs],
   );
 
   const selectProject = (key: string) => {
@@ -1003,25 +1021,27 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
         {isRepo && selectedProject !== null ? (
           <FilterMenuChip
             key="branch"
-            label={refFilter ?? m(msg("All branches"))}
-            active={refFilter !== null}
+            label={refFilterState.displayedRefFilter ?? m(msg("All branches"))}
+            active={refFilterState.isCustomRefFilter}
             accessibilityTitle={m(msg("Filter by branch"))}
             items={[
               {
-                id: "__all__",
+                id: GIT_GRAPH_ALL_REFS_VALUE,
                 title: m(msg("All branches")),
                 group: m(msg("Branches")),
-                on: refFilter === null,
+                on: refFilterState.displayedRefFilter === undefined,
               },
               ...branchOptions.map((option) => ({
                 id: option.refName,
                 title: option.label,
                 group: option.isRemote ? m(msg("Remotes")) : m(msg("Local branches")),
-                on: refFilter === option.refName,
+                on: refFilterState.displayedRefFilter === option.refName,
               })),
             ]}
             onSelect={(id) => {
-              setRefFilter(id === "__all__" ? null : id);
+              setRefFilter(
+                normalizeGitGraphRefFilterSelection(id, refFilterState.defaultRef) ?? null,
+              );
               resetSkips();
             }}
           />
@@ -1253,7 +1273,7 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
         },
       });
     } else if (layout.rows.length === 0) {
-      const filtered = searchQuery.trim().length > 0 || refFilter !== null;
+      const filtered = searchQuery.trim().length > 0 || refFilterState.isCustomRefFilter;
       items.push({
         type: "message",
         key: "empty",
@@ -1332,7 +1352,7 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
     m,
     moreError,
     nextSkip,
-    refFilter,
+    refFilterState.isCustomRefFilter,
     rows,
     searchQuery,
     selectedCommitSha,

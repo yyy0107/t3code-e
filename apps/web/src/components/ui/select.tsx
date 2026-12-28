@@ -164,7 +164,10 @@ function SelectPopup({
             )}
           >
             <SelectPrimitive.List
-              className={cn("max-h-(--available-height) overflow-y-auto p-1", className)}
+              className={cn(
+                "max-h-(--available-height) overflow-x-hidden overflow-y-auto p-1",
+                className,
+              )}
               data-slot="select-list"
             >
               {children}
@@ -201,7 +204,7 @@ function SelectItem({
       {...props}
     >
       <SelectPrimitive.ItemText
-        className="min-w-0 flex-1 [&_svg:not([class*='text-'])]:text-muted-foreground"
+        className="min-w-0 flex-1 overflow-hidden [&_svg:not([class*='text-'])]:text-muted-foreground"
         data-slot="select-item-text"
       >
         {children}
