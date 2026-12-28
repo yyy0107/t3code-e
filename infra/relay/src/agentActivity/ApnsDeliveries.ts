@@ -659,15 +659,26 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob({
-      userId: input.target.user_id,
-      environmentId: null,
-      threadId: null,
-      deviceId: input.target.device_id,
-      kind: input.kind,
-      sourceJobId: input.sourceJobId,
-      token: input.token,
-    });
+    // Repeating an update without an alert silently redraws the same card, so it is not worth
+    // claiming: these are most jobs, and a row for each outgrew what the prune could delete.
+    const needsClaim = input.kind === "live_activity_end" || alert !== null;
+    const claim = needsClaim
+      ? yield* attempts.claimSourceJob({
+          userId: input.target.user_id,
+          environmentId: null,
+          threadId: null,
+          deviceId: input.target.device_id,
+          kind: input.kind,
+          sourceJobId: input.sourceJobId,
+          token: input.token,
+        })
+      : "claimed";
+    const completeJob = (
+      outcome: Omit<Parameters<typeof attempts.completeSourceJob>[0], "sourceJobId">,
+    ) =>
+      needsClaim
+        ? attempts.completeSourceJob({ sourceJobId: input.sourceJobId, ...outcome })
+        : Effect.void;
     if (claim === "completed") {
       return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
@@ -680,10 +691,7 @@ const make = Effect.gen(function* () {
       token: input.token,
     });
     if (!currentTarget) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
+      yield* completeJob({ apnsReason: "Stale APNs delivery job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
@@ -701,10 +709,7 @@ const make = Effect.gen(function* () {
       (input.kind === "live_activity_update" && preferences?.liveActivitiesEnabled === false) ||
       (input.kind === "live_activity_end" && aggregate !== null && aggregate.activeCount > 0)
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
+      yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     if (alert) {
@@ -748,10 +753,7 @@ const make = Effect.gen(function* () {
       preferences?.liveActivitiesEnabled !== false &&
       (yield* userHasContentToShow(input.target.user_id))
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs end job skipped.",
-      });
+      yield* completeJob({ apnsReason: "Stale APNs end job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
@@ -788,10 +790,7 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
+    yield* completeJob(deliveryAttemptOutcome(result));
     return {
       deviceId: input.target.device_id,
       kind: input.kind,

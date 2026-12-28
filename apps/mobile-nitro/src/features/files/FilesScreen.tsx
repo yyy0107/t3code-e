@@ -573,6 +573,8 @@ function ThreadFilesBrowser(props: {
       props.onOpenFile(projectPanelPath(match.path), match.lineNumber);
     },
     onToggleDirectory: (path, expand) => {
+      // Results always show folders open, so a toggle would only show after the search.
+      if (search !== "") return;
       if (expand) loadDirectory(path);
       setTreeState((current) => {
         const next = new Set(current.expandedPaths);
