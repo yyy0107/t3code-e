@@ -1,3 +1,4 @@
+import { describeConnectDevice as describeConnectDeviceShared } from "@t3tools/client-runtime/connect-device-notices";
 import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 
@@ -10,10 +11,7 @@ export interface ConnectDeviceApprovalPrompt {
 }
 
 export function describeConnectDevice(device: AuthClientMetadata | undefined): string {
-  const { label, browser, os } = device ?? {};
-  if (label) return label;
-  if (browser && os) return m(msg`${{ browser }} on ${{ os }}`);
-  return browser ?? os ?? m(msg("A new device"));
+  return describeConnectDeviceShared(device, m);
 }
 
 /** Requests waiting on approval that have not been shown yet, oldest first. */

@@ -13,6 +13,7 @@ import {
 import { refreshManagedRelayAccountState } from "../../cloud/managedRelayState";
 import { resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { selfHostedAuthController, useSelfHostedAuthSnapshot } from "../../cloud/selfHostedAuth";
+import { currentClientMetadata } from "../../connection/platform";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { relayEnvironmentDiscovery } from "../../state/relay";
@@ -71,9 +72,11 @@ export function useSelfHostedSignInForm({
     onSubmittingChange?.(true);
     setError(null);
     try {
+      const deviceLabel = currentClientMetadata().label;
       const session = await selfHostedAuthController.signIn({
         relayUrl: normalizedServerUrl,
         token,
+        ...(deviceLabel ? { deviceLabel } : {}),
       });
       if (registerThisDevice && canRegisterThisDevice && primaryEnvironmentId !== null) {
         const target = { environmentId: primaryEnvironmentId };

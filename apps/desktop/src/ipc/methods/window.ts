@@ -29,6 +29,7 @@ import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopClockFormat from "../../app/DesktopClockFormat.ts";
+import * as DesktopDeviceName from "../../app/DesktopDeviceName.ts";
 import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
@@ -144,6 +145,15 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
     );
   },
 );
+
+export const getClientDeviceName = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.GET_CLIENT_DEVICE_NAME_CHANNEL,
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.getClientDeviceName")(function* () {
+    const deviceName = yield* DesktopDeviceName.DesktopDeviceName;
+    return deviceName.name ?? null;
+  }),
+});
 
 export const getSystemLocale = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_SYSTEM_LOCALE_CHANNEL,

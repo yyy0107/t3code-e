@@ -1,3 +1,4 @@
+import { describeConnectDevice } from "@t3tools/client-runtime/connect-device-notices";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
@@ -272,8 +273,5 @@ export function describeConnectDeviceClient(
   },
   resolve: MessageResolver = mSource,
 ): string {
-  const bits = [client?.label, client?.os, client?.browser, client?.ipAddress].filter(
-    (value): value is string => typeof value === "string" && value.length > 0,
-  );
-  return bits.length > 0 ? [...new Set(bits)].join(" · ") : resolve(msg("Unknown device"));
+  return describeConnectDevice(client, resolve);
 }

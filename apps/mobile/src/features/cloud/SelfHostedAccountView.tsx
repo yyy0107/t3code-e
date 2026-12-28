@@ -7,6 +7,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { authClientMetadata } from "../../lib/authClientMetadata";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { requestConnectOnboarding } from "./connectOnboarding";
@@ -54,7 +55,7 @@ export function SelfHostedAccountView(props: { readonly onClose: () => void }) {
       .signIn({
         relayUrl: normalizedServerUrl,
         token,
-        deviceLabel: Platform.OS === "android" ? "Android" : "iOS",
+        deviceLabel: authClientMetadata().label ?? (Platform.OS === "android" ? "Android" : "iOS"),
       })
       .then((session) => {
         refreshManagedRelayEnvironments();

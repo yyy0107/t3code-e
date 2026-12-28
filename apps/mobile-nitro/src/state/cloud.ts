@@ -42,6 +42,7 @@ import {
   RELAY_URL,
   setActiveRelayUrl,
 } from "../cloud/config.ts";
+import { nitroClientMetadata } from "../connection/clientMetadata.ts";
 import { connectionAtomRuntime, relayAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
@@ -308,7 +309,7 @@ export async function signInSelfHostedAccount(input: {
   const session = await getSelfHostedAuth().signIn({
     ...input,
     // oxlint-disable-next-line t3code/no-untranslated-copy -- device identifier sent to self-hosted relay
-    deviceLabel: "T3 Code Nitro",
+    deviceLabel: nitroClientMetadata().label ?? "T3 Code Nitro",
   });
   syncActiveSelfHostedRelayUrl(session.relayUrl);
   if (previousRelayUrl !== session.relayUrl) {

@@ -1,3 +1,4 @@
+import { describeConnectDevice as describeConnectDeviceShared } from "@t3tools/client-runtime/connect-device-notices";
 import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts/auth";
 import { type M, mSource, msg } from "gt-react-native";
 
@@ -8,10 +9,7 @@ export interface ConnectDeviceApprovalPrompt {
 }
 
 export function describeConnectDevice(device: AuthClientMetadata | undefined, m: M): string {
-  const { label, browser, os } = device ?? {};
-  if (label) return label;
-  if (browser && os) return m(msg`${{ browser }} on ${{ os }}`);
-  return browser ?? os ?? m(msg("A new device"));
+  return describeConnectDeviceShared(device, m);
 }
 
 /** Requests waiting on approval that have not been shown yet, oldest first. */

@@ -1,4 +1,36 @@
-import type { AuthConnectDevice } from "@t3tools/contracts/auth";
+import type { AuthClientMetadata, AuthConnectDevice } from "@t3tools/contracts/auth";
+import { type M, mSource, msg } from "gt-i18n";
+
+export function formatClientDeviceLabel(appLabel: string, deviceName?: string | null): string {
+  const trimmed = deviceName?.trim();
+  if (!trimmed || trimmed === appLabel) return appLabel;
+  return `${trimmed} (${appLabel})`;
+}
+
+/** How a T3 Connect device describes itself. It can say anything, so the code is what to trust. */
+export function describeConnectDevice(
+  device: AuthClientMetadata | undefined,
+  resolve: M = mSource,
+): string {
+  const label = device?.label?.trim();
+  const os = device?.os?.trim();
+  const rawBrowser = device?.browser?.trim();
+  const browser =
+    rawBrowser && !(rawBrowser === "Electron" && device?.deviceType === "desktop" && label)
+      ? rawBrowser
+      : undefined;
+  const ipAddress = device?.ipAddress?.trim();
+
+  if (label) {
+    return [...new Set([label, os, browser, ipAddress].filter(Boolean))].join(" · ");
+  }
+  if (browser && os) {
+    const primary = resolve(msg`${{ browser }} on ${{ os }}`);
+    return ipAddress ? `${primary} · ${ipAddress}` : primary;
+  }
+  const bits = [...new Set([browser, os, ipAddress].filter(Boolean))];
+  return bits.length > 0 ? bits.join(" · ") : resolve(msg("Unknown device"));
+}
 
 /**
  * T3 Connect device keys first seen on a host after `seenThrough`, a host-clock watermark each

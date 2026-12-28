@@ -267,7 +267,6 @@
   "e6ba1e177afbaf94": "It expired or was answered elsewhere.",
   "52820fec157bb739": "The request is still waiting. Try again.",
   "97ed055d2ecca1c8": [["browser"], " on ", ["os"]],
-  "a9e030bdffdd83ec": "A new device",
   "c67b083a9ea9c9d8": "Approve this device?",
   "9b0e859a4b5f00b3": [["device"], " wants to connect to ", ["environment"], " through ", ["product"], ". It shows code ", ["code"], ". Approve it only if that code matches."],
   "e7a37653f2b87ef6": "Could not shut down device",

@@ -14,11 +14,11 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 
 import type { NetworkPath } from "app-t3platform";
 
 import { m as mNow } from "../i18n/messages.ts";
+import { nitroClientMetadata } from "./clientMetadata.ts";
 import {
   currentAppState,
   currentNetworkPath,
@@ -128,81 +128,79 @@ const layerWakeups = Wakeups.layer({
   ),
 });
 
-const layerCapabilities = Layer.succeedContext(
-  Context.make(
-    ClientCapabilities.CloudSession,
-    ClientCapabilities.CloudSession.of({
-      // Authorization compares sessions by reference, so this must return the atom's own object.
-      identity: Effect.sync(() =>
-        Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
-      ),
-      clerkToken: Effect.gen(function* () {
-        const session = appAtomRegistry.get(managedRelaySessionAtom);
-        if (session === null) {
-          return yield* new ConnectionBlockedError({
-            reason: "authentication",
-            detail: mNow(msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`),
-          });
-        }
-        const token = yield* session.readClerkToken().pipe(
-          Effect.mapError(
-            (error) => new ConnectionTransientError({ reason: "network", detail: error.message }),
-          ),
-          Effect.timeoutOrElse({
-            duration: CLERK_TOKEN_TIMEOUT,
-            orElse: () =>
-              Effect.fail(
-                new ConnectionTransientError({
-                  reason: "timeout",
-                  detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
-                }),
+const layerCapabilities = Layer.effectContext(
+  Effect.sync(() =>
+    Context.make(
+      ClientCapabilities.CloudSession,
+      ClientCapabilities.CloudSession.of({
+        // Authorization compares sessions by reference, so this must return the atom's own object.
+        identity: Effect.sync(() =>
+          Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
+        ),
+        clerkToken: Effect.gen(function* () {
+          const session = appAtomRegistry.get(managedRelaySessionAtom);
+          if (session === null) {
+            return yield* new ConnectionBlockedError({
+              reason: "authentication",
+              detail: mNow(
+                msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`,
               ),
-          }),
-        );
-        if (token === null) {
-          return yield* new ConnectionBlockedError({
-            reason: "authentication",
-            detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
-          });
-        }
-        return token;
+            });
+          }
+          const token = yield* session.readClerkToken().pipe(
+            Effect.mapError(
+              (error) => new ConnectionTransientError({ reason: "network", detail: error.message }),
+            ),
+            Effect.timeoutOrElse({
+              duration: CLERK_TOKEN_TIMEOUT,
+              orElse: () =>
+                Effect.fail(
+                  new ConnectionTransientError({
+                    reason: "timeout",
+                    detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+                  }),
+                ),
+            }),
+          );
+          if (token === null) {
+            return yield* new ConnectionBlockedError({
+              reason: "authentication",
+              detail: mNow(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+            });
+          }
+          return token;
+        }),
       }),
-    }),
-  ).pipe(
-    Context.add(
-      ClientCapabilities.PrimaryEnvironmentAuth,
-      ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
-    ),
-    Context.add(ClientCapabilities.AnalyticsDevice, { id: Effect.succeedNone }),
-    Context.add(
-      ClientCapabilities.RelayDeviceIdentity,
-      ClientCapabilities.RelayDeviceIdentity.of({ deviceId: Effect.succeedNone }),
-    ),
-    Context.add(
-      ClientCapabilities.ClientPresentation,
-      ClientCapabilities.ClientPresentation.of({
-        metadata: {
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
-          label: "T3 Code Nitro",
-          deviceType: "mobile",
-          os: Platform.OS === "android" ? "Android" : "iOS",
-          surface: "mobile",
-        },
-      }),
-    ),
-    Context.add(
-      ClientCapabilities.SshEnvironmentGateway,
-      ClientCapabilities.SshEnvironmentGateway.of({
-        provision: Effect.fn("ClientCapabilities.SshEnvironmentGateway.provision")(() =>
-          Effect.fail(unsupported("SSH")),
-        ),
-        prepare: Effect.fn("ClientCapabilities.SshEnvironmentGateway.prepare")(() =>
-          Effect.fail(unsupported("SSH")),
-        ),
-        disconnect: Effect.fn("ClientCapabilities.SshEnvironmentGateway.disconnect")(
-          () => Effect.void,
-        ),
-      }),
+    ).pipe(
+      Context.add(
+        ClientCapabilities.PrimaryEnvironmentAuth,
+        ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
+      ),
+      Context.add(ClientCapabilities.AnalyticsDevice, { id: Effect.succeedNone }),
+      Context.add(
+        ClientCapabilities.RelayDeviceIdentity,
+        ClientCapabilities.RelayDeviceIdentity.of({ deviceId: Effect.succeedNone }),
+      ),
+      Context.add(
+        ClientCapabilities.ClientPresentation,
+        ClientCapabilities.ClientPresentation.of({
+          metadata: nitroClientMetadata(),
+        }),
+      ),
+      Context.add(
+        ClientCapabilities.SshEnvironmentGateway,
+        ClientCapabilities.SshEnvironmentGateway.of({
+          provision: Effect.fn("ClientCapabilities.SshEnvironmentGateway.provision")(() =>
+            Effect.fail(unsupported("SSH")),
+          ),
+          prepare: Effect.fn("ClientCapabilities.SshEnvironmentGateway.prepare")(() =>
+            Effect.fail(unsupported("SSH")),
+          ),
+          disconnect: Effect.fn("ClientCapabilities.SshEnvironmentGateway.disconnect")(
+            () => Effect.void,
+          ),
+        }),
+      ),
     ),
   ),
 );

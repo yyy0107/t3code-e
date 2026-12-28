@@ -4,14 +4,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 
+import { nitroClientMetadata } from "../../connection/clientMetadata.ts";
 import { m as mNow } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
-import { t3Platform } from "../../platform/native.ts";
 import { setComposerDraftText } from "../../state/composerDrafts.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -20,26 +18,6 @@ import { serverEnvironment } from "../../state/server.ts";
 import { copyText, showAlert } from "../../ui/uikit.ts";
 
 const CLI_COMMAND = "npx t3 triage";
-
-function nitroClientMetadata(): AuthClientPresentationMetadata {
-  const build = t3Platform().getAppBuild();
-  const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
-  const deviceModel = build.deviceName.trim();
-  return {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
-    label: "T3 Code Mobile",
-    deviceType: "mobile",
-    ...(Platform.OS === "ios"
-      ? { os: "iOS" as const }
-      : Platform.OS === "android"
-        ? { os: "Android" as const }
-        : {}),
-    ...(Number.isFinite(osMajorVersion) && osMajorVersion > 0 ? { osMajorVersion } : {}),
-    ...(deviceModel ? { deviceModel } : {}),
-    surface: "mobile",
-    ...(build.version ? { appVersion: build.version } : {}),
-  };
-}
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? (errorDisplayMessage(error, mNow) ?? error.message) : fallback;

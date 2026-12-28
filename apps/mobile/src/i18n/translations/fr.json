@@ -267,7 +267,6 @@
   "e6ba1e177afbaf94": "Elle a expiré ou a reçu une réponse ailleurs.",
   "52820fec157bb739": "La demande est toujours en attente. Réessayez.",
   "97ed055d2ecca1c8": [["browser"], " sur ", ["os"]],
-  "a9e030bdffdd83ec": "Un nouvel appareil",
   "c67b083a9ea9c9d8": "Approuver cet appareil ?",
   "9b0e859a4b5f00b3": [["device"], " veut se connecter à ", ["environment"], " via ", ["product"], ". Il affiche le code ", ["code"], ". N’approuvez que si ce code correspond."],
   "e7a37653f2b87ef6": "Impossible d’éteindre l’appareil",

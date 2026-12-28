@@ -3,6 +3,8 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  describeConnectDevice,
+  formatClientDeviceLabel,
   knownConnectDeviceKeys,
   mergeUnseenConnectDevices,
   unseenConnectDevices,
@@ -81,5 +83,50 @@ describe("mergeUnseenConnectDevices", () => {
 
     expect(merged.hosts.map((host) => host.label)).toEqual(["Mac Mini"]);
     expect(merged.devices).toEqual([{ proofKeyThumbprint: "windows" }]);
+  });
+});
+
+describe("formatClientDeviceLabel", () => {
+  it("prefixes the app label with the trimmed machine or device name", () => {
+    expect(formatClientDeviceLabel("T3 Code Desktop", " wy的MacBook Air ")).toBe(
+      "wy的MacBook Air (T3 Code Desktop)",
+    );
+    expect(formatClientDeviceLabel("T3 Code Desktop", "")).toBe("T3 Code Desktop");
+    expect(formatClientDeviceLabel("T3 Code Desktop", null)).toBe("T3 Code Desktop");
+    expect(formatClientDeviceLabel("T3 Code Desktop", "T3 Code Desktop")).toBe("T3 Code Desktop");
+  });
+});
+
+describe("describeConnectDevice", () => {
+  it("includes machine label, os, and ip while omitting redundant Electron browser", () => {
+    expect(
+      describeConnectDevice({
+        label: "wy的MacBook Air (T3 Code Desktop)",
+        deviceType: "desktop",
+        os: "macOS",
+        browser: "Electron",
+        ipAddress: "223.166.7.56",
+      }),
+    ).toBe("wy的MacBook Air (T3 Code Desktop) · macOS · 223.166.7.56");
+  });
+
+  it("retains os and ip for legacy desktop labels and formats labelless browsers", () => {
+    expect(
+      describeConnectDevice({
+        label: "T3 Code Desktop",
+        deviceType: "desktop",
+        os: "macOS",
+        browser: "Electron",
+        ipAddress: "223.166.7.56",
+      }),
+    ).toBe("T3 Code Desktop · macOS · 223.166.7.56");
+    expect(
+      describeConnectDevice({
+        deviceType: "desktop",
+        browser: "Chrome",
+        os: "macOS",
+      }),
+    ).toBe("Chrome on macOS");
+    expect(describeConnectDevice(undefined)).toBe("Unknown device");
   });
 });

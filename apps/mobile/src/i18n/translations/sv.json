@@ -267,7 +267,6 @@
   "e6ba1e177afbaf94": "Den har gått ut eller besvarats någon annanstans.",
   "52820fec157bb739": "Begäran väntar fortfarande. Försök igen.",
   "97ed055d2ecca1c8": [["browser"], " på ", ["os"]],
-  "a9e030bdffdd83ec": "En ny enhet",
   "c67b083a9ea9c9d8": "Godkänna den här enheten?",
   "9b0e859a4b5f00b3": [["device"], " vill ansluta till ", ["environment"], " via ", ["product"], ". Den visar koden ", ["code"], ". Godkänn den bara om koden stämmer."],
   "e7a37653f2b87ef6": "Kunde inte stänga av enheten",

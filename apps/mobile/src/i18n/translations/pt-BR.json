@@ -267,7 +267,6 @@
   "e6ba1e177afbaf94": "Ela expirou ou foi respondida em outro lugar.",
   "52820fec157bb739": "A solicitação ainda está aguardando. Tente novamente.",
   "97ed055d2ecca1c8": [["browser"], " no ", ["os"]],
-  "a9e030bdffdd83ec": "Um novo dispositivo",
   "c67b083a9ea9c9d8": "Aprovar este dispositivo?",
   "9b0e859a4b5f00b3": [["device"], " quer se conectar a ", ["environment"], " pelo ", ["product"], ". Ele mostra o código ", ["code"], ". Aprove só se esse código corresponder."],
   "e7a37653f2b87ef6": "Não foi possível desligar o dispositivo",

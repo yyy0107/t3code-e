@@ -107,6 +107,7 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
+let cachedClientDeviceName: string | null | undefined;
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
@@ -128,6 +129,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
+  getClientDeviceName: () => {
+    if (cachedClientDeviceName === undefined) {
+      const result: unknown = ipcRenderer.sendSync(IpcChannels.GET_CLIENT_DEVICE_NAME_CHANNEL);
+      cachedClientDeviceName = typeof result === "string" && result.trim() ? result.trim() : null;
+    }
+    return cachedClientDeviceName;
+  },
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
   setNotificationBadge: (badge) =>
     ipcRenderer.invoke(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, badge),

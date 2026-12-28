@@ -267,7 +267,6 @@
   "e6ba1e177afbaf94": "Sie ist abgelaufen oder wurde anderswo beantwortet.",
   "52820fec157bb739": "Die Anfrage wartet noch. Versuch es erneut.",
   "97ed055d2ecca1c8": [["browser"], " unter ", ["os"]],
-  "a9e030bdffdd83ec": "Ein neues Gerät",
   "c67b083a9ea9c9d8": "Dieses Gerät genehmigen?",
   "9b0e859a4b5f00b3": [["device"], " möchte sich über ", ["product"], " mit ", ["environment"], " verbinden. Es zeigt den Code ", ["code"], ". Genehmige es nur, wenn dieser Code übereinstimmt."],
   "e7a37653f2b87ef6": "Gerät konnte nicht heruntergefahren werden",

@@ -1,3 +1,4 @@
+import { formatClientDeviceLabel } from "@t3tools/client-runtime/connect-device-notices";
 import type {
   AuthClientMetadataDeviceType,
   AuthClientPresentationMetadata,
@@ -73,12 +74,16 @@ export function clientPresentationMetadata(input: {
   readonly appVersion: string;
   readonly hosted: boolean;
   readonly identity: BrowserIdentity;
-  readonly desktopBridge: Pick<DesktopBridge, "getClientPlatform"> | undefined;
+  readonly desktopBridge:
+    | Pick<DesktopBridge, "getClientPlatform" | "getClientDeviceName">
+    | undefined;
 }): AuthClientPresentationMetadata {
   if (input.desktopBridge !== undefined) {
     return {
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
-      label: "T3 Code Desktop",
+      label: formatClientDeviceLabel(
+        "T3 Code Desktop",
+        input.desktopBridge.getClientDeviceName?.(),
+      ),
       deviceType: "desktop",
       os: clientOsFromElectronPlatform(input.desktopBridge.getClientPlatform()),
       surface: "desktop",
