@@ -119,6 +119,7 @@ import {
 } from "../threads/useThreadList";
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
 import {
+  ParentChildBranchStem,
   ParentChildCollapseToggle,
   SidebarChildThreadRow,
   SidebarChildToggleRow,
@@ -1571,6 +1572,13 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className="relative">
         {parentRowNode}
+        {parentInfo.parentMeta.isParentCollapsed ? null : (
+          <ParentChildBranchStem
+            indented={item.item.variant === "folder"}
+            selected={parentRowSelected}
+            pane={sidebarSurface ? "sidebar" : "screen"}
+          />
+        )}
         <View
           className={
             item.item.variant === "slim"

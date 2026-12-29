@@ -1941,11 +1941,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? "top-1.5 start-0 h-6 w-3"
         : variant === "folder-multiline"
           ? props.folderIndented !== false
-            ? "top-1.5 start-5.5 h-6 w-3"
+            ? "top-1.5 start-6 h-6 w-3"
             : "top-1.5 start-0 h-6 w-2.5"
           : variant === "folder" && props.folderIndented !== false
-            ? "inset-y-0 start-5.5 w-3"
+            ? "inset-y-0 start-6 w-3"
             : "inset-y-0 start-0 w-2.5";
+  const showParentChildBranch =
+    hasChildrenToggle && !childrenCollapsed && !sortable?.isDragging && !props.followsGroupDrag;
   const childThreadToggleButton = hasChildrenToggle ? (
     <button
       type="button"
@@ -2025,12 +2027,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none",
-          !outline && skipOffscreenClassName,
+          !outline && !showParentChildBranch && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
-          outline && "relative",
+          (outline || showParentChildBranch) && "relative",
           groupTint &&
             cn(
               "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
@@ -2039,6 +2041,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ),
         )}
       >
+        {showParentChildBranch ? (
+          inFolder && props.folderIndented !== false ? (
+            <span
+              aria-hidden
+              data-testid="sidebar-parent-child-branch"
+              className={cn(
+                "pointer-events-none absolute start-4 -bottom-px z-10 w-2.5 rounded-ss-sm border-s border-t border-sidebar-border/70",
+                multiline ? "top-4.5" : "top-1/2",
+              )}
+            />
+          ) : (
+            <span
+              aria-hidden
+              data-testid="sidebar-parent-child-branch"
+              className={cn(
+                "pointer-events-none absolute -bottom-px z-10 h-1.5 border-s border-sidebar-border/70",
+                outline ? "start-8" : "start-4",
+              )}
+            />
+          )
+        ) : null}
         {outline && props.dragInGroup !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
           // translucent lines add up there. It ends at the row surface.
@@ -2285,12 +2308,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none py-0.5",
+        !showParentChildBranch && "[content-visibility:auto]",
+        showParentChildBranch && "relative",
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
     >
+      {showParentChildBranch ? (
+        <span
+          aria-hidden
+          data-testid="sidebar-parent-child-branch"
+          className="pointer-events-none absolute start-4 -bottom-px z-10 h-1.5 border-s border-sidebar-border/70"
+        />
+      ) : null}
       <ThreadHoverCardTrigger
         card={detailsTooltip}
         disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}

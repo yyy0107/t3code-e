@@ -108,6 +108,7 @@ import {
 } from "./useThreadList";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import {
+  ParentChildBranchStem,
   ParentChildCollapseToggle,
   SidebarChildThreadRow,
   SidebarChildToggleRow,
@@ -1316,6 +1317,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <View className="relative">
             {parentRowNode}
+            {parentInfo.parentMeta.isParentCollapsed ? null : (
+              <ParentChildBranchStem
+                indented={item.item.variant === "folder"}
+                selected={parentRowSelected}
+                pane="sidebar"
+              />
+            )}
             <View
               className={
                 item.item.variant === "slim"

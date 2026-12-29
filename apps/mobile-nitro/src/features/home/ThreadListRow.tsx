@@ -112,6 +112,7 @@ import {
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
+import { NitroParentChildBranchStem } from "./SidebarChildThreadRow.tsx";
 import { selectThreadSearchResult } from "./threadSearchHistory.ts";
 import {
   HighlightedTitle,
@@ -2554,6 +2555,14 @@ function ThreadListRowView(props: ThreadRowData) {
         />
       ) : null}
       {bodyWithSelection}
+      {childToggle !== null && !childToggle.collapsed ? (
+        <NitroParentChildBranchStem
+          indented={inFolder}
+          sidebarPane={sidebarPane}
+          groupedCard={cardPosition !== undefined}
+          theme={theme}
+        />
+      ) : null}
       {childToggle === null ? null : (
         <Pressable
           onPress={childToggle.onToggle}

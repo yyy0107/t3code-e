@@ -621,3 +621,56 @@ export const ParentChildCollapseToggle = memo(function ParentChildCollapseToggle
     </Pressable>
   );
 });
+
+export const ParentChildBranchStem = memo(function ParentChildBranchStem(props: {
+  readonly indented: boolean;
+  readonly selected?: boolean | undefined;
+  readonly pane?: "screen" | "sidebar" | undefined;
+}) {
+  const { colorScheme } = useControlTheme();
+  const sidebarPane = props.pane === "sidebar";
+  const color = sidebarPane ? "border-drawer-foreground" : "border-foreground";
+  const opacity =
+    colorScheme === "dark" ? { idle: 0.2, active: 0.4 } : THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY;
+
+  return (
+    <View
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+      className={sidebarPane ? undefined : THREAD_LIST_GROUP_INSETS.railClassName}
+      style={{
+        position: "absolute",
+        ...(sidebarPane ? { left: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
+        marginLeft: 6,
+        bottom: 0,
+        ...(props.indented ? { top: "50%", width: CHILD_TREE_ELBOW_WIDTH } : { height: 6 }),
+        opacity: props.selected ? opacity.active : opacity.idle,
+      }}
+    >
+      <View
+        className={color}
+        style={
+          props.indented
+            ? {
+                position: "absolute",
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: CHILD_TREE_ELBOW_WIDTH,
+                borderLeftWidth: 1,
+                borderTopWidth: 1,
+                borderTopLeftRadius: CHILD_TREE_RADIUS,
+              }
+            : {
+                position: "absolute",
+                left: 0,
+                top: 0,
+                bottom: 0,
+                borderLeftWidth: 1,
+              }
+        }
+      />
+    </View>
+  );
+});

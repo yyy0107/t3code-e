@@ -131,6 +131,29 @@ const RAIL_ELBOW_INNER_LAYOUT = {
   borderWidth: RAIL_STROKE,
 };
 
+const PARENT_BRANCH_ELBOW_CLIP_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: "50%" as const,
+  bottom: 0,
+  width: RAIL_ELBOW_WIDTH,
+  overflow: "hidden" as const,
+};
+const PARENT_BRANCH_ELBOW_INNER_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: 0,
+  bottom: -(RAIL_RADIUS + 2),
+  right: -(RAIL_RADIUS + 2),
+  borderWidth: RAIL_STROKE,
+};
+const PARENT_BRANCH_STEM_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  bottom: 0,
+  height: 6,
+  width: RAIL_STROKE,
+};
 const ICON_SLOT_LAYOUT = {
   width: 16,
   alignItems: "center" as const,
@@ -306,6 +329,40 @@ function preloadChildIcons(theme: Theme, tone: ChildRowTone) {
       color: tone.status ?? spec.color(theme),
     })),
   ]);
+}
+
+export function NitroParentChildBranchStem(props: {
+  readonly indented: boolean;
+  readonly sidebarPane: boolean;
+  readonly groupedCard: boolean;
+  readonly theme: Theme;
+}) {
+  const styles = childThemeStyles(props.theme);
+  const color = props.sidebarPane ? styles.sidebarRailColor : styles.screenRailColor;
+  return (
+    <View
+      isUserInteractionEnabled={false}
+      layout={
+        props.sidebarPane
+          ? RAIL_SIDEBAR_LAYOUT
+          : props.groupedCard
+            ? RAIL_GROUPED_LAYOUT
+            : RAIL_SCREEN_LAYOUT
+      }
+      style={styles.railOpacity}
+    >
+      {props.indented ? (
+        <View layout={PARENT_BRANCH_ELBOW_CLIP_LAYOUT}>
+          <View
+            layout={PARENT_BRANCH_ELBOW_INNER_LAYOUT}
+            style={{ borderColor: color, cornerRadius: RAIL_RADIUS }}
+          />
+        </View>
+      ) : (
+        <View layout={PARENT_BRANCH_STEM_LAYOUT} style={{ background: color }} />
+      )}
+    </View>
+  );
 }
 
 function ChildTreeConnector(props: {
