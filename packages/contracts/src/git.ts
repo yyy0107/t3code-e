@@ -94,6 +94,16 @@ export const VcsRef = Schema.Struct({
 });
 export type VcsRef = typeof VcsRef.Type;
 
+export const VcsWorktreeEntry = Schema.Struct({
+  path: NonBlankString,
+  branch: Schema.NullOr(GitRefName),
+  headSha: Schema.String,
+  isMain: Schema.Boolean,
+  isBare: Schema.Boolean,
+  isDetached: Schema.Boolean,
+});
+export type VcsWorktreeEntry = typeof VcsWorktreeEntry.Type;
+
 const VcsWorktree = Schema.Struct({
   path: NonBlankString,
   refName: GitRefName,
@@ -160,6 +170,11 @@ export const VcsListRefsInput = Schema.Struct({
   ),
 });
 export type VcsListRefsInput = typeof VcsListRefsInput.Type;
+
+export const VcsListWorktreesInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type VcsListWorktreesInput = typeof VcsListWorktreesInput.Type;
 
 export const VcsCreateWorktreeInput = Schema.Struct({
   cwd: NonBlankString,
@@ -326,6 +341,11 @@ export const VcsListRefsResult = Schema.Struct({
   totalCount: NonNegativeInt,
 });
 export type VcsListRefsResult = typeof VcsListRefsResult.Type;
+
+export const VcsListWorktreesResult = Schema.Struct({
+  worktrees: Schema.Array(VcsWorktreeEntry),
+});
+export type VcsListWorktreesResult = typeof VcsListWorktreesResult.Type;
 
 export const VcsCreateWorktreeResult = Schema.Struct({
   worktree: VcsWorktree,

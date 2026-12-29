@@ -19,7 +19,10 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "gitGraph");
+  return (
+    settingsOpen ||
+    (tab !== "usage" && tab !== "workflows" && tab !== "gitGraph" && tab !== "worktrees")
+  );
 }
 
 export interface WorkspaceTabState {
@@ -64,6 +67,7 @@ export function initialWorkspaceTabsState(
       pullRequests: emptyTab(),
       issues: emptyTab(),
       gitGraph: emptyTab(),
+      worktrees: emptyTab(),
       workflows: emptyTab(),
       usage: emptyTab(),
       settings: emptyTab(),
@@ -92,7 +96,9 @@ export function workspaceTabsReducer(
           selectionRevision: state.selectionRevision + 1,
         };
   const tab = action.tab ?? state.selectedTab;
-  if (tab === "usage" || tab === "workflows" || tab === "gitGraph") return state;
+  if (tab === "usage" || tab === "workflows" || tab === "gitGraph" || tab === "worktrees") {
+    return state;
+  }
   const current = state.tabs[tab];
   let next: WorkspaceTabState;
   switch (action.type) {

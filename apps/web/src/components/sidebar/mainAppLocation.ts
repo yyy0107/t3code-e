@@ -17,7 +17,7 @@ export function isAppModalPage(pathname: string) {
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname.startsWith("/projects/") ||
-    /^\/(pull-requests|issues|git-graph|workflows|wrapped)\/?$/.test(pathname)
+    /^\/(pull-requests|issues|git-graph|worktrees|workflows|wrapped)\/?$/.test(pathname)
   );
 }
 
@@ -39,6 +39,12 @@ export function isShellLessPage(pathname: string) {
 const isImporterPage = (pathname: string) => /^\/welcome\/?$/.test(pathname);
 
 let mainAppHref: string | null = null;
+let mainAppThreadTarget: ThreadRouteTarget | null = null;
+
+export function getMainAppThreadRef() {
+  return mainAppThreadTarget?.kind === "server" ? mainAppThreadTarget.threadRef : null;
+}
+
 interface AppModalReturnLocation {
   readonly href: string;
   readonly historyIndex: number;
@@ -117,14 +123,18 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       return;
     }
     const href = withoutAssistantCitationHash(router.state.location.href);
+    const threadTarget = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
     appModalReturnLocations.push({
       href,
       historyIndex,
       isHistoryEntry: href === router.state.location.href,
-      threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
+      threadTarget,
       isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
     });
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    if (!isSidebarUtilityPage(pathname)) {
+      mainAppHref = href;
+      mainAppThreadTarget = threadTarget;
+    }
   };
   record();
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.

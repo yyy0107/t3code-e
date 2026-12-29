@@ -103,6 +103,7 @@ function makeTestWorkflowService(
     resolvePullRequest: () => unimplemented("resolvePullRequest"),
     preparePullRequestThread: () => unimplemented("preparePullRequestThread"),
     listRefs: () => unimplemented("listRefs"),
+    listWorktrees: () => unimplemented("listWorktrees"),
     createWorktree: () => unimplemented("createWorktree"),
     prepareWorktreeCheckout: () => unimplemented("prepareWorktreeCheckout"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),

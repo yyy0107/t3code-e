@@ -110,6 +110,8 @@ class T3KeyboardCommandsView(
         "cycleHost"
       event.keyCode == KeyEvent.KEYCODE_G && event.isAltPressed && !event.isShiftPressed ->
         "gitGraph.open"
+      event.keyCode == KeyEvent.KEYCODE_W && event.isAltPressed && !event.isShiftPressed ->
+        "worktrees.open"
       event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
         !event.isShiftPressed && !event.isAltPressed ->
         "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"

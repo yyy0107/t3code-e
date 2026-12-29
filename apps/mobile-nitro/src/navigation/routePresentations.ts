@@ -52,6 +52,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   ThreadPullRequests: fitted(0.55, 1),
   GitCommit: sheet(0.8),
   GitBranches: sheet(0.55),
+  WorktreeQuickSwitcher: sheet(0.62),
   // apps/mobile caps this sheet at 0.7 instead of full height.
   GitConfirm: fitted(0.55, 0.7),
   ConnectOnboarding: fitted(0.6, 1),

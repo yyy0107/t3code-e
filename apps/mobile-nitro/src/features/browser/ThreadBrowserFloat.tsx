@@ -25,6 +25,7 @@ export function ThreadBrowserFloat(props: {
   readonly threadId: ThreadId;
   /** Whether the environment serves browser tabs. */
   readonly enabled: boolean;
+  readonly topOffset?: number;
   readonly onOpen: (tabId: string) => void;
 }) {
   // Read here rather than by the thread screen, so a list read re-renders only the float.
@@ -60,6 +61,7 @@ export function ThreadBrowserFloat(props: {
       threadId={props.threadId}
       tab={tab}
       live={foreground}
+      {...(props.topOffset !== undefined ? { topOffset: props.topOffset } : {})}
       onOpen={() => {
         setTabId(null);
         props.onOpen(tab.tabId);
@@ -74,6 +76,7 @@ function FloatingBrowserPlayer(props: {
   readonly threadId: ThreadId;
   readonly tab: PreviewSessionSnapshot;
   readonly live: boolean;
+  readonly topOffset?: number;
   readonly onOpen: () => void;
   readonly onClose: () => void;
 }) {
@@ -91,7 +94,7 @@ function FloatingBrowserPlayer(props: {
     <View
       layout={{
         position: "absolute",
-        top: insets.top + 8,
+        top: insets.top + 8 + (props.topOffset ?? 0),
         right: insets.right + 12,
         width,
         height,

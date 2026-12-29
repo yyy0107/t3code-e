@@ -691,6 +691,13 @@ function AdaptiveWorkspaceLayoutContent(
     return true;
   });
 
+  useHardwareKeyboardCommand("worktrees.open", () => {
+    Keyboard.dismiss();
+    openWorkspaceTab("worktrees");
+    workspace?.dispatch({ type: "select", tab: "worktrees" });
+    return true;
+  });
+
   const inspectorColumnTargetWidth = panes.auxiliaryPaneVisible
     ? (panes.auxiliaryPaneWidth ?? 0)
     : 0;

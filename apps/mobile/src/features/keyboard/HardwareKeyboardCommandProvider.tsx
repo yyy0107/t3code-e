@@ -119,6 +119,7 @@ export function HardwareKeyboardCommandProvider({
     commands.add("newTask");
     commands.add("commandPalette");
     commands.add("gitGraph.open");
+    commands.add("worktrees.open");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);

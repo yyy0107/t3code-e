@@ -6,6 +6,7 @@ export type NewTaskDraftRouteParams = {
   readonly projectId?: string | string[];
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly existingCheckout?: boolean;
   readonly title?: string | string[];
   readonly cloning?: string | string[];
   readonly draftId?: string | string[];
@@ -40,6 +41,7 @@ export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
     first(draft.projectId),
     draft.branch ?? null,
     draft.worktreePath ?? null,
+    draft.existingCheckout === true,
     first(draft.incomingShareId),
     draft.group?.id ?? null,
   ]);

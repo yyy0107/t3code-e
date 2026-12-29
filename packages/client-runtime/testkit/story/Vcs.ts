@@ -8,6 +8,8 @@ import {
   VcsBranchStatus,
   VcsListRefsInput,
   VcsListRefsResult,
+  VcsListWorktreesInput,
+  VcsListWorktreesResult,
   VcsRefreshStatusResponse,
   VcsStatusStreamEvent,
   VcsStatusSubscriptionInput,
@@ -65,6 +67,7 @@ import {
 const encodeVcsBranchStatus = Schema.encodeSync(VcsBranchStatus);
 const encodeVcsStatusStreamEvent = Schema.encodeSync(VcsStatusStreamEvent);
 const encodeVcsListRefsResult = Schema.encodeSync(VcsListRefsResult);
+const encodeVcsListWorktreesResult = Schema.encodeSync(VcsListWorktreesResult);
 const encodeVcsRefreshStatusResponse = Schema.encodeSync(VcsRefreshStatusResponse);
 const encodeGitCommandError = Schema.encodeSync(GitCommandError);
 const encodeGitManagerError = Schema.encodeSync(GitManagerError);
@@ -73,6 +76,7 @@ const encodeGitActionProgressEvent = Schema.encodeSync(GitActionProgressEvent);
 
 const decodeVcsStatusSubscriptionInput = Schema.decodeUnknownSync(VcsStatusSubscriptionInput);
 const decodeVcsListRefsInput = Schema.decodeUnknownSync(VcsListRefsInput);
+const decodeVcsListWorktreesInput = Schema.decodeUnknownSync(VcsListWorktreesInput);
 const decodeVcsRefreshStatusInput = Schema.decodeUnknownSync(
   Schema.Struct({
     cwd: Schema.String,
@@ -451,6 +455,27 @@ export const Vcs = {
 
         if (options.refsServer !== undefined) {
           const { restartCwd, pullFails } = options.refsServer;
+
+          fakeHost.setRpcHandler(WS_METHODS.vcsListWorktrees, ({ socket, request }) =>
+            Effect.sync(() => {
+              const { cwd } = decodeVcsListWorktreesInput(request.payload);
+              socket.sendExitSuccess(
+                request.id,
+                encodeVcsListWorktreesResult({
+                  worktrees: [
+                    {
+                      path: cwd,
+                      branch: "release",
+                      headSha: "abc123",
+                      isMain: true,
+                      isBare: false,
+                      isDetached: false,
+                    },
+                  ],
+                }),
+              );
+            }),
+          );
 
           fakeHost.setRpcHandler(WS_METHODS.vcsListRefs, ({ socket, request, interrupted }) =>
             Effect.gen(function* () {

@@ -10,6 +10,7 @@ export const NAVIGATION_TAB_ORDER = [
   "usage",
   "issues",
   "gitGraph",
+  "worktrees",
 ] as const;
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number];
 
@@ -26,6 +27,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
   gitGraph: msg({ context: "navigation tab, git commit graph" })`Graph`,
+  worktrees: msg({ context: "navigation tab, git worktrees overview" })`Worktrees`,
 };
 
 export const NAVIGATION_TAB_SETTINGS_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
@@ -34,6 +36,7 @@ export const NAVIGATION_TAB_SETTINGS_LABELS: Readonly<Record<NavigationTab, stri
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
   gitGraph: NAVIGATION_ENTRY_LABELS.gitGraph,
+  worktrees: NAVIGATION_ENTRY_LABELS.worktrees,
 };
 
 export function isNavigationTab(value: unknown): value is NavigationTab {

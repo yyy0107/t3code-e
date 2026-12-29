@@ -546,6 +546,7 @@ export interface ThreadFeedProps {
   readonly sendingWithKeyboard?: boolean;
   readonly fitShortFeedToViewport?: boolean;
   readonly contentBottomInset?: number;
+  readonly topInsetExtra?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly contentMaxWidth?: number;
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
@@ -3894,9 +3895,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const bottomContentInset = props.contentBottomInset ?? 18;
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
+  const topInsetExtra = props.topInsetExtra ?? 0;
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
-  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
-  const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset + topInsetExtra;
+  const anchorTopInset = usesNativeAutomaticInsets ? barInset + topInsetExtra : topContentInset;
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -5735,7 +5737,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             <ThreadFeedPlaceholder
               title={gt`No conversation yet`}
               detail={gt`Ask the agent to inspect the repo, run a command, or continue the active thread.`}
-              topInset={topContentInset}
+              topInset={usesNativeAutomaticInsets ? topInsetExtra : topContentInset}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}
             />

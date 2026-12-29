@@ -40,6 +40,7 @@ import {
   type GitCommandFailureReason,
   type VcsCreateWorktreeInput,
   type VcsRef,
+  type VcsWorktreeEntry,
 } from "@t3tools/contracts/git";
 import type {
   ReviewBranchCommitsInput,
@@ -638,21 +639,30 @@ function pageRefSegments(input: {
   return { refs, nextCursor, totalCount };
 }
 
-function parseWorktreeBranchPaths(stdout: string) {
-  const worktreePaths = new Map<string, string>();
-  const detachedPaths: string[] = [];
+function parseWorktreeList(stdout: string) {
+  const worktrees: VcsWorktreeEntry[] = [];
   let currentPath: string | null = null;
   let currentBranch: string | null = null;
+  let headSha = "";
+  let isBare = false;
   let currentDetached = false;
   let currentPrunable = false;
 
   const flush = () => {
     if (currentPath !== null && !currentPrunable) {
-      if (currentBranch !== null) worktreePaths.set(currentBranch, currentPath);
-      else if (currentDetached) detachedPaths.push(currentPath);
+      worktrees.push({
+        path: currentPath,
+        branch: currentBranch,
+        headSha,
+        isMain: worktrees.length === 0,
+        isBare,
+        isDetached: currentDetached,
+      });
     }
     currentPath = null;
     currentBranch = null;
+    headSha = "";
+    isBare = false;
     currentDetached = false;
     currentPrunable = false;
   };
@@ -662,8 +672,12 @@ function parseWorktreeBranchPaths(stdout: string) {
       flush();
     } else if (field.startsWith("worktree ")) {
       currentPath = field.slice("worktree ".length);
+    } else if (field.startsWith("HEAD ")) {
+      headSha = field.slice("HEAD ".length);
     } else if (field.startsWith("branch refs/heads/")) {
       currentBranch = field.slice("branch refs/heads/".length);
+    } else if (field === "bare") {
+      isBare = true;
     } else if (field === "detached") {
       currentDetached = true;
     } else if (field === "prunable" || field.startsWith("prunable ")) {
@@ -672,7 +686,7 @@ function parseWorktreeBranchPaths(stdout: string) {
   }
   flush();
 
-  return { worktreePaths, detachedPaths };
+  return worktrees;
 }
 
 function splitNullSeparatedPaths(input: string, truncated: boolean): string[] {
@@ -2384,6 +2398,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { ...lineResult, stdout: lineResult.stdout.replaceAll("\n", "\0") };
   });
 
+  const listWorktrees: GitVcsDriver.GitVcsDriver["Service"]["listWorktrees"] = Effect.fn(
+    "GitVcsDriver.listWorktrees",
+  )(function* ({ cwd }) {
+    const result = yield* executeWorktreeList("GitVcsDriver.listWorktrees", cwd, [], {
+      maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
+      env: { LANGUAGE: "C" },
+    }).pipe(
+      Effect.catchTags({
+        GitCommandError: (error) =>
+          error.reason === "not_a_repository" || isMissingGitCwdError(error)
+            ? Effect.succeed(null)
+            : Effect.fail(error),
+      }),
+    );
+    return { worktrees: result === null ? [] : parseWorktreeList(result.stdout) };
+  });
+
   const readTrimmed = (file: string) =>
     fileSystem.readFileString(file).pipe(
       Effect.map(trimAsciiWhitespace),
@@ -2422,7 +2453,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (result.exitCode !== 0) return null;
 
-    const { worktreePaths, detachedPaths } = parseWorktreeBranchPaths(result.stdout);
+    const worktreePaths = new Map<string, string>();
+    const detachedPaths: string[] = [];
+    for (const worktree of parseWorktreeList(result.stdout)) {
+      if (worktree.branch !== null) worktreePaths.set(worktree.branch, worktree.path);
+      else if (worktree.isDetached) detachedPaths.push(worktree.path);
+    }
     const busyBranches = yield* Effect.forEach(
       detachedPaths,
       (worktreePath) =>
@@ -13188,6 +13224,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readBranchBase,
     resolveBranchName,
     listRefs,
+    listWorktrees,
     createWorktree: Effect.fnUntraced(function* (input, options) {
       if (input.ahead) return yield* createWorktreeAhead(input, options);
       // Share a successful common-dir lookup across naming, unlock, and invalidation; retry null/errors.

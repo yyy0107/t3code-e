@@ -29,6 +29,7 @@ export const NAVIGATION_TAB_ICONS = {
   pullRequests: PullRequestGlyph.pullRequest,
   issues: "git.issue",
   gitGraph: "arrow.triangle.branch",
+  worktrees: "square.stack.3d.up",
   workflows: "point.3.connected.trianglepath.dotted",
   usage: "chart.bar.xaxis",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;

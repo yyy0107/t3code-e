@@ -1717,6 +1717,14 @@ function ThreadRouteContent(
               }
             : null
         }
+        worktreeContext={
+          props.inspectorPresentation || !selectedThreadProject
+            ? null
+            : {
+                project: selectedThreadProject,
+                worktreePath: selectedThreadWorktreePath,
+              }
+        }
         activePendingApproval={requests.activePendingApproval}
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}

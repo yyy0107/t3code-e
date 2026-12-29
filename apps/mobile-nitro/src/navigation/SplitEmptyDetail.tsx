@@ -16,7 +16,13 @@ import { useTheme } from "../ui/theme.ts";
 import { openNewChatWithDraft } from "./rootNavigation.ts";
 import { useOptionalSplitView } from "./splitView.ts";
 
-export type SplitEmptyDetailKind = "chats" | "forge" | "issues" | "gitGraph" | "settings";
+export type SplitEmptyDetailKind =
+  | "chats"
+  | "forge"
+  | "issues"
+  | "gitGraph"
+  | "worktrees"
+  | "settings";
 
 /**
  * Empty detail column shown beside a split sidebar when no item is selected, matching
@@ -87,7 +93,9 @@ function ForgeEmptyDetail() {
   );
 }
 
-function SimpleEmptyDetail(props: { readonly kind: "issues" | "gitGraph" | "settings" }) {
+function SimpleEmptyDetail(props: {
+  readonly kind: "issues" | "gitGraph" | "worktrees" | "settings";
+}) {
   const m = useMessages();
   if (props.kind === "settings") {
     return (
@@ -106,6 +114,16 @@ function SimpleEmptyDetail(props: { readonly kind: "issues" | "gitGraph" | "sett
         icon="sidebar.left"
         title={m(msg("Select a commit"))}
         detail={m(msg("Choose a commit or uncommitted changes from the sidebar to inspect it."))}
+      />
+    );
+  }
+  if (props.kind === "worktrees") {
+    return (
+      <EmptyDetailFrame
+        headerTitle={m(msg("Worktrees"))}
+        icon="sidebar.left"
+        title={m(msg("Select a thread"))}
+        detail={m(msg("Choose a thread from a worktree to open it or start a new one."))}
       />
     );
   }

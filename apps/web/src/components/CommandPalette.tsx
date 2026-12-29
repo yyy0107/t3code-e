@@ -86,6 +86,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  GitForkIcon,
   GitGraphIcon,
   MessageSquareDashedIcon,
   LinkIcon,
@@ -2132,6 +2133,18 @@ function OpenCommandPaletteDialog(props: {
             }
           : {},
       });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:worktrees",
+    searchTerms: ["git", "worktree", "worktrees", "branches", "agents", "checkouts"],
+    title: gt`Open Worktrees`,
+    icon: <GitForkIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "worktrees.open",
+    run: async () => {
+      await navigate({ to: "/worktrees" });
     },
   });
 

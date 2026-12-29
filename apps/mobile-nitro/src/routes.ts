@@ -252,6 +252,13 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly confirmAction: DefaultBranchConfirmableAction;
   };
+  /** Sibling worktree quick-switcher sheet opened from a thread's worktree context pill. */
+  WorktreeQuickSwitcher: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+    readonly worktreePath: string | null;
+  };
   /** Git Graph commit detail: full message, refs, linked threads, actions, and changed files. */
   GitGraphCommitDetail: {
     readonly environmentId: EnvironmentId;
@@ -488,6 +495,7 @@ export type SettingsRoutes = {
   OverflowIssues: undefined;
   OverflowUsage: undefined;
   OverflowGitGraph: undefined;
+  OverflowWorktrees: undefined;
 };
 
 export type UsageRoutes = {
@@ -501,12 +509,13 @@ export type UsageRoutes = {
   Wrapped: undefined;
 };
 
-/** The Chats, PRs, Issues, and Git Graph tabs' stacks: their root screen, then the details they push. */
+/** The Chats, PRs, Issues, Git Graph, and Worktrees tabs' stacks: their root screen, then the details they push. */
 export type TabStackRoutes = {
   Chats: undefined;
   PullRequestList: undefined;
   IssueList: undefined;
   GitGraphList: undefined;
+  Worktrees: undefined;
 } & DetailRoutes;
 
 export type TabRoutes = {
@@ -515,5 +524,6 @@ export type TabRoutes = {
   IssuesTab: undefined;
   UsageTab: undefined;
   GitGraphTab: undefined;
+  WorktreesTab: undefined;
   SettingsTab: undefined;
 };

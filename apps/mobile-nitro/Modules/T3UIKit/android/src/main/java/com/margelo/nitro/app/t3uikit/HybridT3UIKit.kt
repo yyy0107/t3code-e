@@ -1409,6 +1409,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_I -> "toggleInspector"
           KeyEvent.KEYCODE_G -> "gitGraph.open"
+          KeyEvent.KEYCODE_W -> "worktrees.open"
           else -> null
         }
       }

@@ -2419,6 +2419,16 @@ it.effect("lists only current working tree roots of the requested repository", (
       const driver = yield* makeGitVcsDriverCore().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
+      const { worktrees } = yield* driver.listWorktrees({ cwd: checkout });
+      assert.deepEqual(worktrees[0], {
+        path: bare,
+        branch: null,
+        headSha: "",
+        isMain: true,
+        isBare: true,
+        isDetached: false,
+      });
+      assert.isFalse(worktrees.some((worktree) => worktree.path === prunable));
       assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout]);
       probed.length = 0;
       assert.deepEqual(
@@ -2443,9 +2453,24 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(
       const driver = yield* GitVcsDriver.GitVcsDriver;
       const path = yield* Path.Path;
       const cwd = yield* makeTmpDir();
-      yield* initRepoWithCommit(cwd);
+      assert.deepEqual(yield* driver.listWorktrees({ cwd }), { worktrees: [] });
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
       const linked = path.join(yield* makeTmpDir(), "linked\ncheckout");
       yield* git(cwd, ["worktree", "add", "--detach", linked]);
+      const headSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+      assert.deepEqual(yield* driver.listWorktrees({ cwd: linked }), {
+        worktrees: [
+          {
+            path: cwd,
+            branch: initialBranch,
+            headSha,
+            isMain: true,
+            isBare: false,
+            isDetached: false,
+          },
+          { path: linked, branch: null, headSha, isMain: false, isBare: false, isDetached: true },
+        ],
+      });
       assert.deepEqual(yield* driver.listWorktreePaths(cwd), [cwd, linked]);
       assert.strictEqual(yield* driver.findWorktreePath(cwd, linked), linked);
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2504,6 +2529,8 @@ it.effect("reads worktrees from git that rejects worktree list -z", () =>
       const listedPath = refs.refs.find((ref) => ref.name === "feature/old-git")?.worktreePath;
       assert.equal(listedPath && NodeFS.realpathSync.native(listedPath), worktreePath);
 
+      const { worktrees } = yield* driver.listWorktrees({ cwd });
+      assert.equal(worktrees[1]?.branch, "feature/old-git");
       const paths = yield* driver.listWorktreePaths(cwd);
       assert.include(
         paths.map((listed) => NodeFS.realpathSync.native(listed)),

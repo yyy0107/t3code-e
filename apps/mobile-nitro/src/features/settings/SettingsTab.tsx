@@ -16,6 +16,7 @@ import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
 import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
+import { WorktreesScreen } from "../worktrees/WorktreesScreen.tsx";
 import {
   AboutScreen,
   ClientStorageScreen,
@@ -559,6 +560,12 @@ export function SettingsTab() {
         component={GitGraphScreen}
         getId={() => "OverflowGitGraph"}
         options={{ title: m(msg("Git graph")) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowWorktrees"
+        component={WorktreesScreen}
+        getId={() => "OverflowWorktrees"}
+        options={{ title: m(msg("Worktrees")) }}
       />
       <SettingsStack.Screen
         name="UsageAccount"

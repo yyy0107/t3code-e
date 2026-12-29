@@ -148,6 +148,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
   gitGraph: "point.topleft.down.curvedto.point.bottomright.up",
+  worktrees: "square.on.square",
   wrapped: "star",
   archive: "archivebox",
   triage: "stethoscope",
@@ -537,6 +538,13 @@ function OpenCommandPaletteContent() {
         title: m(msg("Git graph")),
         searchTerms: ["git", "graph", "commits", "branches", "history", "log"],
         run: () => openAppLink({ kind: "git-graph" }),
+      },
+      {
+        key: "worktrees",
+        kind: "action",
+        title: m(msg("Worktrees")),
+        searchTerms: ["worktree", "worktrees", "checkouts", "branches", "agents", "overview"],
+        run: () => openAppLink({ kind: "worktrees" }),
       },
       {
         key: "archive",

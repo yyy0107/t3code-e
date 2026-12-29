@@ -11,6 +11,7 @@ export type AppLink =
   | { readonly kind: "chats" }
   | { readonly kind: "usage" }
   | { readonly kind: "git-graph" }
+  | { readonly kind: "worktrees" }
   | { readonly kind: "wrapped" }
   | { readonly kind: "workflows" }
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
@@ -155,6 +156,7 @@ export type SettingsLinkScreen =
         | "OverflowIssues"
         | "OverflowUsage"
         | "OverflowGitGraph"
+        | "OverflowWorktrees"
       >;
     };
 
@@ -264,6 +266,8 @@ export function parseAppLink(href: string): AppLink | null {
     }
     case "git-graph":
       return segments.length === 1 ? { kind: "git-graph" } : null;
+    case "worktrees":
+      return segments.length === 1 ? { kind: "worktrees" } : null;
     case "wrapped":
       return segments.length === 1 ? { kind: "wrapped" } : null;
     case "workflows": {

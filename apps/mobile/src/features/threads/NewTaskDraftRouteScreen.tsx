@@ -139,7 +139,11 @@ export function NewTaskDraftRouteScreen({ route }: StaticScreenProps<NewTaskDraf
   }
   const checkoutProject = project ?? resolvedProject;
   const workspaceRoot = project?.workspaceRoot;
-  const needsPreparation = Boolean(initialProjectRef.branch && !draftId);
+  // Opening a draft from an existing worktree/checkout must bind that checkout directly
+  // without running branch preparation (which could switch the primary checkout's branch).
+  const needsPreparation = Boolean(
+    initialProjectRef.branch && !draftId && params.existingCheckout !== true,
+  );
   const waitingForProject =
     !project &&
     (catalogState.isLoadingConnections ||

@@ -55,12 +55,15 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { WorktreeQuickSwitcher } from "./WorktreeQuickSwitcher";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
+  activeThreadBranch?: string | null | undefined;
+  activeThreadWorktreePath?: string | null | undefined;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
@@ -93,6 +96,8 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
+  activeThreadBranch,
+  activeThreadWorktreePath,
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
@@ -188,7 +193,14 @@ export const ChatHeader = memo(function ChatHeader({
       document.fonts.removeEventListener("loadingdone", measure);
       stopObserving();
     };
-  }, [activeProjectName, activeThreadTitle, originTitle, interfaceFont, isRenamingTitle]);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures
+    activeProjectName,
+    activeThreadTitle,
+    originTitle,
+    interfaceFont,
+    isRenamingTitle,
+  ]);
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
   const startRename = () => {
@@ -489,6 +501,17 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {activeProject !== null &&
+      (Boolean(activeThreadWorktreePath?.trim()) || Boolean(activeThreadBranch?.trim())) ? (
+        <WorktreeQuickSwitcher
+          activeProject={activeProject}
+          activeProjectName={activeProjectName ?? activeProject.title}
+          activeThreadId={activeThreadId}
+          activeThreadBranch={activeThreadBranch ?? null}
+          activeThreadWorktreePath={activeThreadWorktreePath ?? null}
+          canStartThread={onNewThreadInProject !== undefined}
+        />
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

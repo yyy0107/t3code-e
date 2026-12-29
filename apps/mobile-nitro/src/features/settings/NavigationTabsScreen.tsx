@@ -28,6 +28,7 @@ export const NAVIGATION_TAB_ICONS: Readonly<Record<NavigationTab, string>> = {
   usage: "chart.bar.xaxis",
   issues: "smallcircle.filled.circle",
   gitGraph: "point.topleft.down.curvedto.point.bottomright.up",
+  worktrees: "square.on.square",
 };
 
 function IconActionButton(props: {

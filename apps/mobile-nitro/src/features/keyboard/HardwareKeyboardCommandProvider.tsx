@@ -87,6 +87,7 @@ export function HardwareKeyboardCommandProvider() {
     commands.add("commandPalette");
     commands.add("newTask");
     commands.add("gitGraph.open");
+    commands.add("worktrees.open");
     if (
       activeRoute.name !== "Chats" &&
       activeRoute.name !== "OverflowChats" &&
@@ -145,6 +146,11 @@ export function HardwareKeyboardCommandProvider() {
 
       if (command === "gitGraph.open") {
         openAppLink({ kind: "git-graph" });
+        return;
+      }
+
+      if (command === "worktrees.open") {
+        openAppLink({ kind: "worktrees" });
         return;
       }
 

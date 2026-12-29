@@ -43,7 +43,10 @@ import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -180,6 +183,11 @@ import { editPendingThreadMessage } from "../../state/edit-pending-thread-messag
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
+import {
+  shouldShowThreadWorktreeContextBar,
+  THREAD_WORKTREE_CONTEXT_BAR_HEIGHT,
+  ThreadWorktreeContextBar,
+} from "../worktrees/ThreadWorktreeContextBar";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
@@ -288,6 +296,10 @@ export interface ThreadDetailScreenProps {
     readonly interactionLocked: boolean;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
+  readonly worktreeContext?: {
+    readonly project: EnvironmentProject;
+    readonly worktreePath: string | null;
+  } | null;
   readonly canOperateThread: boolean;
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
@@ -1826,6 +1838,18 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const showWorktreeContextBar =
+    !props.draftMode &&
+    showContent &&
+    props.worktreeContext != null &&
+    shouldShowThreadWorktreeContextBar({
+      project: props.worktreeContext.project,
+      thread: props.selectedThread,
+      worktreePath: props.worktreeContext.worktreePath,
+    });
+  const feedTopInsetExtra =
+    Platform.OS === "ios" && showWorktreeContextBar ? THREAD_WORKTREE_CONTEXT_BAR_HEIGHT : 0;
+
   const feedProps = {
     toolCallVisibility,
     foldBackgroundUpdates,
@@ -1884,6 +1908,7 @@ function ThreadDetailBody(
       ? 0
       : estimatedOverlayHeight +
         (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP),
+    topInsetExtra: feedTopInsetExtra,
     contentMaxWidth,
     historyControls: props.historyControls,
     contentSideInsets: deriveContentSideInsets(nativeMetrics),
@@ -1916,51 +1941,69 @@ function ThreadDetailBody(
           draftViewportHeight,
         )
       ) : showContent ? (
-        <View
-          style={{ flex: 1 }}
-          onTouchStart={handleFeedTouchStart}
-          onTouchMove={handleFeedTouchMove}
-          onTouchEnd={handleFeedTouchEnd}
-          onTouchCancel={handleFeedTouchCancel}
-        >
+        <>
+          {Platform.OS === "android" && showWorktreeContextBar && props.worktreeContext ? (
+            <ThreadWorktreeContextBar
+              project={props.worktreeContext.project}
+              thread={props.selectedThread}
+              worktreePath={props.worktreeContext.worktreePath}
+            />
+          ) : null}
           <View
-            pointerEvents="none"
-            className={
-              Platform.OS === "android"
-                ? "absolute inset-0 bg-thread-canvas"
-                : "absolute inset-0 bg-screen"
-            }
-          />
-          <RenderErrorBoundary
-            key={selectedThreadKey}
-            resetKeys={[props.threadCwd]}
-            renderFallback={(fallback) => (
-              <RenderFailureView
-                {...fallback}
-                title={gt`The conversation couldn't be displayed`}
-                bottomInset={estimatedOverlayHeight}
-              />
-            )}
+            style={{ flex: 1 }}
+            onTouchStart={handleFeedTouchStart}
+            onTouchMove={handleFeedTouchMove}
+            onTouchEnd={handleFeedTouchEnd}
+            onTouchCancel={handleFeedTouchCancel}
           >
-            <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
-              <ColumnWidth width={columnWidth}>
-                <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
-                    <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                  ) : (
-                    <ThreadTimelineFeed
-                      {...feedProps}
-                      pendingCreationMessage={props.pendingCreationMessage ?? null}
-                    />
-                  )}
-                </McpServerIconsProvider>
-              </ColumnWidth>
-            </WorkspaceMutationIdProvider>
-          </RenderErrorBoundary>
-        </View>
+            <View
+              pointerEvents="none"
+              className={
+                Platform.OS === "android"
+                  ? "absolute inset-0 bg-thread-canvas"
+                  : "absolute inset-0 bg-screen"
+              }
+            />
+            <RenderErrorBoundary
+              key={selectedThreadKey}
+              resetKeys={[props.threadCwd]}
+              renderFallback={(fallback) => (
+                <RenderFailureView
+                  {...fallback}
+                  title={gt`The conversation couldn't be displayed`}
+                  bottomInset={estimatedOverlayHeight}
+                />
+              )}
+            >
+              <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
+                <ColumnWidth width={columnWidth}>
+                  <McpServerIconsProvider environmentId={props.environmentId}>
+                    {props.selectedThreadFeed !== undefined ? (
+                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                    ) : (
+                      <ThreadTimelineFeed
+                        {...feedProps}
+                        pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      />
+                    )}
+                  </McpServerIconsProvider>
+                </ColumnWidth>
+              </WorkspaceMutationIdProvider>
+            </RenderErrorBoundary>
+          </View>
+        </>
       ) : (
         <View className="flex-1" />
       )}
+
+      {Platform.OS === "ios" && showWorktreeContextBar && props.worktreeContext ? (
+        <ThreadWorktreeContextBar
+          project={props.worktreeContext.project}
+          thread={props.selectedThread}
+          worktreePath={props.worktreeContext.worktreePath}
+          topOffset={navigationHeaderHeight}
+        />
+      ) : null}
 
       {showContent ? (
         <ThreadBrowserFloat
@@ -1968,7 +2011,10 @@ function ThreadDetailBody(
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
+          top={
+            navigationHeaderHeight +
+            (showWorktreeContextBar ? THREAD_WORKTREE_CONTEXT_BAR_HEIGHT + 8 : 8)
+          }
           onOpen={openBrowserPreview}
         />
       ) : null}

@@ -61,6 +61,7 @@ import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.ts
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
+import { WorktreeQuickSwitcherSheet } from "../features/worktrees/WorktreeQuickSwitcherSheet.tsx";
 import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
@@ -281,6 +282,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitConfirm"
         component={GitConfirmScreen}
         options={{ title: m(msg("Confirm action")) }}
+      />
+      <DetailStack.Screen
+        name="WorktreeQuickSwitcher"
+        component={WorktreeQuickSwitcherSheet}
+        options={{ title: m(msg("Worktrees")) }}
       />
       <DetailStack.Screen
         name="GitGraphCommitDetail"

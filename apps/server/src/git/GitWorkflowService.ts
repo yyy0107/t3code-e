@@ -15,6 +15,8 @@ import {
   type VcsCreateWorktreeResult,
   type VcsListRefsInput,
   type VcsListRefsResult,
+  type VcsListWorktreesInput,
+  type VcsListWorktreesResult,
   type GitManagerServiceError,
   type GitPreparePullRequestThreadInput,
   type GitPreparePullRequestThreadResult,
@@ -103,6 +105,9 @@ export class GitWorkflowService extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
+    readonly listWorktrees: (
+      input: VcsListWorktreesInput,
+    ) => Effect.Effect<VcsListWorktreesResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
@@ -540,6 +545,13 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           isGitRepository ? git.listRefs(input) : Effect.succeed(nonRepositoryListRefs()),
         ),
       );
+    }),
+    listWorktrees: Effect.fn("GitWorkflowService.listWorktrees")(function* (input) {
+      const isGitRepository = yield* detectGitRepositoryForCommand(
+        "GitWorkflowService.listWorktrees",
+        input.cwd,
+      );
+      return isGitRepository ? yield* git.listWorktrees(input) : { worktrees: [] };
     }),
     createWorktree: Effect.fn("GitWorkflowService.createWorktree")(function (input, options) {
       return ensureGitCommand("GitWorkflowService.createWorktree", input.cwd).pipe(

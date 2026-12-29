@@ -40,7 +40,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   private let composeButton = UIButton(type: .system)
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
   private var itemsByTab: [String: UITabBarItem] = [:]
-  var tabs = ["threads", "pullRequests", "issues", "gitGraph", "usage", "settings"] {
+  var tabs = ["threads", "pullRequests", "issues", "gitGraph", "worktrees", "usage", "settings"] {
     didSet { if tabs != oldValue { updateItems() } }
   }
   var selectedTab = "threads" { didSet { updateSelection() } }
@@ -117,10 +117,11 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
       "threads": "text.bubble", "gitGraph": "arrow.triangle.branch",
+      "worktrees": "square.stack.3d.up",
       "workflows": "point.3.connected.trianglepath.dotted",
       "usage": "chart.bar.xaxis", "settings": "gearshape",
     ]
-    for tab in ["threads", "pullRequests", "issues", "gitGraph", "workflows", "usage", "settings"] {
+    for tab in ["threads", "pullRequests", "issues", "gitGraph", "worktrees", "workflows", "usage", "settings"] {
       let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
       item.accessibilityIdentifier = "workspace-tab-\(tab)"

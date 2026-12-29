@@ -170,6 +170,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "overflow-usage";
     case "OverflowGitGraph":
       return "overflow-gitGraph";
+    case "OverflowWorktrees":
+      return "overflow-worktrees";
     default:
       return null;
   }
@@ -183,6 +185,7 @@ const OVERFLOW_ROUTE: Readonly<
     | "OverflowIssues"
     | "OverflowUsage"
     | "OverflowGitGraph"
+    | "OverflowWorktrees"
   >
 > = {
   threads: "OverflowChats",
@@ -190,6 +193,7 @@ const OVERFLOW_ROUTE: Readonly<
   issues: "OverflowIssues",
   usage: "OverflowUsage",
   gitGraph: "OverflowGitGraph",
+  worktrees: "OverflowWorktrees",
 };
 
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */

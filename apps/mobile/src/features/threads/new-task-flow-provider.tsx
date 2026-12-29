@@ -876,11 +876,15 @@ export function NewTaskFlowProvider(
           ? { pullRequestReference: workspaceSelection.pullRequestReference }
           : {}),
         // Queued local tasks use drain-time checkout; snapshot branches only for immediate sends or explicit choices.
-        branch: resolveProjectThreadCreationBranch({
-          workspaceMode: mode,
-          selectedBranch: workspaceSelection?.branch ?? null,
-          currentCheckoutBranch: options?.currentCheckoutBranch ?? null,
-        }),
+        // When targeting an existing worktree, preserve null for detached HEAD instead of substituting the primary checkout's branch.
+        branch:
+          mode !== "worktree" && workspaceSelection?.worktreePath != null
+            ? (workspaceSelection.branch ?? null)
+            : resolveProjectThreadCreationBranch({
+                workspaceMode: mode,
+                selectedBranch: workspaceSelection?.branch ?? null,
+                currentCheckoutBranch: options?.currentCheckoutBranch ?? null,
+              }),
         worktreePath: mode === "worktree" ? null : (workspaceSelection?.worktreePath ?? null),
         ...((workspaceSelection?.startFromOrigin ?? startFromOrigin)
           ? { startFromOrigin: true }

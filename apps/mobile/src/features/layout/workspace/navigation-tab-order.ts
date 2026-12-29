@@ -5,6 +5,7 @@ export const NAVIGATION_TAB_ORDER = [
   "pullRequests",
   "issues",
   "gitGraph",
+  "worktrees",
   "usage",
 ] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
@@ -52,6 +53,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   gitGraph: msg({ context: "navigation tab, git commit graph" })`Git graph`,
+  worktrees: msg({ context: "navigation tab, active git worktrees and agents" })`Worktrees`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };

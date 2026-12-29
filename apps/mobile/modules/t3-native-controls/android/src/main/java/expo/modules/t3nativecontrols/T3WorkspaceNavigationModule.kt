@@ -137,7 +137,7 @@ class T3WorkspaceNavigationView(
   private val onTabSelected by EventDispatcher()
   private val onNewThread by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
-  var tabs by mutableStateOf(listOf("threads", "pullRequests", "issues", "gitGraph", "usage", "settings"))
+  var tabs by mutableStateOf(listOf("threads", "pullRequests", "issues", "gitGraph", "worktrees", "usage", "settings"))
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
@@ -436,6 +436,7 @@ class T3WorkspaceNavigationView(
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
     "gitGraph" -> "Git graph"
+    "worktrees" -> "Worktrees"
     "workflows" -> "Workflows"
     "usage" -> "Usage"
     else -> "Settings"
@@ -451,6 +452,7 @@ class T3WorkspaceNavigationView(
       "pullRequests" -> R.drawable.t3_pull_requests
       "issues" -> R.drawable.t3_issues
       "gitGraph" -> R.drawable.t3_git_graph
+      "worktrees" -> R.drawable.t3_worktrees
       "workflows" -> R.drawable.t3_workflows
       "usage" -> R.drawable.t3_usage
       else -> R.drawable.t3_settings

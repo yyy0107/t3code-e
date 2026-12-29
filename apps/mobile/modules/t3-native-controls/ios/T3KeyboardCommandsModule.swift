@@ -63,6 +63,7 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("project.switchBack", input: "y", modifiers: [.command, .shift], action: #selector(switchProject), title: "Switch back to previous project"),
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
       enabledCommand("gitGraph.open", input: "g", modifiers: [.command, .alternate], action: #selector(openGitGraph), title: "Git Graph"),
+      enabledCommand("worktrees.open", input: "w", modifiers: [.command, .alternate], action: #selector(openWorktrees), title: "Worktrees"),
     ].compactMap { $0 }
     if isPad {
       commands += (1...9).compactMap { index in
@@ -182,6 +183,7 @@ public final class T3KeyboardCommandsView: ExpoView {
 
   @objc private func cycleHost() { emit("cycleHost") }
   @objc private func openGitGraph() { emit("gitGraph.open") }
+  @objc private func openWorktrees() { emit("worktrees.open") }
 
   private func jumpModifierChanged(_ held: Bool) {
     if held, !enabledCommands.contains("thread.jump.1") { return }

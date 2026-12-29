@@ -128,6 +128,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   sidebarAttention: "bell.badge",
   environments: "desktopcomputer",
   gitGraph: "arrow.triangle.branch",
+  worktrees: "square.stack.3d.up",
   usage: "chart.bar.xaxis",
   wrapped: "star",
   archive: "archivebox",
@@ -438,6 +439,13 @@ export function CommandPalette(props: {
         title: gt`Git graph`,
         searchTerms: ["git", "graph", "commits", "branches", "history", "log"],
         run: () => selectTab("gitGraph"),
+      },
+      {
+        key: "worktrees",
+        kind: "action",
+        title: gt`Open Worktrees`,
+        searchTerms: ["worktrees", "worktree", "checkouts", "branches", "agents", "parallel"],
+        run: () => selectTab("worktrees"),
       },
       {
         key: "usage",

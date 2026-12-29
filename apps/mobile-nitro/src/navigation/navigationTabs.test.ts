@@ -12,7 +12,7 @@ import {
 } from "./navigationTabs.ts";
 
 describe("navigationTabs", () => {
-  it("defaults to Chats, PRs, Usage in the bar and Issues + Git graph in Settings overflow", () => {
+  it("defaults to Chats, PRs, Usage in the bar and Issues, Git graph + Worktrees in Settings overflow", () => {
     expect(resolveNavigationTabOrder(undefined)).toEqual(NAVIGATION_TAB_ORDER);
     expect(visibleNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
       "threads",
@@ -22,6 +22,7 @@ describe("navigationTabs", () => {
     expect(overflowNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
       "issues",
       "gitGraph",
+      "worktrees",
     ]);
   });
 
@@ -32,6 +33,7 @@ describe("navigationTabs", () => {
       "pullRequests",
       "usage",
       "gitGraph",
+      "worktrees",
     ]);
   });
 
@@ -43,13 +45,14 @@ describe("navigationTabs", () => {
       "pullRequests",
       "issues",
       "gitGraph",
+      "worktrees",
     ]);
     expect(visibleNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([
       "threads",
       "pullRequests",
       "issues",
     ]);
-    expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual(["gitGraph"]);
+    expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual(["gitGraph", "worktrees"]);
     expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
   });
 });

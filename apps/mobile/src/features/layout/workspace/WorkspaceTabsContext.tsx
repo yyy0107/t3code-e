@@ -88,6 +88,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     workflows: 0,
     usage: 0,
     gitGraph: 0,
+    worktrees: 0,
     settings: 0,
   };
   return {

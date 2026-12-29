@@ -108,6 +108,8 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  beginNewChatInWorktree,
+  leaveNewChatProject,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
@@ -320,4 +322,44 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("attaches to an existing worktree without creating a new one and clears worktreePath on mode/project change", async () => {
+  const env = EnvironmentId.make("env");
+  const proj = ProjectId.make("project");
+  beginNewChatInWorktree({
+    environmentId: env,
+    projectId: proj,
+    branch: "feat/existing",
+    worktreePath: "/projects/repo/.worktrees/feat-existing",
+  });
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    workspaceMode: "local",
+    branch: "feat/existing",
+    worktreePath: "/projects/repo/.worktrees/feat-existing",
+  });
+
+  // Changing workspaceMode clears worktreePath so switching to a new worktree doesn't carry the old path.
+  updateNewChat({ workspaceMode: "worktree" });
+  expect(appAtomRegistry.get(newChatDraftAtom)?.worktreePath).toBeUndefined();
+
+  // Changing or leaving project clears worktreePath as well.
+  beginNewChatInWorktree({
+    environmentId: env,
+    projectId: proj,
+    branch: "feat/existing",
+    worktreePath: "/projects/repo/.worktrees/feat-existing",
+  });
+  selectNewChatProject(env, ProjectId.make("other-project"));
+  expect(appAtomRegistry.get(newChatDraftAtom)?.worktreePath).toBeUndefined();
+
+  beginNewChatInWorktree({
+    environmentId: env,
+    projectId: proj,
+    branch: "feat/existing",
+    worktreePath: "/projects/repo/.worktrees/feat-existing",
+  });
+  leaveNewChatProject(env, proj);
+  expect(appAtomRegistry.get(newChatDraftAtom)?.worktreePath).toBeUndefined();
 });

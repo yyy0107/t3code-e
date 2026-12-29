@@ -39,6 +39,7 @@ import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
+import { WorktreesScreen } from "./features/worktrees/WorktreesScreen.tsx";
 import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
@@ -184,12 +185,32 @@ function GitGraphTab() {
   );
 }
 
+function WorktreesTabNavigator() {
+  const m = useMessages();
+  return (
+    <TabStack.Navigator
+      tabName="WorktreesTab"
+      initialRouteName="Worktrees"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="worktrees" />}
+    >
+      <TabStack.Screen
+        name="Worktrees"
+        component={WorktreesScreen}
+        options={{ title: m(msg("Worktrees")) }}
+      />
+      {detailScreens(m)}
+    </TabStack.Navigator>
+  );
+}
+
 const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   threads: "Chats",
   pullRequests: "PullRequests",
   issues: "IssuesTab",
   usage: "UsageTab",
   gitGraph: "GitGraphTab",
+  worktrees: "WorktreesTab",
 };
 
 export function App() {
@@ -411,6 +432,25 @@ function TabsScreen() {
                     title: m(NAVIGATION_TAB_LABELS.gitGraph),
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "point.topleft.down.curvedto.point.bottomright.up" },
+                      android: pierreBranchIcon,
+                    }),
+                    tabBarSelectedIcon: Platform.select({
+                      ios: undefined,
+                      android: pierreBranchIcon,
+                    }),
+                  }}
+                />
+              );
+            case "worktrees":
+              return (
+                <Tabs.Screen
+                  key="WorktreesTab"
+                  name="WorktreesTab"
+                  component={WorktreesTabNavigator}
+                  options={{
+                    title: m(NAVIGATION_TAB_LABELS.worktrees),
+                    tabBarIcon: Platform.select({
+                      ios: { sfSymbol: "square.on.square" },
                       android: pierreBranchIcon,
                     }),
                     tabBarSelectedIcon: Platform.select({

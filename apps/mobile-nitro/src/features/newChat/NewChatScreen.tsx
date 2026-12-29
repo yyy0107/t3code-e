@@ -189,7 +189,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const shownPhase = useAtomValue(
     environmentId === null ? NO_CONNECTION_PHASE : shownConnectionPhaseAtom(environmentId),
   );
-  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
+  const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation, draft.worktreePath);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
@@ -414,11 +414,26 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     ) : null;
 
   const worktree = workspaceMode === "worktree";
+  const targetedWorktreePath =
+    !worktree && draft.worktreePath !== undefined && draft.worktreePath !== null
+      ? draft.worktreePath
+      : null;
+  const targetedWorktreeName =
+    targetedWorktreePath === null
+      ? null
+      : (targetedWorktreePath
+          .replace(/[\\/]+$/, "")
+          .split(/[\\/]/)
+          .at(-1) ?? targetedWorktreePath);
   const pullRequest =
     worktree && draft.pullRequestReference
       ? sourceControlClients.parseChangeRequestUrl(draft.pullRequestReference)
       : null;
-  const shownBranch = worktree ? baseBranch : currentBranch;
+  const shownBranch = worktree
+    ? baseBranch
+    : targetedWorktreePath !== null
+      ? (draft.baseBranch ?? currentBranch)
+      : currentBranch;
   const branchLabel =
     pullRequest !== null
       ? m(
@@ -487,8 +502,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const workspaceControls = (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 2 }}>
       <InlineControl
-        icon={<WorkspaceIcon worktree={worktree} />}
-        label={worktree ? m(msg("New worktree")) : m(msg("Current checkout"))}
+        icon={<WorkspaceIcon worktree={worktree || targetedWorktreePath !== null} />}
+        label={
+          worktree
+            ? m(msg("New worktree"))
+            : targetedWorktreeName !== null
+              ? targetedWorktreeName
+              : m(msg("Current checkout"))
+        }
         {...(context.canWorktree
           ? {
               onPress: () => updateNewChat({ workspaceMode: worktree ? "local" : "worktree" }),
@@ -522,8 +543,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <InlineControl
           icon="arrow.triangle.branch"
           label={branchLabel}
-          {...(gitRepo ? { onPress: () => openPicker("NewChatBranch") } : {})}
-          chevron
+          {...(gitRepo && targetedWorktreePath === null
+            ? { onPress: () => openPicker("NewChatBranch"), chevron: true }
+            : {})}
         />
       )}
     </View>

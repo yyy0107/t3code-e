@@ -84,6 +84,8 @@ export type NewChatDraft = {
   readonly projectId: ProjectId | null;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
+  /** Existing linked worktree path to attach the new thread to without creating a new worktree. */
+  readonly worktreePath?: string | null;
   /** The new worktree's base branch; null takes the checkout's current branch. */
   readonly baseBranch: string | null;
   /** null follows the project's `newWorktreesStartFromOrigin`. */
@@ -109,14 +111,20 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
-  updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+  updateNewChat({
+    environmentId,
+    projectId,
+    baseBranch: null,
+    repositories: null,
+    worktreePath: null,
+  });
 }
 
 /** Clears a removed project from the draft, unless the draft has since moved to another one. */
 export function leaveNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft?.environmentId !== environmentId || draft.projectId !== projectId) return;
-  updateNewChat({ projectId: null, baseBranch: null, repositories: null });
+  updateNewChat({ projectId: null, baseBranch: null, repositories: null, worktreePath: null });
 }
 
 export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
@@ -266,8 +274,9 @@ export async function moveUnsentNewChats(
   const unsent = readUnsent();
   Atom.batch(() => {
     for (const { key, newChat, picks } of unsent) {
+      const { worktreePath: _droppedWorktreePath, ...newChatRest } = newChat;
       const moved = {
-        ...newChat,
+        ...newChatRest,
         ...to,
         // Another machine may lack the branch.
         baseBranch: sameMachine ? newChat.baseBranch : null,
@@ -353,18 +362,51 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
   });
 }
 
+/** Opens a draft attached to an existing worktree (or main project checkout) without creating a new one. */
+export function beginNewChatInWorktree(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+}): NewChatDraft {
+  const trimmedPath = input.worktreePath?.trim() ?? "";
+  const draft: NewChatDraft = {
+    ...freshDraft(),
+    environmentId: input.environmentId,
+    projectId: input.projectId,
+    workspaceMode: "local",
+    baseBranch: input.branch,
+    ...(trimmedPath.length > 0 ? { worktreePath: trimmedPath } : {}),
+  };
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
+}
+
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
-  // A pull request belongs to the project it was opened on.
+  const { pullRequestReference, worktreePath, ...rest } = current;
+  // A pull request or existing worktree target belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
+  const keepsWorktree =
+    sameProject &&
+    (patch.workspaceMode === undefined || patch.workspaceMode === current.workspaceMode);
+  const nextWorktreePath =
+    patch.worktreePath !== undefined
+      ? patch.worktreePath
+      : keepsWorktree
+        ? worktreePath
+        : undefined;
+  const { worktreePath: _patchWorktreePath, ...restPatch } = patch;
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
-    ...patch,
+    ...restPatch,
+    ...(nextWorktreePath !== undefined && nextWorktreePath !== null
+      ? { worktreePath: nextWorktreePath }
+      : {}),
   });
 }
 
@@ -507,13 +549,27 @@ export async function startNewChat(input: {
     managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
       ? settings.runtimeMode
       : defaultNewThreadRuntimeMode(config, project);
+  const existingWorktreePath =
+    draft.worktreePath !== undefined &&
+    draft.worktreePath !== null &&
+    draft.worktreePath.trim().length > 0
+      ? draft.worktreePath.trim()
+      : null;
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ??
-      appAtomRegistry.get(defaultWorkspaceModeAtom(environmentId)(project.id)))
-    : "local";
+  const workspaceMode =
+    existingWorktreePath !== null
+      ? "local"
+      : canWorktree
+        ? (draft.workspaceMode ??
+          appAtomRegistry.get(defaultWorkspaceModeAtom(environmentId)(project.id)))
+        : "local";
+  // When targeting an existing worktree, preserve null for detached HEAD instead of substituting the primary checkout's branch.
   const branch =
-    workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
+    existingWorktreePath !== null
+      ? draft.baseBranch
+      : workspaceMode === "worktree"
+        ? (draft.baseBranch ?? input.currentBranch)
+        : input.currentBranch;
   const startFromOrigin =
     input.isGitRepo !== false &&
     (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
@@ -546,6 +602,7 @@ export async function startNewChat(input: {
     projectTitle: project.title,
     projectCwd: project.workspaceRoot,
     workspaceMode,
+    ...(existingWorktreePath !== null ? { worktreePath: existingWorktreePath } : {}),
     branch,
     startFromOrigin,
     ...(workspaceMode === "worktree" && draft.repositories !== null

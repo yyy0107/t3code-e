@@ -1,6 +1,12 @@
 import { msg } from "gt-i18n";
 
-export const OPTIONAL_NAVIGATION_ENTRIES = ["pullRequests", "issues", "usage", "gitGraph"] as const;
+export const OPTIONAL_NAVIGATION_ENTRIES = [
+  "pullRequests",
+  "issues",
+  "usage",
+  "gitGraph",
+  "worktrees",
+] as const;
 
 export const FORGE_NAVIGATION_ENTRIES = ["pullRequests", "issues", "gitGraph"] as const;
 export type ForgeNavigationEntry = (typeof FORGE_NAVIGATION_ENTRIES)[number];
@@ -10,6 +16,7 @@ export const NAVIGATION_ENTRY_LABELS = {
   issues: msg({ context: "sidebar link to the list of issues" })`Issues`,
   usage: msg("Usage"),
   gitGraph: msg("Git graph"),
+  worktrees: msg("Worktrees"),
 };
 
 export function resolveVisibleForgeNavigationEntries(options: {

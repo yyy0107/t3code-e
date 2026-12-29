@@ -23,6 +23,7 @@ export type HardwareKeyboardCommand =
   | "toggleSidebar"
   | "cycleHost"
   | "gitGraph.open"
+  | "worktrees.open"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

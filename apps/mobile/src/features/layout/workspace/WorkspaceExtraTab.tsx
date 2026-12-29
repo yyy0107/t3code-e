@@ -4,9 +4,10 @@ import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { GitGraphScreen } from "../../git-graph/GitGraphScreen";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
+import { WorktreesScreen } from "../../worktrees/WorktreesScreen";
 
 export function WorkspaceExtraTab(props: {
-  readonly tab: Extract<NavigationTab, "usage" | "workflows" | "gitGraph">;
+  readonly tab: Extract<NavigationTab, "usage" | "workflows" | "gitGraph" | "worktrees">;
   readonly headerTrailing?: ReactNode;
 }) {
   return (
@@ -16,6 +17,8 @@ export function WorkspaceExtraTab(props: {
         <WorkflowsScreen />
       ) : props.tab === "gitGraph" ? (
         <GitGraphScreen headerTrailing={props.headerTrailing} />
+      ) : props.tab === "worktrees" ? (
+        <WorktreesScreen headerTrailing={props.headerTrailing} />
       ) : (
         <UsageRouteScreen workspace headerTrailing={props.headerTrailing} />
       )}

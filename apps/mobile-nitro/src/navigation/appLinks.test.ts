@@ -48,6 +48,8 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
     expect(parseAppLink("t3nitro://git-graph")).toEqual({ kind: "git-graph" });
     expect(parseAppLink("https://app.t3.codes/git-graph")).toEqual({ kind: "git-graph" });
+    expect(parseAppLink("t3nitro://worktrees")).toEqual({ kind: "worktrees" });
+    expect(parseAppLink("https://app.t3.codes/worktrees")).toEqual({ kind: "worktrees" });
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
       kind: "workflow-run",
       environmentId: "env",

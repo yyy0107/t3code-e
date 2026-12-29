@@ -193,11 +193,12 @@ function WorkspaceRootContent() {
           }}
         />
         <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
-          {/* Usage and Git graph draw their own headers, and skip their bodies themselves. */}
+          {/* Usage, Git graph and Worktrees draw their own headers, and skip their bodies themselves. */}
           {headerOnly &&
           (settingsOpen ||
             (state.selectedTab !== "usage" &&
-              state.selectedTab !== "gitGraph")) ? null : settingsOpen ? (
+              state.selectedTab !== "gitGraph" &&
+              state.selectedTab !== "worktrees")) ? null : settingsOpen ? (
             <WorkspaceSettingsList />
           ) : enabled.length === 0 ? (
             <WorkspaceNoTabs />
@@ -211,7 +212,9 @@ function WorkspaceRootContent() {
             <WorkspaceExtraTab
               tab={state.selectedTab}
               headerTrailing={
-                state.selectedTab === "usage" || state.selectedTab === "gitGraph"
+                state.selectedTab === "usage" ||
+                state.selectedTab === "gitGraph" ||
+                state.selectedTab === "worktrees"
                   ? usageComposeButton
                   : undefined
               }
@@ -226,7 +229,11 @@ function WorkspaceRootContent() {
           <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
         ) : (
           <WorkspaceSectionToolbar
-            showCompose={state.selectedTab !== "usage" && state.selectedTab !== "gitGraph"}
+            showCompose={
+              state.selectedTab !== "usage" &&
+              state.selectedTab !== "gitGraph" &&
+              state.selectedTab !== "worktrees"
+            }
           />
         )}
       </View>

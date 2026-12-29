@@ -9,6 +9,7 @@ import {
   ChartNoAxesColumnIcon,
   SettingsIcon,
   GiftIcon,
+  GitForkIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT, useMessages } from "gt-react";
@@ -334,6 +335,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               icon={<ActiveForgeIcon />}
               label={m(NAVIGATION_ENTRY_LABELS[activeForgeEntry])}
               onClick={handleForgeClick}
+            />
+          ) : null}
+          {!hiddenEntries.includes("worktrees") ? (
+            <SidebarUtilityItem
+              icon={<GitForkIcon />}
+              label={m(NAVIGATION_ENTRY_LABELS.worktrees)}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to: "/worktrees" });
+              }}
             />
           ) : null}
           {!hiddenEntries.includes("usage") ? (

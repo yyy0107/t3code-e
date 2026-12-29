@@ -166,6 +166,7 @@ import {
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
+import { ThreadWorktreeContextPill } from "../worktrees/ThreadWorktreeContextPill.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
 import { ThreadFilesInspectorPane } from "../files/FilesScreen.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
@@ -764,6 +765,26 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     (config) => config?.availableEditors.includes("devin") === true,
   );
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const scratchWorkspaceRoot = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.scratchWorkspaceRoot,
+  );
+  const resolvedWorktreePath = worktreePath ?? shell?.worktreePath ?? null;
+  const resolvedBranch = shell?.branch ?? thread?.projection.thread.branch ?? null;
+  const showWorktreeContextPill =
+    project !== null &&
+    project.isScratch !== true &&
+    !isScratchProject(project, scratchWorkspaceRoot) &&
+    (resolvedWorktreePath !== null || resolvedBranch !== null);
+  const openWorktreeQuickSwitcher = useCallback(() => {
+    if (project === null) return;
+    navigation.push("WorktreeQuickSwitcher", {
+      environmentId,
+      projectId: project.id,
+      threadId,
+      worktreePath: resolvedWorktreePath,
+    });
+  }, [environmentId, navigation, project, resolvedWorktreePath, threadId]);
   // A thread bound for a worktree opens there or not at all, never in the project's own checkout.
   const requiresWorktreePath = useMemo(
     () =>
@@ -1522,7 +1543,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
         <KeyboardInset
           anchorsToEnd
-          topEdgeFadeHeight={minimalAndroidHeader ? topSafeInset + 24 : 0}
+          topEdgeFadeHeight={
+            minimalAndroidHeader ? topSafeInset + (showWorktreeContextPill ? 56 : 24) : 0
+          }
           layout={{ flex: 1 }}
           style={{ background: theme.screen }}
         >
@@ -1589,6 +1612,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   })}
             />
           )}
+          {!minimalAndroidHeader && showWorktreeContextPill && project !== null ? (
+            <ThreadWorktreeContextPill
+              project={project}
+              threadId={threadId}
+              worktreePath={resolvedWorktreePath}
+              branch={resolvedBranch}
+              minimalAndroidHeader={false}
+              topSafeInset={topSafeInset}
+              contentSidesLeft={contentSides.left}
+              contentSidesRight={contentSides.right}
+              onPress={openWorktreeQuickSwitcher}
+            />
+          ) : null}
           <ThreadTimelinePane
             threadRef={threadRef}
             guestShare={guestShare}
@@ -1604,13 +1640,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             openAgents={openAgents}
             contentSidesLeft={contentSides.left}
             contentSidesRight={contentSides.right}
-            contentTopPadding={minimalAndroidHeader ? topSafeInset + 64 : 8}
+            contentTopPadding={
+              minimalAndroidHeader ? topSafeInset + (showWorktreeContextPill ? 98 : 64) : 8
+            }
           />
           {inspectorPreview === undefined && serverBrowserEnabled ? (
             <ThreadBrowserFloat
               environmentId={environmentId}
               threadId={threadId}
               enabled={serverBrowserEnabled}
+              topOffset={showWorktreeContextPill ? (minimalAndroidHeader ? 88 : 40) : 0}
               onOpen={openBrowserPreview}
             />
           ) : null}
@@ -1748,6 +1787,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 </View>
               ) : null}
             </View>
+            {showWorktreeContextPill && project !== null ? (
+              <ThreadWorktreeContextPill
+                project={project}
+                threadId={threadId}
+                worktreePath={resolvedWorktreePath}
+                branch={resolvedBranch}
+                minimalAndroidHeader
+                topSafeInset={topSafeInset}
+                contentSidesLeft={contentSides.left}
+                contentSidesRight={contentSides.right}
+                onPress={openWorktreeQuickSwitcher}
+              />
+            ) : null}
           </>
         ) : null}
       </View>

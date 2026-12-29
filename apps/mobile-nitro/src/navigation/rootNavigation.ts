@@ -496,6 +496,18 @@ export function openAppLink(link: AppLink): void {
         );
       }
       return;
+    case "worktrees":
+      if (hasTab("WorktreesTab")) {
+        container.navigate("Tabs", { screen: "WorktreesTab" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowWorktrees" },
+          [],
+          (route) => route.name === "OverflowWorktrees",
+        );
+      }
+      return;
     case "workflows":
       if (hasTab("PullRequests")) {
         selectForgeList("workflows");

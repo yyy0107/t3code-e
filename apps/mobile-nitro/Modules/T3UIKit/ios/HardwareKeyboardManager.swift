@@ -66,6 +66,7 @@ public final class T3HardwareKeyboardManager {
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
     add("gitGraph.open", "g", [.command, .alternate], "Git Graph")
+    add("worktrees.open", "w", [.command, .alternate], "Worktrees")
     add("project.switchBack", "y", [.command, .shift], "Switch back to previous project")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
     for index in 1...9 {

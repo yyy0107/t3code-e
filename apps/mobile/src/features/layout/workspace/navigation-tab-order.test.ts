@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { effectiveHiddenNavigationTabs, visibleNavigationTabs } from "./navigation-tab-order";
+import {
+  effectiveHiddenNavigationTabs,
+  overflowNavigationTabs,
+  visibleNavigationTabs,
+} from "./navigation-tab-order";
 
 describe("navigation tab order", () => {
   it("keeps the other shared entry available when its remembered holder is hidden", () => {
@@ -8,22 +12,31 @@ describe("navigation tab order", () => {
       "threads",
       "pullRequests",
     );
-    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "issues", "gitGraph"]);
+    expect(visibleNavigationTabs(undefined, hidden)).toEqual([
+      "threads",
+      "issues",
+      "gitGraph",
+      "worktrees",
+    ]);
     const activeHidden = effectiveHiddenNavigationTabs(["issues"], "issues", "issues");
     expect(visibleNavigationTabs(undefined, activeHidden)).toEqual([
       "threads",
       "pullRequests",
       "gitGraph",
-      "usage",
+      "worktrees",
     ]);
+    expect(overflowNavigationTabs(undefined, activeHidden)).toEqual(["usage"]);
     expect(
       visibleNavigationTabs(
         undefined,
         effectiveHiddenNavigationTabs(["issues", "pullRequests"], "threads", "issues"),
       ),
-    ).toEqual(["threads", "gitGraph", "usage"]);
+    ).toEqual(["threads", "gitGraph", "worktrees", "usage"]);
     expect(
       visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),
-    ).toEqual(["threads", "issues", "gitGraph", "usage"]);
+    ).toEqual(["threads", "issues", "gitGraph", "worktrees"]);
+    expect(
+      overflowNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),
+    ).toEqual(["usage"]);
   });
 });

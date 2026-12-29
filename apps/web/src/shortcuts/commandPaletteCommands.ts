@@ -113,6 +113,12 @@ export function installCommandPaletteCommands(
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
         void router.navigate({ to: "/git-graph" });
       },
+      "worktrees.open": (event) => {
+        consume(event);
+        if (event.repeat) return;
+        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        void router.navigate({ to: "/worktrees" });
+      },
       "usage.open": (event) => {
         consume(event);
         if (event.repeat) return;

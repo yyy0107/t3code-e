@@ -76,6 +76,7 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.newLocal",
   "chat.newWithoutProject",
   "gitGraph.open",
+  "worktrees.open",
   "usage.open",
   "theme.select",
   "themeEditor.toggle",
