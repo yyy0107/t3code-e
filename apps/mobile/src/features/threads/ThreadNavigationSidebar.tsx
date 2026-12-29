@@ -281,11 +281,7 @@ function SidebarChildSearchRow(props: {
   const hintLabel = parentTitle ? `${kindLabel} · ${parentTitle}` : kindLabel;
   const title = thread.title.trim() || kindLabel;
   const activityTimestamp = resolveThreadActivityTimestamp(thread) ?? thread.createdAt;
-  const backgroundClassName = primarySelected
-    ? "bg-thread-selected"
-    : secondarySelected
-      ? "bg-primary/12"
-      : "bg-drawer";
+  const backgroundClassName = primarySelected ? "bg-thread-selected" : "bg-drawer";
 
   return (
     <View style={THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE}>

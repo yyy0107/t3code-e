@@ -372,13 +372,7 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(
   );
   const surfaceClassName = cn(
     sidebarPane ? "rounded-xl android:rounded-[20px]" : "android:rounded-[20px]",
-    isPrimary
-      ? "bg-thread-selected"
-      : isSecondary
-        ? "bg-primary/10"
-        : sidebarPane
-          ? "bg-drawer"
-          : "bg-screen",
+    isPrimary ? "bg-thread-selected" : sidebarPane ? "bg-drawer" : "bg-screen",
   );
 
   const typeIconName: AppSymbolName =
@@ -387,11 +381,9 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(
     ? isReadOnlyProviderSubagent
       ? selectedThreadRowColors.mutedIconTintClassName
       : selectedThreadRowColors.iconTintClassName
-    : isSecondary
-      ? "accent-primary-text"
-      : isReadOnlyProviderSubagent
-        ? tertiaryIconTintClassName
-        : mutedIconTintClassName;
+    : isReadOnlyProviderSubagent
+      ? tertiaryIconTintClassName
+      : mutedIconTintClassName;
   const titleColorClassName = isPrimary
     ? selectedThreadRowColors.foregroundClassName
     : isSecondary
@@ -418,14 +410,6 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(
         highlighted={isPrimary || isSecondary}
         sidebarPane={sidebarPane}
       />
-      {isSecondary ? (
-        <View
-          pointerEvents="none"
-          importantForAccessibility="no-hide-descendants"
-          accessibilityElementsHidden
-          className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-full bg-primary"
-        />
-      ) : null}
       <View
         className={cn(
           "min-h-[38px] flex-row items-center gap-2 py-1.5 android:min-h-[40px]",

@@ -371,11 +371,9 @@ function HomeChildSearchRow(props: {
     : "accent-foreground-tertiary";
   const backgroundClassName = primarySelected
     ? "bg-thread-selected"
-    : secondarySelected
-      ? "bg-primary/12"
-      : sidebarPane
-        ? "bg-drawer"
-        : "bg-screen";
+    : sidebarPane
+      ? "bg-drawer"
+      : "bg-screen";
 
   const content = (
     <View className="gap-1">

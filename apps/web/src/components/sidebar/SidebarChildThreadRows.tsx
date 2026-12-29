@@ -313,7 +313,7 @@ function SidebarChildThreadItemRow(props: {
           highlight === "primary"
             ? "bg-sidebar-row-active font-medium text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
             : highlight === "secondary"
-              ? "bg-sidebar-row-active/60 font-medium text-sidebar-foreground ring-1 ring-inset ring-sidebar-border/70 before:pointer-events-none before:absolute before:inset-y-1 before:start-0 before:w-0.5 before:rounded-full before:bg-primary"
+              ? "font-medium text-sidebar-foreground hover:bg-sidebar-row-hover"
               : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
         )}
       >

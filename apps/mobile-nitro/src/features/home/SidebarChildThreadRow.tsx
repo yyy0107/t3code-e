@@ -4,7 +4,6 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { ThreadListChildRowItem } from "@t3tools/client-runtime/state/thread-list-child-rows";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { memo } from "react";
 import { Platform } from "nitro-ui-core";
@@ -20,7 +19,6 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import { WorkingIndicatorIcon } from "../../ui/WorkingIndicatorIcon.tsx";
 import {
   GROUPED_CARD_INNER_INSET,
-  cardClipStyle,
   cardWrapperLayout,
   hasCardTrailingSeparator,
   themeCardStyles,
@@ -133,13 +131,6 @@ const RAIL_ELBOW_INNER_LAYOUT = {
   borderWidth: RAIL_STROKE,
 };
 
-const SECONDARY_ACCENT_BAR_LAYOUT = {
-  position: "absolute" as const,
-  left: 0,
-  top: 4,
-  bottom: 4,
-  width: 2.5,
-};
 const ICON_SLOT_LAYOUT = {
   width: 16,
   alignItems: "center" as const,
@@ -248,12 +239,6 @@ const CHILD_STATUS_BY_STATUS: Partial<Record<ThreadListStatus, ChildStatusSpec>>
 };
 
 function buildChildThemeStyles(theme: Theme) {
-  const secondaryAlpha = theme.appearance === "dark" ? 0.16 : 0.09;
-  const secondaryTint = themeColorWithAlpha(theme.primary, secondaryAlpha);
-  const screenSecondaryBg = flattenThemeColor(secondaryTint, theme.screen);
-  const cardSecondaryBg = flattenThemeColor(secondaryTint, theme.listCard);
-  const sidebarSecondaryBg = flattenThemeColor(secondaryTint, theme.drawer);
-
   const screenTone: ChildRowTone = {
     foreground: theme.foreground,
     secondary: theme.secondary,
@@ -282,17 +267,8 @@ function buildChildThemeStyles(theme: Theme) {
   return {
     screenBg: { background: theme.screen },
     screenPrimaryBg: { background: theme.splitSelection },
-    screenSecondaryBg: { background: screenSecondaryBg },
     sidebarBg: { background: theme.drawer, cornerRadius: SIDEBAR_CHILD_RADIUS },
     sidebarPrimaryBg: { background: theme.threadSelected, cornerRadius: SIDEBAR_CHILD_RADIUS },
-    sidebarSecondaryBg: { background: sidebarSecondaryBg, cornerRadius: SIDEBAR_CHILD_RADIUS },
-    cardSecondary: {
-      single: { background: cardSecondaryBg, ...cardClipStyle("single") },
-      first: { background: cardSecondaryBg, ...cardClipStyle("first") },
-      middle: { background: cardSecondaryBg, ...cardClipStyle("middle") },
-      last: { background: cardSecondaryBg, ...cardClipStyle("last") },
-    },
-    accentBar: { background: theme.primary, cornerRadius: 1.5 },
     railOpacity: { opacity: theme.appearance === "dark" ? RAIL_OPACITY_DARK : RAIL_OPACITY },
     screenRailColor: theme.foreground,
     sidebarRailColor: theme.drawerForeground,
@@ -463,7 +439,7 @@ function NitroSidebarChildThreadRowView(props: NitroSidebarChildThreadRowProps) 
       : isReadOnlyProvider
         ? tone.tertiary
         : highlight === "secondary"
-          ? theme.primaryText
+          ? tone.foreground
           : tone.muted;
   const iconOpacity = isReadOnlyProvider && highlight !== "primary" ? 0.6 : 1;
   const titleColor =
@@ -483,20 +459,14 @@ function NitroSidebarChildThreadRowView(props: NitroSidebarChildThreadRowProps) 
   const background = sidebarPane
     ? highlight === "primary"
       ? styles.sidebarPrimaryBg
-      : highlight === "secondary"
-        ? styles.sidebarSecondaryBg
-        : styles.sidebarBg
+      : styles.sidebarBg
     : cardPosition !== undefined
       ? highlight === "primary"
         ? cardStyles.selected[cardPosition]
-        : highlight === "secondary"
-          ? styles.cardSecondary[cardPosition]
-          : cardStyles.card[cardPosition]
+        : cardStyles.card[cardPosition]
       : highlight === "primary"
         ? styles.screenPrimaryBg
-        : highlight === "secondary"
-          ? styles.screenSecondaryBg
-          : styles.screenBg;
+        : styles.screenBg;
 
   const menuItems = (): ReadonlyArray<MenuEntry> => {
     const entries: MenuEntry[] = [];
@@ -590,13 +560,6 @@ function NitroSidebarChildThreadRowView(props: NitroSidebarChildThreadRowProps) 
           : {})}
     >
       <Pressable onPress={() => props.onPress(thread)} style={background}>
-        {highlight === "secondary" ? (
-          <View
-            isUserInteractionEnabled={false}
-            layout={SECONDARY_ACCENT_BAR_LAYOUT}
-            style={styles.accentBar}
-          />
-        ) : null}
         <ChildTreeConnector
           isLastInParent={isLastInParent}
           sidebarPane={sidebarPane}
