@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
+import type { SidebarChildThreadKind } from "@t3tools/client-runtime/state/sidebar-child-threads";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -66,7 +67,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
-import { msg, type Msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 import { sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import { memo, type ReactNode, useRef } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -402,6 +403,62 @@ const SLIM_WAKE_LAYOUT = {
   alignItems: "center" as const,
   gap: 4,
 };
+const CHILD_TOGGLE_CARD_SCREEN_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: CARD_CONTAINER_LAYOUT.paddingTop - 4,
+  width: CARD_CONTAINER_LAYOUT.paddingLeft,
+  height: TITLE_LINE_HEIGHT + 8,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const CHILD_TOGGLE_CARD_COMPACT_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: CARD_GROUPED_CONTAINER_LAYOUT.paddingTop - 4,
+  width: 14,
+  height: TITLE_LINE_HEIGHT + 8,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const CHILD_TOGGLE_FOLDER_SIDEBAR_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: SIDEBAR_FOLDER_ROW_LAYOUT.paddingTop - 4,
+  width: 14,
+  height: TITLE_LINE_HEIGHT + 8,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const CHILD_TOGGLE_SLIM_SCREEN_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: 0,
+  bottom: 0,
+  width: SLIM_CONTAINER_LAYOUT.paddingLeft,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const CHILD_TOGGLE_SLIM_COMPACT_LAYOUT = {
+  position: "absolute" as const,
+  left: 0,
+  top: 0,
+  bottom: 0,
+  width: 14,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
+const CHILD_SEARCH_HINT_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 4,
+};
+const CHILD_SEARCH_HINT_MARGIN_LAYOUT = {
+  ...CHILD_SEARCH_HINT_LAYOUT,
+  marginTop: 2,
+};
+const CHILD_TOGGLE_COLLAPSED_OPACITY = 0.85;
+const CHILD_TOGGLE_EXPANDED_OPACITY = 0.45;
 
 /** A row's text and icon colors on its surface. */
 export interface ThreadRowTone {
@@ -652,6 +709,9 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
     { name: "arrow.triangle.branch", size: 12, color: tone.tertiary },
     { name: "folder", size: 12, color: tone.tertiary },
     { name: "robot", size: 11, color: tone.tertiary },
+    { name: "bubble.left.and.bubble.right", size: 11, color: tone.tertiary },
+    { name: "chevron.right", size: 9, color: tone.status ?? tone.muted },
+    { name: "chevron.down", size: 9, color: tone.status ?? tone.muted },
     { name: "cpu", size: 16, color: tone.tertiary },
     ...[theme.muted, theme.online, theme.closed, theme.merged].map((color) => ({
       name: "square.3.layers.3d",
@@ -878,6 +938,46 @@ interface ThreadCardProps {
   /** Replaces the project icon in place (multi-select checkbox without shifting titles). */
   readonly projectIconReplacement?: ReactNode;
   readonly workingIndicatorIconOnly?: boolean;
+  readonly hideSubagentsBadge?: boolean | undefined;
+  readonly childSearchHint?: ThreadRowChildSearchHint | undefined;
+}
+
+function ChildSearchHintLine(props: {
+  readonly hint: ThreadRowChildSearchHint;
+  readonly tone: ThreadRowTone;
+  readonly compactMargin?: boolean;
+  readonly style?: { readonly opacity: number };
+}) {
+  const m = useMessages();
+  const { hint, tone } = props;
+  const isSideChat = hint.kind === "side-chat";
+  const kindLabel = isSideChat
+    ? m(msg({ context: "label for a side-chat thread in search results" })`Side chat`)
+    : m(msg({ context: "label for a subagent thread in search results" })`Subagent`);
+  const parentTitle = hint.parentTitle?.trim() || null;
+  const label = parentTitle === null ? kindLabel : `${kindLabel} · ${parentTitle}`;
+  const color = tone.status ?? tone.tertiary;
+  return (
+    <View layout={props.compactMargin ? CHILD_SEARCH_HINT_MARGIN_LAYOUT : CHILD_SEARCH_HINT_LAYOUT}>
+      <Icon
+        name={isSideChat ? "bubble.left.and.bubble.right" : "robot"}
+        size={11}
+        color={color}
+        opacity={props.style?.opacity ?? 1}
+      />
+      <Text
+        fontSize={12}
+        color={color}
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        iosRenderer="core-text"
+        layout={FLEX_SHRINK_ONE_LAYOUT}
+        style={props.style}
+      >
+        {label}
+      </Text>
+    </View>
+  );
 }
 
 function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext) {
@@ -1009,7 +1109,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents: provider,
-        subagents: thread.runningSubagentCount ?? 0,
+        subagents: props.hideSubagentsBadge ? 0 : (thread.runningSubagentCount ?? 0),
         timeLabel: props.timeLabel,
       }}
       status={
@@ -1082,7 +1182,9 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       }
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
-        props.attentionReason === undefined && context.searchMatch === undefined ? undefined : (
+        props.attentionReason === undefined &&
+        props.childSearchHint === undefined &&
+        context.searchMatch === undefined ? undefined : (
           <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
             {props.attentionReason === undefined ? null : (
               <Text
@@ -1094,6 +1196,9 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               >
                 {m(attentionReasonLabels[props.attentionReason])}
               </Text>
+            )}
+            {props.childSearchHint === undefined ? null : (
+              <ChildSearchHintLine hint={props.childSearchHint} tone={tone} style={fadeStyle} />
             )}
             {context.searchMatch === undefined ? null : (
               <SearchMatchExcerpt
@@ -1284,6 +1389,11 @@ function defaultThreadCard(
           </Text>
         </View>
       )}
+      {props.childSearchHint === undefined ? null : (
+        <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+          <ChildSearchHintLine hint={props.childSearchHint} tone={tone} style={fadeStyle} />
+        </View>
+      )}
       {context.searchMatch === undefined ? null : (
         <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
           <SearchMatchExcerpt
@@ -1444,6 +1554,18 @@ function ThreadGroupRail(props: {
   );
 }
 
+export interface ThreadRowChildToggle {
+  readonly hasChildren: boolean;
+  readonly collapsed: boolean;
+  readonly childCount: number;
+  readonly onToggle: () => void;
+}
+
+export interface ThreadRowChildSearchHint {
+  readonly kind: SidebarChildThreadKind;
+  readonly parentTitle: string | null;
+}
+
 export interface ThreadRowData {
   readonly item: ThreadListThreadRow;
   readonly context: ThreadRowContext;
@@ -1451,6 +1573,31 @@ export interface ThreadRowData {
   readonly jumpHint?: string | undefined;
   readonly cardPosition?: CardPosition | undefined;
   readonly cardTopGap?: boolean | undefined;
+  readonly childThreadToggle?: ThreadRowChildToggle | undefined;
+  readonly hideSubagentsBadge?: boolean | undefined;
+  readonly childSearchHint?: ThreadRowChildSearchHint | undefined;
+}
+
+function childThreadTogglesEqual(
+  left: ThreadRowChildToggle | undefined,
+  right: ThreadRowChildToggle | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return (
+    left.hasChildren === right.hasChildren &&
+    left.collapsed === right.collapsed &&
+    left.childCount === right.childCount
+  );
+}
+
+function childSearchHintsEqual(
+  left: ThreadRowChildSearchHint | undefined,
+  right: ThreadRowChildSearchHint | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  return left.kind === right.kind && left.parentTitle === right.parentTitle;
 }
 
 export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): boolean {
@@ -1458,6 +1605,9 @@ export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): bool
     left.jumpHint === right.jumpHint &&
     left.cardPosition === right.cardPosition &&
     left.cardTopGap === right.cardTopGap &&
+    left.hideSubagentsBadge === right.hideSubagentsBadge &&
+    childThreadTogglesEqual(left.childThreadToggle, right.childThreadToggle) &&
+    childSearchHintsEqual(left.childSearchHint, right.childSearchHint) &&
     threadListRowsAreEqual(left.item, right.item) &&
     threadRowContextsEqual(left.context, right.context)
   );
@@ -1881,7 +2031,8 @@ function ThreadListRowView(props: ThreadRowData) {
   const folderBranchLabel = inFolder
     ? thread.branch || (folderIsWorktree ? m(msg("Detached HEAD")) : null)
     : null;
-  const folderSubagents = inFolder ? (thread.runningSubagentCount ?? 0) : 0;
+  const folderSubagents =
+    inFolder && !props.hideSubagentsBadge ? (thread.runningSubagentCount ?? 0) : 0;
   const folderAttentionDot =
     folderCard !== null ? folderAttentionDotColor(folderCard, theme, tone) : null;
   const syncDimmed =
@@ -1950,6 +2101,8 @@ function ThreadListRowView(props: ThreadRowData) {
               live,
               outline,
               workingIndicatorIconOnly,
+              hideSubagentsBadge: props.hideSubagentsBadge,
+              childSearchHint: props.childSearchHint,
             },
             theme,
             m,
@@ -1974,6 +2127,8 @@ function ThreadListRowView(props: ThreadRowData) {
             surfaceColor: cardSurface,
             live,
             workingIndicatorIconOnly,
+            hideSubagentsBadge: props.hideSubagentsBadge,
+            childSearchHint: props.childSearchHint,
             ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
           },
           theme,
@@ -2163,6 +2318,14 @@ function ThreadListRowView(props: ThreadRowData) {
               )}
             </View>
           ) : null}
+          {props.childSearchHint === undefined ? null : (
+            <ChildSearchHintLine
+              hint={props.childSearchHint}
+              tone={tone}
+              compactMargin
+              style={folderFadeStyle}
+            />
+          )}
           {context.searchMatch === undefined ? null : (
             <View layout={{ marginTop: 3 }}>
               <SearchMatchExcerpt
@@ -2239,6 +2402,9 @@ function ThreadListRowView(props: ThreadRowData) {
             >
               {m(attentionReasonLabels[item.item.attentionReason])}
             </Text>
+          )}
+          {props.childSearchHint === undefined ? null : (
+            <ChildSearchHintLine hint={props.childSearchHint} tone={tone} compactMargin />
           )}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
@@ -2319,6 +2485,46 @@ function ThreadListRowView(props: ThreadRowData) {
       : showsSlimProjectIcon && project !== null
         ? CARD_DIVIDER_CARD_LAYOUT
         : CARD_DIVIDER_SLIM_LAYOUT;
+  const childToggle =
+    !selectionMode && props.childThreadToggle?.hasChildren ? props.childThreadToggle : null;
+  const childToggleLayout =
+    cardLayout !== null
+      ? sidebarPane || cardPosition !== undefined
+        ? CHILD_TOGGLE_CARD_COMPACT_LAYOUT
+        : CHILD_TOGGLE_CARD_SCREEN_LAYOUT
+      : inFolder
+        ? sidebarPane
+          ? CHILD_TOGGLE_FOLDER_SIDEBAR_LAYOUT
+          : CHILD_TOGGLE_CARD_COMPACT_LAYOUT
+        : sidebarPane || cardPosition !== undefined
+          ? CHILD_TOGGLE_SLIM_COMPACT_LAYOUT
+          : CHILD_TOGGLE_SLIM_SCREEN_LAYOUT;
+  const childToggleAccessibilityTitle =
+    childToggle === null
+      ? undefined
+      : childToggle.collapsed
+        ? childToggle.childCount > 0
+          ? m(
+              msg`${plural(
+                { count: childToggle.childCount },
+                {
+                  one: part`Expand ${{ count: childToggle.childCount }} child thread`,
+                  other: part`Expand ${{ count: childToggle.childCount }} child threads`,
+                },
+              )}`,
+            )
+          : m(msg("Expand child threads"))
+        : childToggle.childCount > 0
+          ? m(
+              msg`${plural(
+                { count: childToggle.childCount },
+                {
+                  one: part`Collapse ${{ count: childToggle.childCount }} child thread`,
+                  other: part`Collapse ${{ count: childToggle.childCount }} child threads`,
+                },
+              )}`,
+            )
+          : m(msg("Collapse child threads"));
   const rowContent = (
     <>
       {outline?.color ? (
@@ -2338,6 +2544,22 @@ function ThreadListRowView(props: ThreadRowData) {
         />
       ) : null}
       {bodyWithSelection}
+      {childToggle === null ? null : (
+        <Pressable
+          onPress={childToggle.onToggle}
+          accessibilityTitle={childToggleAccessibilityTitle}
+          layout={childToggleLayout}
+        >
+          <Icon
+            name={childToggle.collapsed ? "chevron.right" : "chevron.down"}
+            size={9}
+            color={tone.status ?? tone.muted}
+            opacity={
+              childToggle.collapsed ? CHILD_TOGGLE_COLLAPSED_OPACITY : CHILD_TOGGLE_EXPANDED_OPACITY
+            }
+          />
+        </Pressable>
+      )}
       {showCardDivider ? (
         <View layout={dividerLayout} style={cardStyles.separatorBg} />
       ) : ((variant === "card" && !grouped) || item.item.groupEnd === true) &&

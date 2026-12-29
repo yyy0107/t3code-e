@@ -1,4 +1,8 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -19,6 +23,7 @@ import {
   reorderSidebarSectionOrder,
   resolveOlderSettledScopes,
   resolveSidebarLayoutMode,
+  searchThreadList,
   SIDEBAR_LAYOUT_MODE_LABELS,
   sidebarLayoutModePatch,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -29,7 +34,9 @@ import {
   threadListLayoutTime,
   type ProjectFolderDot,
   type ThreadListGroupHeading,
+  type ThreadListItem,
   type ThreadListProjectFolders,
+  type ThreadListSection,
   type ThreadListSectionsConfig,
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -60,6 +67,7 @@ import {
   isShortQueryWithoutMessageTokens,
   leadFor,
   nextShownOrder,
+  resolveSearchResultParentContext,
   threadSearchMatchKey,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
@@ -95,10 +103,12 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import type { SidebarSectionId } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -164,12 +174,17 @@ import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
   environmentThreadShells,
+  openInspectorChildThread,
   quietThreadSyncAtom,
+  setInspectorChildThreadKey,
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
+  threadEnvironment,
+  useInspectorChildThreadKey,
   useSidebarRowThreadKey,
   useThreadListOnScreen,
+  warmThread,
 } from "../../state/threads.ts";
 import { type ChipButton, MenuChips } from "../../ui/MenuChips.tsx";
 import {
@@ -179,7 +194,7 @@ import {
   useSearchField,
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { alert, impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
@@ -191,7 +206,12 @@ import {
   openNewChatWithDraft,
   useSelectedSplitDetail,
 } from "../../navigation/rootNavigation.ts";
-import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
+import {
+  InspectorColumnSupportedContext,
+  selectSplitDetail,
+  useIsSplitExpanded,
+  useSplitRole,
+} from "../../navigation/splitView.ts";
 import {
   type HardwareKeyboardCommand,
   nextEnvironmentId,
@@ -220,11 +240,20 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
+  NitroSidebarChildThreadRow,
+  NitroSidebarChildToggleRow,
+  nitroSidebarChildThreadRowsEqual,
+  nitroSidebarChildToggleRowsEqual,
+  type NitroSidebarChildThreadRowProps,
+  type NitroSidebarChildToggleRowProps,
+} from "./SidebarChildThreadRow.tsx";
+import {
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
+import { useNitroSidebarChildThreads } from "./useNitroSidebarChildThreads.ts";
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -260,6 +289,8 @@ type Rows = {
   thread: ThreadRowData;
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
+  childThread: NitroSidebarChildThreadRowProps;
+  childToggle: NitroSidebarChildToggleRowProps;
   pending: {
     readonly task: PendingTask;
     readonly showDivider: boolean;
@@ -345,6 +376,8 @@ const chatRenderers: ListRenderers<Rows> = {
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
+  childThread: ({ item }) => <NitroSidebarChildThreadRow {...item.data} />,
+  childToggle: ({ item }) => <NitroSidebarChildToggleRow {...item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
@@ -451,6 +484,8 @@ function measureChatRows(
     thread: measured("thread"),
     threadGroup: measured("threadGroup"),
     threadSlim: measured("threadSlim"),
+    childThread: measured("childThread"),
+    childToggle: measured("childToggle"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
@@ -518,6 +553,8 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
   threadSlim: sameThreadRow,
+  childThread: (left, right) => nitroSidebarChildThreadRowsEqual(left.data, right.data),
+  childToggle: (left, right) => nitroSidebarChildToggleRowsEqual(left.data, right.data),
   pending: (left, right) =>
     left.data.task === right.data.task &&
     left.data.jumpHint === right.data.jumpHint &&
@@ -644,14 +681,16 @@ function useThreadListSearchMatches(input: {
   const subjectByKey = useMemo(
     () =>
       new Map(
-        (hasMatches ? filterSearchableThreads(threads) : []).map((thread) => [
-          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-          threadSearchSubject(
-            thread,
-            projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-            environmentLabelById?.get(thread.environmentId) ?? null,
-          ),
-        ]),
+        (hasMatches ? filterSearchableThreads(threads, { includeChildThreads: true }) : []).map(
+          (thread) => [
+            threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+            threadSearchSubject(
+              thread,
+              projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+              environmentLabelById?.get(thread.environmentId) ?? null,
+            ),
+          ],
+        ),
       ),
     [environmentLabelById, hasMatches, projectTitleByKey, threads],
   );
@@ -796,6 +835,7 @@ function ChatsContent() {
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
+  const inspectorColumnSupported = useContext(InspectorColumnSupportedContext);
   const inSidebar = splitRole === "sidebar" && splitExpanded;
   // Split views keep the thread open beside the list, so nothing marks the end of reading it.
   const listAlone = focused && !inSidebar;
@@ -810,6 +850,7 @@ function ChatsContent() {
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
   const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
+  const inspectorThreadKey = useInspectorChildThreadKey();
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
   const searching = searchQuery !== "";
@@ -829,8 +870,36 @@ function ChatsContent() {
       : steadyNavigationThreadShellsAtom,
     focused,
   );
+  const allShells = useAtomValueWhileVisible(
+    searching
+      ? environmentThreadShells.visibleThreadShellsAtom
+      : environmentThreadShells.quietThreadShellsAtom,
+    focused,
+  );
+  const delegatedUnderParent = useAtomValueWhileVisible(
+    environmentThreadShells.delegatedUnderParentAtom,
+    focused,
+  );
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
+  const childThreads = useNitroSidebarChildThreads({
+    threads: allShells,
+    delegatedUnderParent,
+    activeThreadKey: openSplitThreadKey,
+    inspectorThreadKey,
+  });
+  // Keep the parent thread visible in collapsed shelves/groups/folders when a child is open.
+  const listedSelectedThreadKey =
+    (openSplitThreadKey !== null
+      ? childThreads.childToParentKey.get(openSplitThreadKey)
+      : undefined) ?? selectedThreadKey;
+  const effectivePrimaryHighlightKey =
+    openSplitThreadKey !== null &&
+    selectedThreadKey !== null &&
+    openSplitThreadKey !== selectedThreadKey &&
+    !childThreads.childToParentKey.has(openSplitThreadKey)
+      ? selectedThreadKey
+      : childThreads.highlightState.primaryHighlightKey;
   const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
     inSidebar && selectedSplitDetail?.name === "NewChat" && draft !== null
       ? `${draft.environmentId}:${draft.threadId}`
@@ -1027,14 +1096,27 @@ function ChatsContent() {
   );
   const environmentCount = environments.length;
   const searchEnvironmentLabelById = environmentCount > 1 ? labelByEnvironmentId : undefined;
+  const searchableThreadsWithChildren = useMemo(() => {
+    if (!searching || childThreads.childrenByParent.size === 0) return threads;
+    const out: EnvironmentThreadShell[] = [...threads];
+    for (const thread of threads) {
+      const children = childThreads.childrenByParent.get(
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      );
+      if (children !== undefined && children.length > 0) {
+        out.push(...children);
+      }
+    }
+    return out;
+  }, [searching, threads, childThreads.childrenByParent]);
   const { search: threadSearch, searchMatches } = useThreadListSearchMatches({
-    threads,
+    threads: searchableThreadsWithChildren,
     environmentIds: searchEnvironmentIds,
     projectRefs,
     selectionKey: `${environmentFilter}:${projectFilter}`,
     selectedEnvironmentId: environmentFilter === "all" ? null : environmentFilter,
     query,
-    selectedThreadKey,
+    selectedThreadKey: effectivePrimaryHighlightKey ?? selectedThreadKey,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   });
@@ -1258,7 +1340,7 @@ function ChatsContent() {
         isWorking: inbox.isWorking,
         snoozedShelfExpanded,
         settledShelfExpanded,
-        selectedThreadKey,
+        selectedThreadKey: listedSelectedThreadKey,
         toggledGroupKeys,
         isListedSettled,
         unloadedSettledCount,
@@ -1273,7 +1355,7 @@ function ChatsContent() {
       searchMatches,
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
-      selectedThreadKey,
+      listedSelectedThreadKey,
       settledVisibleCount,
       layoutTime,
       workingShelfEnabled,
@@ -1288,9 +1370,100 @@ function ChatsContent() {
       unloadedSettledCount,
     ],
   );
+  // Include live child threads in search results alongside top-level threads.
+  const effectiveLayout = useMemo(() => {
+    if (!searching || attentionOnly || childThreads.childrenByParent.size === 0) return layout;
+    const scopedProjectKeys =
+      projectRefs === null
+        ? null
+        : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
+    const scopedCandidates: EnvironmentThreadShell[] = [];
+    for (const thread of threads) {
+      if (environmentFilter !== "all" && thread.environmentId !== environmentFilter) continue;
+      if (
+        scopedProjectKeys !== null &&
+        !scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
+      ) {
+        continue;
+      }
+      scopedCandidates.push(thread);
+      const children = childThreads.childrenByParent.get(
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      );
+      if (children !== undefined && children.length > 0) {
+        scopedCandidates.push(...children);
+      }
+    }
+    const searchable = filterSearchableThreads(scopedCandidates, { includeChildThreads: true });
+    const { results, contentMatches } = searchThreadList(
+      searchable,
+      query,
+      searchMatches,
+      Date.parse(layoutTime),
+      {
+        projectTitleOf: (thread) =>
+          searchProjectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`),
+        environmentLabelOf: (thread) => searchEnvironmentLabelById?.get(thread.environmentId),
+      },
+    );
+    const existingByKey = new Map<string, ThreadListItem>();
+    for (const item of layout.items) {
+      existingByKey.set(
+        scopedThreadKey(scopeThreadRef(item.thread.environmentId, item.thread.id)),
+        item,
+      );
+    }
+    const nextItems: ThreadListItem[] = results.map((thread, index) => {
+      const existing = existingByKey.get(
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      );
+      const isLast = index === results.length - 1;
+      if (existing !== undefined) {
+        return existing.isLast === isLast ? existing : { ...existing, isLast };
+      }
+      return {
+        thread,
+        variant: "card",
+        snoozed: false,
+        pinned: false,
+        wokeAt: null,
+        isLast,
+      };
+    });
+    return {
+      ...layout,
+      items: nextItems,
+      contentOnlyThreadKeys: new Set(
+        contentMatches.map((thread) =>
+          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ),
+      ),
+    };
+  }, [
+    searching,
+    attentionOnly,
+    childThreads.childrenByParent,
+    layout,
+    projectRefs,
+    threads,
+    environmentFilter,
+    query,
+    searchMatches,
+    layoutTime,
+    searchProjectTitleByKey,
+    searchEnvironmentLabelById,
+  ]);
+  const allShellsByKey = useMemo(() => {
+    if (!searching) return null;
+    const index = new Map<string, EnvironmentThreadShell>();
+    for (const shell of allShells) {
+      index.set(scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id)), shell);
+    }
+    return index;
+  }, [searching, allShells]);
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
-    layout.listedSettledThreads,
+    effectiveLayout.listedSettledThreads,
   );
   const pendingTasks = useMemo(() => {
     if (attentionOnly) return [];
@@ -1311,27 +1484,27 @@ function ChatsContent() {
   const items = useMemo(
     () =>
       buildThreadListRowItems({
-        items: layout.items,
+        items: effectiveLayout.items,
         pendingTasks,
-        projectFolders: layout.projectFolders,
-        sectionBlocks: layout.sectionBlocks,
-        workingCount: layout.workingCount,
+        projectFolders: effectiveLayout.projectFolders,
+        sectionBlocks: effectiveLayout.sectionBlocks,
+        workingCount: effectiveLayout.workingCount,
         workingShelfExpanded,
-        workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
-        snoozedCount: layout.snoozedCount,
+        workingShelfHeaderIndex: effectiveLayout.workingShelfHeaderIndex,
+        snoozedCount: effectiveLayout.snoozedCount,
         snoozedShelfExpanded,
-        snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
-        settledCount: layout.settledCount,
+        snoozedShelfHeaderIndex: effectiveLayout.snoozedShelfHeaderIndex,
+        settledCount: effectiveLayout.settledCount,
         settledShelfExpanded,
-        settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+        settledShelfHeaderIndex: effectiveLayout.settledShelfHeaderIndex,
         snoozeLabelNow,
         moveAvailability: attentionOnly ? undefined : moveAvailability,
-        groupHeadings: layout.groupHeadings,
+        groupHeadings: effectiveLayout.groupHeadings,
         resolve: m,
       }),
     [
       attentionOnly,
-      layout,
+      effectiveLayout,
       pendingTasks,
       workingShelfExpanded,
       snoozedShelfExpanded,
@@ -1544,7 +1717,7 @@ function ChatsContent() {
       const environmentId = thread.environmentId;
       const matchKey = threadSearchMatchKey({ environmentId, threadId: thread.id });
       // Only rows listed for their messages show one.
-      const searchMatch = layout.contentOnlyThreadKeys.has(matchKey)
+      const searchMatch = effectiveLayout.contentOnlyThreadKeys.has(matchKey)
         ? searchMatches.get(matchKey)
         : undefined;
       const operate = operateScopes.get(environmentId);
@@ -1581,7 +1754,7 @@ function ChatsContent() {
         threadSwipes: preferences.threadSwipes,
         titleQuery: searchQuery,
         rowLayout: threadRowLayout,
-        selected: selectedThreadKey === `${environmentId}:${thread.id}`,
+        selected: effectivePrimaryHighlightKey === `${environmentId}:${thread.id}`,
         selectionMode,
         multiSelected: selectedThreadKeys?.has(`${environmentId}:${thread.id}`) ?? false,
         onStartMultiSelect: startMultiSelect,
@@ -1605,13 +1778,13 @@ function ChatsContent() {
       activeReorderDisabled,
       activeReorderEnvironmentIds,
       attentionOnly,
-      layout.contentOnlyThreadKeys,
+      effectiveLayout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,
       searchQuery,
       threadRowLayout,
       preferences.threadSwipes,
-      selectedThreadKey,
+      effectivePrimaryHighlightKey,
       selectionMode,
       selectedThreadKeys,
       startMultiSelect,
@@ -1619,6 +1792,90 @@ function ChatsContent() {
       inSidebar,
       syncingEnvironmentIds,
     ],
+  );
+  const projectByKeyRef = useRef(projectByKey);
+  useLayoutEffect(() => {
+    projectByKeyRef.current = projectByKey;
+  }, [projectByKey]);
+  const messagesRef = useRef(m);
+  useLayoutEffect(() => {
+    messagesRef.current = m;
+  }, [m]);
+  const handleOpenChildThreadMain = useCallback(
+    (thread: EnvironmentThreadShell) => {
+      setInspectorChildThreadKey(null);
+      const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
+      const project = projectByKeyRef.current.get(`${thread.environmentId}:${thread.projectId}`);
+      selectSplitDetail<DetailRoutes, "Thread">(stackNavigation, splitRole, "Thread", {
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+        title: thread.title,
+        subtitle: project?.title ?? "",
+      });
+      setTimeout(release, 1000);
+    },
+    [splitRole, stackNavigation],
+  );
+  const handleOpenChildThread = useCallback(
+    (thread: EnvironmentThreadShell) => {
+      const presentation = resolveMobileSideThreadPresentation({
+        inspectorAvailable: inspectorColumnSupported,
+      });
+      if (
+        presentation === "inspector" &&
+        openInspectorChildThread({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+          title: thread.title,
+        })
+      ) {
+        return;
+      }
+      handleOpenChildThreadMain(thread);
+    },
+    [handleOpenChildThreadMain, inspectorColumnSupported],
+  );
+  const handleRenameChildThread = useCallback((thread: EnvironmentThreadShell) => {
+    void Actions.renameThread(thread);
+  }, []);
+  const handleStopChildThread = useCallback((thread: EnvironmentThreadShell) => {
+    impactHaptic();
+    void runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.interruptTurn,
+      { environmentId: thread.environmentId, input: { threadId: thread.id } },
+      { reportFailure: false },
+    ).then((result) => {
+      if (result._tag !== "Failure") return;
+      const error = Cause.squash(result.cause);
+      alert(
+        messagesRef.current(msg("Could not stop thread")),
+        error instanceof Error
+          ? (errorDisplayMessage(error, messagesRef.current) ?? error.message)
+          : messagesRef.current(msg("The thread could not be stopped.")),
+      );
+    });
+  }, []);
+  const handleArchiveChildThread = useCallback((thread: EnvironmentThreadShell) => {
+    void Actions.archiveThread(thread);
+  }, []);
+  const { toggleOverflow: toggleChildOverflow, toggleCompleted: toggleChildCompleted } =
+    childThreads;
+  const childToggleHandlersRef = useRef(new Map<string, () => void>());
+  const getChildToggleHandler = useCallback(
+    (kind: "overflow" | "completed", parentKey: string): (() => void) => {
+      const cacheKey = `${kind}:${parentKey}`;
+      let handler = childToggleHandlersRef.current.get(cacheKey);
+      if (handler === undefined) {
+        handler = () => {
+          if (kind === "overflow") toggleChildOverflow(parentKey);
+          else toggleChildCompleted(parentKey);
+        };
+        childToggleHandlersRef.current.set(cacheKey, handler);
+      }
+      return handler;
+    },
+    [toggleChildOverflow, toggleChildCompleted],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
     const key = SHELF_PREFERENCE[kind];
@@ -1847,21 +2104,22 @@ function ChatsContent() {
         (layout.projectFolders?.length ?? 0) > 0 ||
         (layout.sectionBlocks?.length ?? 0) > 0));
   const preferredFolderProjectRef = useMemo(() => {
-    if (selectedThreadKey === null) return null;
+    if (listedSelectedThreadKey === null) return null;
     const thread = threads.find(
-      (entry) => `${entry.environmentId}:${entry.id}` === selectedThreadKey,
+      (entry) => `${entry.environmentId}:${entry.id}` === listedSelectedThreadKey,
     );
     return thread ? { environmentId: thread.environmentId, projectId: thread.projectId } : null;
-  }, [selectedThreadKey, threads]);
+  }, [listedSelectedThreadKey, threads]);
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
 
-  // Track which threads belong to Pinned or Working shelves for exact grouped card boundaries.
-  const { pinnedThreadSet, workingThreadSet } = useMemo(() => {
+  // Track which threads belong to Pinned, Working, or Settled shelves for exact grouped card boundaries.
+  const { pinnedThreadSet, workingThreadSet, settledThreadSet } = useMemo(() => {
     const snoozedStart =
       layout.snoozedShelfHeaderIndex ?? layout.settledShelfHeaderIndex ?? layout.items.length;
     const workingStart = layout.workingShelfHeaderIndex;
+    const settledStart = layout.settledShelfHeaderIndex;
     const activeEnd = workingStart ?? snoozedStart;
     const pinnedBlock = layout.sectionBlocks?.find((block) => block.section === "pinned");
     const pinnedThreads =
@@ -1884,6 +2142,10 @@ function ChatsContent() {
         workingStart === null
           ? new Set<EnvironmentThreadShell>()
           : new Set(layout.items.slice(workingStart, snoozedStart).map((entry) => entry.thread)),
+      settledThreadSet:
+        settledStart === null
+          ? new Set<EnvironmentThreadShell>()
+          : new Set(layout.items.slice(settledStart).map((entry) => entry.thread)),
     };
   }, [
     layout.items,
@@ -1948,9 +2210,44 @@ function ChatsContent() {
                   ? "shelf:working"
                   : entry.item.snoozed
                     ? "shelf:snoozed"
-                    : entry.item.variant === "slim"
+                    : settledThreadSet.has(entry.item.thread) || entry.item.variant === "slim"
                       ? "shelf:settled"
                       : "active";
+        const parentSection: ThreadListSection = isPinnedRow
+          ? "pinned"
+          : workingThreadSet.has(entry.item.thread)
+            ? "working"
+            : entry.item.snoozed
+              ? "snoozed"
+              : settledThreadSet.has(entry.item.thread) || entry.item.variant === "slim"
+                ? "settled"
+                : "active";
+        const parentKey = scopedThreadKey(
+          scopeThreadRef(entry.item.thread.environmentId, entry.item.thread.id),
+        );
+        const childGroup = flatResults
+          ? null
+          : childThreads.getParentChildRows(parentSection, parentKey);
+        const childThreadToggle =
+          childGroup !== null && childGroup.parentMeta.hasChildren
+            ? {
+                hasChildren: true,
+                collapsed: childGroup.parentMeta.isParentCollapsed,
+                childCount: childGroup.parentMeta.childCount,
+                onToggle: () => childThreads.toggleParentCollapsed(parentSection, parentKey),
+              }
+            : undefined;
+        const searchParentContext =
+          searching && allShellsByKey !== null
+            ? resolveSearchResultParentContext(entry.item.thread, allShellsByKey)
+            : null;
+        const childSearchHint =
+          searchParentContext === null
+            ? undefined
+            : {
+                kind: searchParentContext.kind,
+                parentTitle: searchParentContext.parentTitle,
+              };
         pushGrouped(sectionId, {
           type: threadRowCellType(entry.item),
           key: entry.key,
@@ -1958,8 +2255,46 @@ function ChatsContent() {
             item: entry,
             context: contextFor(entry),
             jumpHint: jumpHintByKey?.get(entry.key),
+            childThreadToggle,
+            hideSubagentsBadge: childGroup?.parentMeta.hideSubagentsBadge === true,
+            childSearchHint,
           },
         });
+        if (childGroup !== null && childGroup.items.length > 0) {
+          for (const childRow of childGroup.items) {
+            if (childRow.kind === "child-thread") {
+              const childCanOperate =
+                operateScopes.get(childRow.entry.thread.environmentId)?.canOperate ?? false;
+              pushGrouped(sectionId, {
+                type: "childThread",
+                key: childRow.key,
+                data: {
+                  item: childRow,
+                  onPress: handleOpenChildThread,
+                  onOpenMain: inspectorColumnSupported ? handleOpenChildThreadMain : undefined,
+                  onRename: handleRenameChildThread,
+                  onStop: handleStopChildThread,
+                  onArchive: handleArchiveChildThread,
+                  canOperate: childCanOperate,
+                  sidebarPane: inSidebar,
+                },
+              });
+            } else {
+              pushGrouped(sectionId, {
+                type: "childToggle",
+                key: childRow.key,
+                data: {
+                  item: childRow,
+                  onPress: getChildToggleHandler(
+                    childRow.kind === "child-overflow-toggle" ? "overflow" : "completed",
+                    parentKey,
+                  ),
+                  sidebarPane: inSidebar,
+                },
+              });
+            }
+          }
+        }
       } else if (entry.type === "list-group") {
         if (entry.heading.section === "pinned") ensurePinnedHeader();
         const sectionId = flatResults
@@ -2199,6 +2534,10 @@ function ChatsContent() {
         case "threadGroup":
         case "threadSlim":
           return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
+        case "childThread":
+          return { ...row, data: { ...row.data, cardPosition } };
+        case "childToggle":
+          return { ...row, data: { ...row.data, cardPosition } };
         case "group":
           return { ...row, data: { ...row.data, cardPosition, cardTopGap } };
         case "pending":
@@ -2256,6 +2595,16 @@ function ChatsContent() {
     layout.sectionBlocks,
     pinnedThreadSet,
     workingThreadSet,
+    settledThreadSet,
+    childThreads,
+    allShellsByKey,
+    inspectorColumnSupported,
+    handleOpenChildThread,
+    handleOpenChildThreadMain,
+    handleRenameChildThread,
+    handleStopChildThread,
+    handleArchiveChildThread,
+    getChildToggleHandler,
     isDefaultSectionOrder,
     scratchNewThreadProject,
     toggleSection,

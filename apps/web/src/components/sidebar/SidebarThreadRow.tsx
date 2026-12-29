@@ -46,6 +46,7 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDotDashedIcon,
@@ -988,6 +989,10 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
+  childCount?: number | undefined;
+  childrenCollapsed?: boolean | undefined;
+  onToggleChildren?: ((section: SidebarSection, threadKey: string) => void) | undefined;
+  hideSubagentsBadge?: boolean | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
 };
@@ -1676,7 +1681,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     },
   )}`;
   const subagentsBadge =
-    runningSubagents > 0 ? (
+    runningSubagents > 0 && !props.hideSubagentsBadge ? (
       <SharedTooltipTrigger
         render={
           <span
@@ -1926,6 +1931,66 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const childCount = props.childCount ?? 0;
+  const childrenCollapsed = props.childrenCollapsed ?? false;
+  const hasChildrenToggle = childCount > 0 && props.onToggleChildren !== undefined;
+  const childTogglePositionClassName =
+    variant === "card"
+      ? "top-(--sidebar-content-inset) start-0 h-5 w-2.5"
+      : variant === "outline"
+        ? "top-1.5 start-0 h-6 w-3"
+        : variant === "folder-multiline"
+          ? props.folderIndented !== false
+            ? "top-1.5 start-5.5 h-6 w-3"
+            : "top-1.5 start-0 h-6 w-2.5"
+          : variant === "folder" && props.folderIndented !== false
+            ? "inset-y-0 start-5.5 w-3"
+            : "inset-y-0 start-0 w-2.5";
+  const childThreadToggleButton = hasChildrenToggle ? (
+    <button
+      type="button"
+      data-testid="sidebar-child-thread-toggle"
+      aria-expanded={!childrenCollapsed}
+      aria-label={
+        childrenCollapsed
+          ? gt`${plural(
+              { count: childCount },
+              {
+                one: part`Expand ${{ count: childCount }} child thread`,
+                other: part`Expand ${{ count: childCount }} child threads`,
+              },
+            )}`
+          : gt`${plural(
+              { count: childCount },
+              {
+                one: part`Collapse ${{ count: childCount }} child thread`,
+                other: part`Collapse ${{ count: childCount }} child threads`,
+              },
+            )}`
+      }
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (props.section !== undefined) props.onToggleChildren?.(props.section, threadKey);
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={cn(
+        "absolute z-10 flex cursor-pointer items-center justify-center rounded-sm text-icon-muted outline-none transition-opacity hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
+        childTogglePositionClassName,
+        childrenCollapsed
+          ? "opacity-80 hover:opacity-100"
+          : "opacity-0 group-hover/sidebar-row:opacity-100 group-focus-within/sidebar-row:opacity-100 any-pointer-coarse:opacity-80",
+      )}
+    >
+      <ChevronDownIcon
+        aria-hidden
+        className={cn(
+          "size-3 shrink-0 transition-transform motion-reduce:transition-none",
+          childrenCollapsed && "-rotate-90 rtl:rotate-90",
+        )}
+      />
+    </button>
+  ) : null;
 
   if (variant !== "card") {
     const outline = variant === "outline";
@@ -2031,6 +2096,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             />
           }
         >
+          {childThreadToggleButton}
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder || !shows("projectIcon") ? null : (
@@ -2259,6 +2325,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
+          {childThreadToggleButton}
           <div
             className={cn(
               "flex min-w-0 gap-1.5",

@@ -10,6 +10,8 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
+import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
+import { threadKey } from "./entities.ts";
 import { searchThreadList } from "./threadList.ts";
 
 import {
@@ -23,6 +25,7 @@ import {
   nextThreadSearchRound,
   leadFor,
   nextShownOrder,
+  resolveSearchResultParentContext,
   summarizeThreadSearch,
   type ShownOrder,
   type ThreadSearchStatus,
@@ -319,6 +322,399 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
     environmentId: row.id === "moved-here" ? envB : envA,
   }));
   expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok", "moved-here"]);
+});
+
+describe("child thread search and parent context", () => {
+  const now = Date.parse("2026-10-23T00:00:00.000Z");
+  const makeThread = (input: {
+    readonly id: string;
+    readonly title: string;
+    readonly environmentId?: EnvironmentId;
+    readonly archivedAt?: string | null;
+    readonly lineage: OrchestrationV2ThreadShell["lineage"];
+    readonly creationSource?: OrchestrationV2ThreadShell["creationSource"];
+    readonly sourceCreationSource?: OrchestrationV2ThreadShell["creationSource"];
+    readonly delegatedFrom?: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+    };
+    readonly handoff?: {
+      readonly handoffId: string;
+      readonly state: "departed";
+      readonly environmentId: EnvironmentId;
+      readonly label: string;
+      readonly threadId: ThreadId;
+    };
+    readonly movedFrom?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  }) => ({
+    environmentId: input.environmentId ?? envA,
+    id: ThreadId.make(input.id),
+    title: input.title,
+    branch: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-22T00:00:00.000Z",
+    latestUserMessageAt: "2026-10-22T00:00:00.000Z",
+    latestUserAuthoredMessageAt: "2026-10-22T00:00:00.000Z",
+    opens: null,
+    archivedAt: input.archivedAt ?? null,
+    lineage: input.lineage,
+    ...(input.creationSource === undefined ? {} : { creationSource: input.creationSource }),
+    ...(input.sourceCreationSource === undefined
+      ? {}
+      : { source: { creationSource: input.sourceCreationSource } }),
+    ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+    ...(input.handoff === undefined ? {} : { handoff: input.handoff }),
+    ...(input.movedFrom === undefined ? {} : { movedFrom: input.movedFrom }),
+  });
+
+  const liveParentId = ThreadId.make("parent-live");
+  const archivedParentId = ThreadId.make("parent-archived");
+  const departedParentId = ThreadId.make("parent-departed");
+  const workflowStepId = ThreadId.make("workflow-step");
+  const remoteDelegateId = ThreadId.make("remote-delegate");
+  const liveSubagentId = ThreadId.make("subagent-live");
+  const archivedSubagentId = ThreadId.make("subagent-archived");
+
+  const liveParent = makeThread({
+    id: liveParentId,
+    title: "Auth refactor",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+  });
+  const archivedParent = makeThread({
+    id: archivedParentId,
+    title: "Archived billing migration",
+    archivedAt: "2026-10-20T00:00:00.000Z",
+    lineage: {
+      rootThreadId: archivedParentId,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+  });
+  const departedParent = makeThread({
+    id: departedParentId,
+    title: "Moved elsewhere",
+    lineage: {
+      rootThreadId: departedParentId,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+    handoff: {
+      handoffId: "handoff-1",
+      state: "departed",
+      environmentId: envB,
+      label: "Remote",
+      threadId: ThreadId.make("continued"),
+    },
+  });
+  const sideChat = makeThread({
+    id: "side-chat-live",
+    title: "OAuth callback edge cases",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: liveParentId,
+      relationshipToParent: "fork",
+      sideChat: true,
+    },
+  });
+  const appSubagent = makeThread({
+    id: liveSubagentId,
+    title: "Audit token storage",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: liveParentId,
+      relationshipToParent: "subagent",
+    },
+    sourceCreationSource: "mcp",
+  });
+  const providerSubagent = makeThread({
+    id: "provider-subagent-live",
+    title: "Explore session cookies",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: liveParentId,
+      relationshipToParent: "subagent",
+    },
+    sourceCreationSource: "provider",
+  });
+  const nestedSubagent = makeThread({
+    id: "subagent-nested",
+    title: "Inspect refresh rotation",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: liveSubagentId,
+      relationshipToParent: "subagent",
+    },
+    creationSource: "provider",
+  });
+  const archivedSideChat = makeThread({
+    id: "side-chat-archived",
+    title: "OAuth archived side chat",
+    archivedAt: "2026-10-21T00:00:00.000Z",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: liveParentId,
+      relationshipToParent: "fork",
+      sideChat: true,
+    },
+  });
+  const sideChatOfArchivedParent = makeThread({
+    id: "side-chat-under-archived-parent",
+    title: "OAuth billing side chat",
+    lineage: {
+      rootThreadId: archivedParentId,
+      parentThreadId: archivedParentId,
+      relationshipToParent: "fork",
+      sideChat: true,
+    },
+  });
+  const subagentOfArchivedParent = makeThread({
+    id: "subagent-under-archived-parent",
+    title: "Audit billing tokens",
+    lineage: {
+      rootThreadId: archivedParentId,
+      parentThreadId: archivedParentId,
+      relationshipToParent: "subagent",
+    },
+    sourceCreationSource: "mcp",
+  });
+  const nestedUnderArchivedParent = makeThread({
+    id: "nested-under-archived-parent",
+    title: "Deep billing check",
+    lineage: {
+      rootThreadId: archivedParentId,
+      parentThreadId: ThreadId.make("subagent-under-archived-parent"),
+      relationshipToParent: "subagent",
+    },
+  });
+  const archivedSubagent = makeThread({
+    id: archivedSubagentId,
+    title: "Archived intermediate subagent",
+    archivedAt: "2026-10-21T00:00:00.000Z",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: liveParentId,
+      relationshipToParent: "subagent",
+    },
+  });
+  const childOfArchivedSubagent = makeThread({
+    id: "child-of-archived-subagent",
+    title: "Audit hidden descendant",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: archivedSubagentId,
+      relationshipToParent: "subagent",
+    },
+  });
+  const orphanSideChat = makeThread({
+    id: "side-chat-orphan",
+    title: "OAuth removed parent",
+    lineage: {
+      rootThreadId: ThreadId.make("missing-parent"),
+      parentThreadId: ThreadId.make("missing-parent"),
+      relationshipToParent: "fork",
+      sideChat: true,
+    },
+  });
+  const childOfDepartedParent = makeThread({
+    id: "subagent-under-departed-parent",
+    title: "Audit departed parent",
+    lineage: {
+      rootThreadId: departedParentId,
+      parentThreadId: departedParentId,
+      relationshipToParent: "subagent",
+    },
+  });
+  const workflowStep = makeThread({
+    id: workflowStepId,
+    title: "OAuth workflow step",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: liveParentId,
+      relationshipToParent: "subagent",
+      workflowStep: true,
+    },
+  });
+  const childOfWorkflowStep = makeThread({
+    id: "subagent-under-workflow",
+    title: "Audit workflow helper",
+    lineage: {
+      rootThreadId: liveParentId,
+      parentThreadId: workflowStepId,
+      relationshipToParent: "subagent",
+    },
+  });
+  const remoteDelegate = makeThread({
+    id: remoteDelegateId,
+    title: "Audit remote task",
+    lineage: {
+      rootThreadId: remoteDelegateId,
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+    delegatedFrom: {
+      environmentId: envB,
+      threadId: ThreadId.make("remote-parent"),
+      title: "Remote parent",
+    },
+  });
+  const childOfRemoteDelegate = makeThread({
+    id: "subagent-under-remote-delegate",
+    title: "Audit remote child",
+    lineage: {
+      rootThreadId: remoteDelegateId,
+      parentThreadId: remoteDelegateId,
+      relationshipToParent: "subagent",
+    },
+  });
+  const cycleA = makeThread({
+    id: "cycle-a",
+    title: "Cycle A",
+    lineage: {
+      rootThreadId: ThreadId.make("cycle-a"),
+      parentThreadId: ThreadId.make("cycle-b"),
+      relationshipToParent: "subagent",
+    },
+  });
+  const cycleB = makeThread({
+    id: "cycle-b",
+    title: "Cycle B",
+    lineage: {
+      rootThreadId: ThreadId.make("cycle-a"),
+      parentThreadId: ThreadId.make("cycle-a"),
+      relationshipToParent: "subagent",
+    },
+  });
+
+  const allThreads = [
+    liveParent,
+    archivedParent,
+    departedParent,
+    sideChat,
+    appSubagent,
+    providerSubagent,
+    nestedSubagent,
+    archivedSideChat,
+    sideChatOfArchivedParent,
+    subagentOfArchivedParent,
+    nestedUnderArchivedParent,
+    archivedSubagent,
+    childOfArchivedSubagent,
+    orphanSideChat,
+    childOfDepartedParent,
+    workflowStep,
+    childOfWorkflowStep,
+    remoteDelegate,
+    childOfRemoteDelegate,
+    cycleA,
+    cycleB,
+  ];
+
+  it("includes live side chats and subagents when includeChildThreads is true, excluding archived/invalid ancestors", () => {
+    expect(filterSearchableThreads(allThreads).map((thread) => thread.id)).toEqual([liveParentId]);
+
+    expect(
+      filterSearchableThreads(allThreads, { includeChildThreads: true }).map((thread) => thread.id),
+    ).toEqual([liveParentId, sideChat.id, appSubagent.id, providerSubagent.id, nestedSubagent.id]);
+  });
+
+  it("matches side-chat, subagent, and provider-subagent titles while excluding children of archived parents", () => {
+    const searchable = filterSearchableThreads(allThreads, { includeChildThreads: true });
+
+    expect(searchThreadList(searchable, "oauth", new Map(), now).results.map((t) => t.id)).toEqual([
+      sideChat.id,
+    ]);
+    expect(searchThreadList(searchable, "audit", new Map(), now).results.map((t) => t.id)).toEqual([
+      appSubagent.id,
+    ]);
+    expect(
+      searchThreadList(searchable, "cookies", new Map(), now).results.map((t) => t.id),
+    ).toEqual([providerSubagent.id]);
+    expect(
+      searchThreadList(searchable, "billing", new Map(), now).results.map((t) => t.id),
+    ).toEqual([]);
+  });
+
+  it("resolves parent context for child threads across array and map indexes", () => {
+    const expectedParentKey = scopedThreadKey(scopeThreadRef(envA, liveParentId));
+    const byScopedKey = new Map(
+      allThreads.map((thread) => [
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        thread,
+      ]),
+    );
+    const byEntityKey = new Map(
+      allThreads.map((thread) => [
+        threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        thread,
+      ]),
+    );
+
+    for (const index of [allThreads, byScopedKey, byEntityKey] as const) {
+      expect(resolveSearchResultParentContext(liveParent, index)).toBeNull();
+      expect(resolveSearchResultParentContext(workflowStep, index)).toBeNull();
+      expect(resolveSearchResultParentContext(sideChat, index)).toEqual({
+        kind: "side-chat",
+        parentKey: expectedParentKey,
+        parentTitle: "Auth refactor",
+      });
+      expect(resolveSearchResultParentContext(appSubagent, index)).toEqual({
+        kind: "subagent",
+        parentKey: expectedParentKey,
+        parentTitle: "Auth refactor",
+      });
+      expect(resolveSearchResultParentContext(providerSubagent, index)).toEqual({
+        kind: "provider-subagent",
+        parentKey: expectedParentKey,
+        parentTitle: "Auth refactor",
+      });
+      expect(resolveSearchResultParentContext(nestedSubagent, index)).toEqual({
+        kind: "provider-subagent",
+        parentKey: expectedParentKey,
+        parentTitle: "Auth refactor",
+      });
+      expect(resolveSearchResultParentContext(sideChatOfArchivedParent, index)).toBeNull();
+      expect(resolveSearchResultParentContext(nestedUnderArchivedParent, index)).toBeNull();
+      expect(resolveSearchResultParentContext(childOfArchivedSubagent, index)).toBeNull();
+      expect(resolveSearchResultParentContext(orphanSideChat, index)).toBeNull();
+      expect(resolveSearchResultParentContext(childOfWorkflowStep, index)).toBeNull();
+      expect(resolveSearchResultParentContext(cycleA, index)).toBeNull();
+    }
+
+    // Respects environment scoping when two environments share the same thread ID.
+    const envBParent = makeThread({
+      id: liveParentId,
+      environmentId: envB,
+      title: "Remote auth refactor",
+      lineage: {
+        rootThreadId: liveParentId,
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const envBSideChat = makeThread({
+      id: "side-chat-env-b",
+      environmentId: envB,
+      title: "Remote side chat",
+      lineage: {
+        rootThreadId: liveParentId,
+        parentThreadId: liveParentId,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    });
+    expect(
+      resolveSearchResultParentContext(envBSideChat, [liveParent, envBParent, envBSideChat]),
+    ).toEqual({
+      kind: "side-chat",
+      parentKey: scopedThreadKey(scopeThreadRef(envB, liveParentId)),
+      parentTitle: "Remote auth refactor",
+    });
+  });
 });
 
 it("skips environments outside projectIdsByEnvironment", () => {

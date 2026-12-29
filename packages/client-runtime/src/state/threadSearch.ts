@@ -1,9 +1,10 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadFamily,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestrationSearchThreadsInput,
@@ -32,6 +33,8 @@ import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
+import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
+import { sideThreadKindOf } from "../sideThread.ts";
 import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
@@ -678,24 +681,197 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
   );
 }
 
+export interface FilterSearchableThreadsOptions {
+  /**
+   * Include non-archived side chats and subagent child threads whose listed
+   * ancestor is live and not archived. Workflow steps and remote delegates
+   * remain excluded.
+   */
+  readonly includeChildThreads?: boolean;
+}
+
+export type SearchResultChildKind = "side-chat" | "subagent" | "provider-subagent";
+
+export interface SearchResultParentContext {
+  readonly kind: SearchResultChildKind;
+  readonly parentKey: string;
+  readonly parentTitle: string;
+}
+
+export type SearchResultParentContextThread = Pick<
+  EnvironmentThreadShell,
+  "environmentId" | "id" | "lineage" | "title"
+> & {
+  readonly archivedAt?:
+    | EnvironmentThreadShell["archivedAt"]
+    | OrchestrationV2ThreadShell["archivedAt"]
+    | undefined;
+  readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+  readonly creationSource?: OrchestrationV2ThreadShell["creationSource"] | undefined;
+  readonly source?: Pick<OrchestrationV2ThreadShell, "creationSource"> | undefined;
+};
+
+export type SearchResultThreadIndex<T> = ReadonlyMap<string, T> | ReadonlyArray<T>;
+
+function isSearchableChildLineage(lineage: EnvironmentThreadShell["lineage"]): boolean {
+  if (lineage.workflowStep === true) return false;
+  if (lineage.sideChat === true) return lineage.parentThreadId !== null;
+  return lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null;
+}
+
+function resolveSearchResultChildKind(
+  thread: Pick<SearchResultParentContextThread, "lineage" | "creationSource" | "source">,
+): SearchResultChildKind | null {
+  if (thread.lineage.workflowStep === true) return null;
+  const creationSource = thread.creationSource ?? thread.source?.creationSource;
+  return sideThreadKindOf({
+    lineage: thread.lineage,
+    ...(creationSource === undefined ? {} : { creationSource }),
+  });
+}
+
+function isThreadMap<T>(index: SearchResultThreadIndex<T>): index is ReadonlyMap<string, T> {
+  return !Array.isArray(index);
+}
+
+function lookupThreadInIndex<T extends Pick<EnvironmentThreadShell, "environmentId" | "id">>(
+  index: SearchResultThreadIndex<T>,
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+): T | undefined {
+  if (isThreadMap(index)) {
+    return index.get(scopedThreadKey(ref)) ?? index.get(threadKey(ref));
+  }
+  return index.find(
+    (candidate) => candidate.environmentId === ref.environmentId && candidate.id === ref.threadId,
+  );
+}
+
 /**
- * Filters a thread list to top-level searchable conversations: excludes archived
- * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies.
+ * Filters a thread list to searchable conversations, excluding archived threads,
+ * remote delegates, workflow steps, and departed copies. Pass `includeChildThreads`
+ * to also keep non-archived side chats and subagents with a live listed ancestor.
  */
 export function filterSearchableThreads<
   T extends MovableThread &
     Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
       readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
     },
->(threads: ReadonlyArray<T>): T[] {
-  return filterWithoutMovedCopies(
-    threads,
-    (thread) =>
-      thread.archivedAt === null &&
-      thread.delegatedFrom == null &&
-      isListedThreadLineage(thread.lineage),
-  );
+>(threads: ReadonlyArray<T>, options?: FilterSearchableThreadsOptions): T[] {
+  if (options?.includeChildThreads !== true) {
+    return filterWithoutMovedCopies(
+      threads,
+      (thread) =>
+        thread.archivedAt === null &&
+        thread.delegatedFrom == null &&
+        isListedThreadLineage(thread.lineage),
+    );
+  }
+
+  const byKey = new Map<string, T>();
+  const movedCopies = new Set<string>();
+  for (const thread of threads) {
+    byKey.set(threadKey({ environmentId: thread.environmentId, threadId: thread.id }), thread);
+    if (thread.movedFrom !== undefined) {
+      movedCopies.add(threadKey(thread.movedFrom));
+    }
+  }
+
+  const ancestorSearchable = new Map<string, boolean>();
+  const hasLiveListedAncestor = (thread: T): boolean => {
+    const startKey = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
+    const cached = ancestorSearchable.get(startKey);
+    if (cached !== undefined) return cached;
+
+    const path: string[] = [startKey];
+    const visited = new Set<string>(path);
+    let current: T = thread;
+    let valid = false;
+
+    for (;;) {
+      const parentId = current.lineage.parentThreadId;
+      if (parentId === null) break;
+      const parentKey = threadKey({ environmentId: current.environmentId, threadId: parentId });
+      const cachedParent = ancestorSearchable.get(parentKey);
+      if (cachedParent !== undefined) {
+        valid = cachedParent;
+        break;
+      }
+      if (visited.has(parentKey)) break;
+      visited.add(parentKey);
+      const parent = byKey.get(parentKey);
+      if (
+        parent === undefined ||
+        parent.archivedAt !== null ||
+        parent.delegatedFrom != null ||
+        parent.handoff?.state === "departed" ||
+        movedCopies.has(parentKey) ||
+        parent.lineage.workflowStep === true
+      ) {
+        break;
+      }
+      if (isListedThreadLineage(parent.lineage)) {
+        valid = true;
+        break;
+      }
+      path.push(parentKey);
+      current = parent;
+    }
+
+    for (const key of path) {
+      ancestorSearchable.set(key, valid);
+    }
+    return valid;
+  };
+
+  return filterWithoutMovedCopies(threads, (thread) => {
+    if (thread.archivedAt !== null || thread.delegatedFrom != null) return false;
+    if (isListedThreadLineage(thread.lineage)) return true;
+    return isSearchableChildLineage(thread.lineage) && hasLiveListedAncestor(thread);
+  });
+}
+
+/**
+ * Resolves the child kind and nearest live listed ancestor for a matched child
+ * thread, or `null` for listed threads, workflow steps, or archived/missing parents.
+ */
+export function resolveSearchResultParentContext(
+  thread: SearchResultParentContextThread,
+  threadIndex: SearchResultThreadIndex<SearchResultParentContextThread>,
+): SearchResultParentContext | null {
+  const kind = resolveSearchResultChildKind(thread);
+  if (kind === null) return null;
+
+  const visited = new Set<string>([
+    threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+  ]);
+  let current: SearchResultParentContextThread = thread;
+
+  for (;;) {
+    const parentId = current.lineage.parentThreadId;
+    if (parentId === null) return null;
+    const parentRef = scopeThreadRef(current.environmentId, parentId);
+    const parentEntityKey = threadKey(parentRef);
+    if (visited.has(parentEntityKey)) return null;
+    visited.add(parentEntityKey);
+
+    const parent = lookupThreadInIndex(threadIndex, parentRef);
+    if (
+      parent === undefined ||
+      parent.archivedAt != null ||
+      parent.delegatedFrom != null ||
+      parent.lineage.workflowStep === true
+    ) {
+      return null;
+    }
+    if (isListedThreadLineage(parent.lineage)) {
+      return {
+        kind,
+        parentKey: scopedThreadKey(scopeThreadRef(parent.environmentId, parent.id)),
+        parentTitle: parent.title,
+      };
+    }
+    current = parent;
+  }
 }
 
 /**

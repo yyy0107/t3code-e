@@ -1,3 +1,5 @@
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
@@ -8,8 +10,19 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadListRowsAreEqual,
+  type ThreadListSection,
   type ThreadListSectionsConfig,
 } from "@t3tools/client-runtime/state/thread-list";
+import type { SidebarChildThreadEntry } from "@t3tools/client-runtime/state/sidebar-child-threads";
+import type {
+  ParentChildRowMeta,
+  ThreadListChildRowItem,
+} from "@t3tools/client-runtime/state/thread-list-child-rows";
+import {
+  resolveThreadActivityTimestamp,
+  toSortableTimestamp,
+} from "@t3tools/client-runtime/state/thread-sort";
+import type { SidebarRowLayout, SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -27,13 +40,22 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  resolveSearchResultParentContext,
+  threadSearchMatchKey,
+  threadSearchSubject,
+  type EnvironmentThreadSearchMatch,
+  type SearchResultParentContext,
+} from "@t3tools/client-runtime/state/thread-search";
 import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { isListedThreadLineage, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SidebarProjectGroupingMode, SidebarSectionId } from "@t3tools/contracts/settings";
+import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigationState } from "@react-navigation/native";
 import {
   use,
   useEffect,
@@ -64,8 +86,16 @@ import {
   deriveCenteredContentHorizontalPadding,
 } from "../../lib/layout";
 import { Chip } from "../../components/ui/Chip";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { RelativeTime } from "../../components/RelativeTime";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { useDelegatedUnderParent } from "../../state/entities";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -88,6 +118,25 @@ import {
   useThreadListSnoozePresets,
 } from "../threads/useThreadList";
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
+import {
+  ParentChildCollapseToggle,
+  SidebarChildThreadRow,
+  SidebarChildToggleRow,
+} from "../threads/SidebarChildThreadRow";
+import {
+  selectedThreadRowColors,
+  THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+  THREAD_LIST_ROW_DIVIDERS,
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+} from "../threads/thread-list-row-appearance";
+import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
+import {
+  selectInspectorThreadKeyFromNavigationState,
+  useMobileSidebarChildThreads,
+} from "../threads/useMobileSidebarChildThreads";
+import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
@@ -214,7 +263,202 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
-type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
+type HomeChildRowListItem = {
+  readonly type: "list-child-row";
+  readonly key: string;
+  readonly childRow: ThreadListChildRowItem;
+};
+
+type HomeChildSearchListItem = {
+  readonly type: "list-child-search";
+  readonly key: string;
+  readonly thread: EnvironmentThreadShell;
+  readonly parentContext: SearchResultParentContext;
+  readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
+};
+
+type HomeListItem =
+  | ThreadListRowItem
+  | ThreadListShelfSpacerItem
+  | HomeChildRowListItem
+  | HomeChildSearchListItem;
+
+interface ParentRowChildInfo {
+  readonly section: ThreadListSection;
+  readonly parentMeta: ParentChildRowMeta;
+}
+
+function hideSubagentsInRowLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  if (layout.hidden.some((token) => token.id === "subagents")) return layout;
+  const moved: SidebarRowToken[] = [];
+  const strip = (line: ReadonlyArray<SidebarRowToken>) =>
+    line.filter((token) => {
+      if (token.id === "subagents") {
+        moved.push(token);
+        return false;
+      }
+      return true;
+    });
+  const top = strip(layout.top);
+  const middle = strip(layout.middle);
+  const bottom = strip(layout.bottom);
+  if (moved.length === 0) return layout;
+  return {
+    top,
+    middle,
+    bottom,
+    hidden: [...layout.hidden, ...moved],
+    keepLines: layout.keepLines,
+  };
+}
+
+function childRowItemsAreEqual(
+  previous: ThreadListChildRowItem,
+  item: ThreadListChildRowItem,
+): boolean {
+  if (
+    previous.kind !== item.kind ||
+    previous.key !== item.key ||
+    previous.parentKey !== item.parentKey ||
+    previous.isLastInParent !== item.isLastInParent
+  ) {
+    return false;
+  }
+  if (previous.kind === "child-thread" && item.kind === "child-thread") {
+    return (
+      previous.highlight === item.highlight &&
+      previous.entry.thread === item.entry.thread &&
+      previous.entry.kind === item.entry.kind &&
+      previous.entry.status === item.entry.status &&
+      previous.entry.needsAttention === item.entry.needsAttention &&
+      previous.entry.isActive === item.entry.isActive &&
+      previous.entry.activityTimestampMs === item.entry.activityTimestampMs
+    );
+  }
+  if (previous.kind === "child-overflow-toggle" && item.kind === "child-overflow-toggle") {
+    return previous.hiddenCount === item.hiddenCount && previous.expanded === item.expanded;
+  }
+  if (previous.kind === "child-completed-toggle" && item.kind === "child-completed-toggle") {
+    return previous.completedCount === item.completedCount && previous.expanded === item.expanded;
+  }
+  return false;
+}
+
+function HomeChildSearchRow(props: {
+  readonly item: HomeChildSearchListItem;
+  readonly pane: "screen" | "sidebar";
+  readonly primarySelected: boolean;
+  readonly secondarySelected: boolean;
+  readonly searchQuery: string;
+  readonly onPress: (item: HomeChildSearchListItem) => void;
+}) {
+  const gt = useGT();
+  const { item, primarySelected, secondarySelected, onPress } = props;
+  const { thread, parentContext, searchMatch } = item;
+  const sidebarPane = props.pane === "sidebar";
+  const isSideChat = parentContext.kind === "side-chat";
+  const kindLabel = isSideChat ? gt`Side chat` : gt`Subagent`;
+  const parentTitle = parentContext.parentTitle.trim();
+  const hintLabel = parentTitle ? `${kindLabel} · ${parentTitle}` : kindLabel;
+  const title = thread.title.trim() || kindLabel;
+  const activityTimestamp = resolveThreadActivityTimestamp(thread) ?? thread.createdAt;
+  const foregroundClassName = sidebarPane ? "text-drawer-foreground" : "text-foreground";
+  const tertiaryForegroundClassName = sidebarPane
+    ? "text-drawer-foreground-muted"
+    : "text-foreground-tertiary";
+  const tertiaryIconTintClassName = sidebarPane
+    ? "accent-drawer-foreground-muted"
+    : "accent-foreground-tertiary";
+  const backgroundClassName = primarySelected
+    ? "bg-thread-selected"
+    : secondarySelected
+      ? "bg-primary/12"
+      : sidebarPane
+        ? "bg-drawer"
+        : "bg-screen";
+
+  const content = (
+    <View className="gap-1">
+      <View className="flex-row items-center gap-2">
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "min-w-0 flex-1 text-base font-t3-medium",
+            primarySelected ? selectedThreadRowColors.foregroundClassName : foregroundClassName,
+          )}
+        >
+          {title}
+        </Text>
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "shrink-0 text-xs tabular-nums",
+            primarySelected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : tertiaryForegroundClassName,
+          )}
+        >
+          <RelativeTime timestamp={activityTimestamp} />
+        </Text>
+      </View>
+      <View className="flex-row items-center gap-1.5">
+        <SymbolView
+          name={isSideChat ? "bubble.left.and.bubble.right" : "robot"}
+          size={11}
+          tintColorClassName={
+            primarySelected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : tertiaryIconTintClassName
+          }
+          type="monochrome"
+        />
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "min-w-0 flex-1 text-xs",
+            primarySelected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : tertiaryForegroundClassName,
+          )}
+        >
+          {hintLabel}
+        </Text>
+      </View>
+      {searchMatch ? (
+        <ThreadSearchMatchExcerpt
+          sidebar={sidebarPane}
+          match={searchMatch}
+          query={props.searchQuery}
+          selected={primarySelected}
+        />
+      ) : null}
+    </View>
+  );
+
+  return (
+    <View style={sidebarPane ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
+      <RowPressable
+        accessibilityLabel={`${kindLabel}, ${title}, ${parentTitle}`}
+        accessibilityRole="button"
+        accessibilityState={{ selected: primarySelected || secondarySelected }}
+        className={backgroundClassName}
+        interactionClassName={sidebarPane ? "bg-thread-hover" : "bg-row-hover"}
+        interactionOpacity={primarySelected ? 0 : 1}
+        onPress={() => onPress(item)}
+        style={sidebarPane ? THREAD_LIST_SIDEBAR_ROW_STYLE : undefined}
+      >
+        {sidebarPane ? (
+          content
+        ) : (
+          <View>
+            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{content}</View>
+            {THREAD_LIST_ROW_DIVIDERS ? <View className="ml-5 h-px bg-border-subtle" /> : null}
+          </View>
+        )}
+      </RowPressable>
+    </View>
+  );
+}
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -293,8 +537,24 @@ export function HomeScreen(props: HomeScreenProps) {
   const columnMetrics = useNativeColumnLayoutMetrics();
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const activeNewTask = useActiveNewTask();
-  const sidebarRowThreadKey = useSidebarRowThreadKey(primaryColumn?.selectedThreadKey ?? null);
-  const selectedThreadKey = activeNewTask ? null : sidebarRowThreadKey;
+  const { fileInspector } = useWorkspacePaneState();
+  const selectDetail = useSelectWorkspaceDetail();
+  const allThreadShells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const inspectorThreadKey = useNavigationState(selectInspectorThreadKeyFromNavigationState);
+  const routeOpenThreadKey = activeNewTask ? null : (primaryColumn?.selectedThreadKey ?? null);
+  const sidebarRowThreadKey = useSidebarRowThreadKey(routeOpenThreadKey);
+  const childThreads = useMobileSidebarChildThreads({
+    threads: allThreadShells,
+    delegatedUnderParent,
+    openThreadKey: sidebarRowThreadKey,
+    inspectorThreadKey: activeNewTask ? null : inspectorThreadKey,
+  });
+  const selectedThreadKey = childThreads.highlightState.primaryHighlightKey;
+  const listedSelectedThreadKey =
+    childThreads.highlightState.forceExpandParentKey ?? selectedThreadKey;
+  const rowLayoutWithoutSubagents = useMemo(() => hideSubagentsInRowLayout(rowLayout), [rowLayout]);
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const fullSwipeWidth = primaryColumn && columnMetrics ? columnMetrics.width - 20 : undefined;
   const queuedThreadKeys = useQueuedThreadKeys();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -462,7 +722,7 @@ export function HomeScreen(props: HomeScreenProps) {
     selectionKey: `${props.selectedEnvironmentId ?? "all"}:${props.selectedProjectKey ?? "all"}`,
     selectedEnvironmentId: props.selectedEnvironmentId,
     query: props.searchQuery,
-    selectedThreadKey,
+    selectedThreadKey: listedSelectedThreadKey,
   });
   const handleSettleThread = props.onSettleThread;
   const handleSnoozeThread = props.onSnoozeThread;
@@ -530,7 +790,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: scopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
-    selectedThreadKey,
+    selectedThreadKey: listedSelectedThreadKey,
   });
   const scratchProjectKeys = useMemo(
     () =>
@@ -637,7 +897,7 @@ export function HomeScreen(props: HomeScreenProps) {
     sections: sectionsConfig,
     snoozedShelfExpanded,
     settledShelfExpanded,
-    selectedThreadKey,
+    selectedThreadKey: listedSelectedThreadKey,
     toggledGroupKeys,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
@@ -655,6 +915,224 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     onSelectThread(thread);
   };
+  const openChildThread = (
+    thread: EnvironmentThreadShell,
+    parentKey: string | null,
+    messageId?: MessageId,
+  ) => {
+    if (messageId) {
+      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    }
+    const presentation = resolveMobileSideThreadPresentation({
+      inspectorAvailable: fileInspector.supported,
+    });
+    if (presentation === "inspector") {
+      const resolvedParentKey =
+        parentKey ??
+        childThreads.childToParentKey.get(scopedThreadKey(thread.environmentId, thread.id)) ??
+        null;
+      const parentRef = resolvedParentKey === null ? null : parseScopedThreadKey(resolvedParentKey);
+      if (parentRef !== null) {
+        selectDetail({
+          name: "Thread",
+          params: {
+            environmentId: String(parentRef.environmentId),
+            threadId: String(parentRef.threadId),
+            inspector: {
+              type: "thread",
+              environmentId: String(thread.environmentId),
+              threadId: String(thread.id),
+            },
+          },
+        });
+        return;
+      }
+    }
+    onSelectThread(thread);
+  };
+  const handlePressChildRow = (entry: SidebarChildThreadEntry) => {
+    openSwipeableRef.current?.close();
+    openChildThread(entry.thread, entry.parentKey);
+  };
+  const handleOpenChildFullScreen = (entry: SidebarChildThreadEntry) => {
+    openSwipeableRef.current?.close();
+    onSelectThread(entry.thread);
+  };
+  const handleStopChildThread = (entry: SidebarChildThreadEntry) => {
+    openSwipeableRef.current?.close();
+    const label = entry.thread.title.trim() || gt`Subagent`;
+    Dialog.confirm({
+      title: gt`Stop agent?`,
+      message: gt`Stop ${{ label }}?`,
+      confirmText: gt({ context: "verb, confirm button" })`Stop`,
+      destructive: true,
+      onConfirm: () => {
+        void interruptTurn({
+          environmentId: entry.thread.environmentId,
+          input: { threadId: entry.thread.id },
+        }).then((result) => {
+          if (result._tag === "Failure") {
+            Dialog.alert(gt`Could not stop agent`);
+          }
+        });
+      },
+    });
+  };
+  const handleToggleChildRow = (
+    item: Extract<
+      ThreadListChildRowItem,
+      { readonly kind: "child-overflow-toggle" | "child-completed-toggle" }
+    >,
+  ) => {
+    openSwipeableRef.current?.close();
+    if (item.kind === "child-overflow-toggle") {
+      childThreads.toggleOverflow(item.parentKey);
+    } else {
+      childThreads.toggleCompleted(item.parentKey);
+    }
+  };
+  const handlePressChildSearchRow = (item: HomeChildSearchListItem) => {
+    openSwipeableRef.current?.close();
+    openChildThread(item.thread, item.parentContext.parentKey, item.searchMatch?.messageId);
+  };
+  const childSearchItems = useMemo<ReadonlyArray<HomeChildSearchListItem>>(() => {
+    if (!hasSearchQuery || props.attentionOnly) return [];
+    const foldedQuery = foldSearchQuery(props.searchQuery);
+    if (foldedQuery.length === 0) return [];
+    const allThreadsByKey = new Map<string, EnvironmentThreadShell>();
+    for (const thread of allThreadShells) {
+      allThreadsByKey.set(scopedThreadKey(thread.environmentId, thread.id), thread);
+    }
+    const listedKeys = new Set<string>();
+    for (const item of threadListItems) {
+      if (item.type === "list-thread") {
+        listedKeys.add(scopedThreadKey(item.item.thread.environmentId, item.item.thread.id));
+      }
+    }
+    const scopedProjectKeys =
+      scopedProjectGroup === null
+        ? null
+        : new Set(
+            scopedProjectGroup.projectRefs.map((ref) =>
+              scopedProjectKey(ref.environmentId, ref.projectId),
+            ),
+          );
+    const serverMatchByKey = new Map<string, EnvironmentThreadSearchMatch>();
+    for (const match of threadSearch.matches) {
+      serverMatchByKey.set(threadSearchMatchKey(match), match);
+    }
+    const nowMs = Date.parse(now) || 0;
+    const candidates = filterSearchableThreads(allThreadShells, { includeChildThreads: true });
+    const matched: Array<{
+      readonly item: HomeChildSearchListItem;
+      readonly score: number;
+      readonly activityMs: number;
+    }> = [];
+    for (const thread of candidates) {
+      if (isListedThreadLineage(thread.lineage)) continue;
+      if (
+        props.selectedEnvironmentId !== null &&
+        thread.environmentId !== props.selectedEnvironmentId
+      ) {
+        continue;
+      }
+      if (
+        scopedProjectKeys !== null &&
+        !scopedProjectKeys.has(scopedProjectKey(thread.environmentId, thread.projectId))
+      ) {
+        continue;
+      }
+      const key = scopedThreadKey(thread.environmentId, thread.id);
+      if (listedKeys.has(key)) continue;
+      const parentContext = resolveSearchResultParentContext(thread, allThreadsByKey);
+      if (parentContext === null) continue;
+      const subject = threadSearchSubject(
+        thread,
+        searchProjectTitleByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ??
+          null,
+        searchEnvironmentLabelById?.get(thread.environmentId) ?? null,
+      );
+      const titleMatch = scoreThreadSearch(foldedQuery, subject, nowMs, { picks: false });
+      const serverMatch = serverMatchByKey.get(
+        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      );
+      if (titleMatch === null && serverMatch === undefined) continue;
+      const activityMs =
+        toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? thread.createdAt) ?? 0;
+      matched.push({
+        item: {
+          type: "list-child-search",
+          key: `child-search:${key}`,
+          thread,
+          parentContext,
+          searchMatch: titleMatch === null ? serverMatch : undefined,
+        },
+        score: titleMatch?.score ?? 0,
+        activityMs,
+      });
+    }
+    matched.sort((left, right) => right.score - left.score || right.activityMs - left.activityMs);
+    return matched.map((entry) => entry.item);
+  }, [
+    allThreadShells,
+    hasSearchQuery,
+    now,
+    props.attentionOnly,
+    props.searchQuery,
+    props.selectedEnvironmentId,
+    scopedProjectGroup,
+    searchEnvironmentLabelById,
+    searchProjectTitleByKey,
+    threadListItems,
+    threadSearch.matches,
+  ]);
+  const { homeBaseListItems, parentRowInfoByKey } = (() => {
+    const parentInfoMap = new Map<string, ParentRowChildInfo>();
+    if (hasSearchQuery) {
+      return {
+        homeBaseListItems:
+          childSearchItems.length === 0
+            ? (threadListItems as ReadonlyArray<Exclude<HomeListItem, ThreadListShelfSpacerItem>>)
+            : [...threadListItems, ...childSearchItems],
+        parentRowInfoByKey: parentInfoMap,
+      };
+    }
+    const spliced: Array<Exclude<HomeListItem, ThreadListShelfSpacerItem>> = [];
+    let inWorkingShelf = false;
+    for (const item of threadListItems) {
+      if (item.type === "list-working-shelf") {
+        inWorkingShelf = true;
+      } else if (item.type === "list-snoozed-shelf" || item.type === "list-settled-shelf") {
+        inWorkingShelf = false;
+      }
+      spliced.push(item);
+      if (item.type !== "list-thread") continue;
+      const parentKey = scopedThreadKey(item.item.thread.environmentId, item.item.thread.id);
+      const section: ThreadListSection = item.item.snoozed
+        ? "snoozed"
+        : item.item.variant === "slim"
+          ? "settled"
+          : item.item.pinned
+            ? "pinned"
+            : inWorkingShelf
+              ? "working"
+              : "active";
+      const childRows = childThreads.getParentChildRows(section, parentKey);
+      if (childRows === null) continue;
+      parentInfoMap.set(parentKey, { section, parentMeta: childRows.parentMeta });
+      for (const childRow of childRows.items) {
+        spliced.push({
+          type: "list-child-row",
+          key: childRow.key,
+          childRow,
+        });
+      }
+    }
+    return {
+      homeBaseListItems: spliced,
+      parentRowInfoByKey: parentInfoMap,
+    };
+  })();
   const visibleThreads = threadListItems.flatMap((item) =>
     item.type === "list-thread" ? [item.item.thread] : [],
   );
@@ -688,7 +1166,8 @@ export function HomeScreen(props: HomeScreenProps) {
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
-  const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const scrollAnchorItems = insertThreadListShelfSpacer(threadListItems);
+  const homeListItems = insertThreadListShelfSpacer(homeBaseListItems);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -707,7 +1186,7 @@ export function HomeScreen(props: HomeScreenProps) {
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
-  const listMounted = hasAnyThreads && (Platform.OS !== "android" || threadListItems.length > 0);
+  const listMounted = hasAnyThreads && (Platform.OS !== "android" || homeBaseListItems.length > 0);
   // Android unmounts the list for an empty search. A remount measures rows afresh, so a pixel
   // offset drifts; anchor on the row that was at the top when returning to the unfiltered list.
   const [lastListMounted, setLastListMounted] = useState(listMounted);
@@ -726,10 +1205,10 @@ export function HomeScreen(props: HomeScreenProps) {
     estimatedItemSize: ESTIMATED_THREAD_LIST_ROW_HEIGHT,
     nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
-    hasShelves: homeListItems !== threadListItems,
+    hasShelves: homeListItems !== homeBaseListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
-    homeListItems,
+    scrollAnchorItems,
     props.visible &&
       !hasSearchQuery &&
       !props.attentionOnly &&
@@ -742,6 +1221,25 @@ export function HomeScreen(props: HomeScreenProps) {
     () => listRef.current?.getState(),
     props.attentionOnly,
   );
+  const maintainHomeVisibleContentPosition = {
+    data: true as const,
+    size: true as const,
+    shouldRestorePosition: (
+      item: HomeListItem,
+      index: number,
+      data: ReadonlyArray<HomeListItem>,
+    ): boolean => {
+      if (
+        data !== homeListItems ||
+        item.type === "list-shelf-spacer" ||
+        item.type === "list-child-row" ||
+        item.type === "list-child-search"
+      ) {
+        return false;
+      }
+      return maintainVisibleContentPosition.shouldRestorePosition(item, index, scrollAnchorItems);
+    },
+  };
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
     props.visible && tabActive,
@@ -756,6 +1254,19 @@ export function HomeScreen(props: HomeScreenProps) {
   const homeItemsAreEqual = (previous: HomeListItem, item: HomeListItem): boolean => {
     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
       return true;
+    }
+    if (previous.type === "list-child-row" && item.type === "list-child-row") {
+      return childRowItemsAreEqual(previous.childRow, item.childRow);
+    }
+    if (previous.type === "list-child-search" && item.type === "list-child-search") {
+      return (
+        previous.key === item.key &&
+        previous.thread === item.thread &&
+        previous.parentContext.kind === item.parentContext.kind &&
+        previous.parentContext.parentKey === item.parentContext.parentKey &&
+        previous.parentContext.parentTitle === item.parentContext.parentTitle &&
+        previous.searchMatch === item.searchMatch
+      );
     }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
       return threadListRowsAreEqual(previous, item);
@@ -777,6 +1288,46 @@ export function HomeScreen(props: HomeScreenProps) {
   const renderRow = (item: HomeListItem) => {
     if (item.type === "list-shelf-spacer") {
       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
+    }
+    if (item.type === "list-child-row") {
+      const { childRow } = item;
+      if (childRow.kind === "child-thread") {
+        const childPermissions =
+          rowPermissionsByEnvironmentId.get(childRow.entry.thread.environmentId) ??
+          DEFAULT_THREAD_ROW_PERMISSIONS;
+        return (
+          <SidebarChildThreadRow
+            item={childRow}
+            pane={sidebarSurface ? "sidebar" : "screen"}
+            canOperateThread={childPermissions.canOperateThread}
+            onPress={handlePressChildRow}
+            onOpenFullScreen={fileInspector.supported ? handleOpenChildFullScreen : undefined}
+            onRename={(entry) => handleRenameThread(entry.thread)}
+            onStop={handleStopChildThread}
+            onArchive={(entry) => props.onArchiveThread(entry.thread)}
+          />
+        );
+      }
+      return (
+        <SidebarChildToggleRow
+          item={childRow}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          onPress={handleToggleChildRow}
+        />
+      );
+    }
+    if (item.type === "list-child-search") {
+      const childKey = scopedThreadKey(item.thread.environmentId, item.thread.id);
+      return (
+        <HomeChildSearchRow
+          item={item}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          primarySelected={childKey === selectedThreadKey}
+          secondarySelected={childKey === childThreads.highlightState.secondaryHighlightKey}
+          searchQuery={item.searchMatch ? threadSearch.query : ""}
+          onPress={handlePressChildSearchRow}
+        />
+      );
     }
     if (item.type === "list-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -931,12 +1482,16 @@ export function HomeScreen(props: HomeScreenProps) {
       : undefined;
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
-    return (
+    const parentInfo = hasSearchQuery ? undefined : parentRowInfoByKey.get(threadKey);
+    const parentRowSelected = threadKey === selectedThreadKey;
+    const parentRowNode = (
       <ThreadListRow
         threadSwipes={threadSwipes}
-        rowLayout={rowLayout}
+        rowLayout={
+          parentInfo?.parentMeta.hideSubagentsBadge ? rowLayoutWithoutSubagents : rowLayout
+        }
         pane={sidebarSurface ? "sidebar" : "screen"}
-        selected={threadKey === selectedThreadKey}
+        selected={parentRowSelected}
         selectionMode={selectionMode}
         multiSelected={selectedThreadKeys.has(threadKey)}
         onStartMultiSelect={props.attentionOnly ? undefined : startSelection}
@@ -1012,6 +1567,29 @@ export function HomeScreen(props: HomeScreenProps) {
         activationKey={item.key}
       />
     );
+    if (!parentInfo?.parentMeta.hasChildren || selectionMode) {
+      return parentRowNode;
+    }
+    return (
+      <View className="relative">
+        {parentRowNode}
+        <View
+          className={
+            item.item.variant === "slim"
+              ? "absolute inset-y-0 left-0 z-10 justify-center"
+              : "absolute left-0 top-2 z-10"
+          }
+        >
+          <ParentChildCollapseToggle
+            collapsed={parentInfo.parentMeta.isParentCollapsed}
+            childCount={parentInfo.parentMeta.childCount}
+            selected={parentRowSelected}
+            pane={sidebarSurface ? "sidebar" : "screen"}
+            onPress={() => childThreads.toggleParentCollapsed(parentInfo.section, threadKey)}
+          />
+        </View>
+      </View>
+    );
   };
   const keyExtractor = (item: HomeListItem) => item.key;
 
@@ -1036,17 +1614,21 @@ export function HomeScreen(props: HomeScreenProps) {
     environmentLabelsById,
     searchQuery: props.searchQuery,
     selectedThreadKey,
+    secondaryHighlightKey: childThreads.highlightState.secondaryHighlightKey,
+    parentRowInfoByKey,
+    fileInspectorSupported: fileInspector.supported,
     selectionMode,
     selectedThreadKeys,
     preferredFolderProjectKey,
     folderScopeByKey,
     threadSearchMatchByKey,
     rowLayout,
+    rowLayoutWithoutSubagents,
     threadSwipes,
   };
 
   // A hidden list gets no layout, so it never reports its rows as laid out.
-  const hasRowsToLayOut = props.visible && hasAnyThreads && threadListItems.length > 0;
+  const hasRowsToLayOut = props.visible && hasAnyThreads && homeBaseListItems.length > 0;
   // Until the sidebar column measures itself, Home lays out with the screen's insets (the unfolded
   // Duo's bar edge), then jumps. The column reports presented only after that, so check the tab.
   const awaitsColumnInsets =
@@ -1307,7 +1889,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListItems.length === 0) {
+  if (Platform.OS === "android" && homeBaseListItems.length === 0) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
@@ -1354,19 +1936,23 @@ export function HomeScreen(props: HomeScreenProps) {
                 renderItem={renderItem}
                 keyExtractor={keyExtractor}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? `list-thread:${item.item.variant}`
+                    : item.type === "list-child-row"
+                      ? `list-child:${item.childRow.kind}`
+                      : item.type
                 }
                 itemsAreEqual={homeItemsAreEqual}
                 estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}
                 drawDistance={THREAD_LIST_DRAW_DISTANCE}
-                maintainVisibleContentPosition={maintainVisibleContentPosition}
+                maintainVisibleContentPosition={maintainHomeVisibleContentPosition}
                 recycleItems
                 extraData={extraData}
                 ListHeaderComponent={listHeader}
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  hasSearchQuery && threadListItems.length > 0 ? (
+                  hasSearchQuery && homeBaseListItems.length > 0 ? (
                     <ThreadSearchCoverageNotice
                       status={threadSearch.status}
                       isPending={threadSearch.isPending}

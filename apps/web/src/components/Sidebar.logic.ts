@@ -1473,6 +1473,86 @@ function sortProjectsByActivity<TProject extends SidebarProject>(
     .map(({ project }) => project);
 }
 
+export function resolveSidebarEffectivePrimaryHighlightKey(input: {
+  readonly primaryHighlightKey: string | null;
+  readonly routeThreadKey: string | null;
+  readonly routeRowThreadKey: string | null;
+  readonly childToParentKey: ReadonlyMap<string, string>;
+}): string | null {
+  const { primaryHighlightKey, routeThreadKey, routeRowThreadKey, childToParentKey } = input;
+  if (
+    primaryHighlightKey !== null &&
+    primaryHighlightKey === routeThreadKey &&
+    routeRowThreadKey !== null &&
+    routeThreadKey !== routeRowThreadKey &&
+    !childToParentKey.has(routeThreadKey)
+  ) {
+    return routeRowThreadKey;
+  }
+  return primaryHighlightKey;
+}
+
+const EMPTY_PARENT_TITLE_BY_CHILD_KEY: ReadonlyMap<string, string> = new Map();
+
+export function collectSidebarSearchableThreadsWithChildren<
+  T extends Pick<SidebarThreadSummary, "environmentId" | "id">,
+>(
+  listedThreads: readonly T[],
+  childrenByParent: ReadonlyMap<string, ReadonlyArray<T>>,
+): readonly T[] {
+  if (childrenByParent.size === 0) return listedThreads;
+  let hasAnyChildren = false;
+  for (const thread of listedThreads) {
+    const children = childrenByParent.get(
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    if (children !== undefined && children.length > 0) {
+      hasAnyChildren = true;
+      break;
+    }
+  }
+  if (!hasAnyChildren) return listedThreads;
+  const result: T[] = [...listedThreads];
+  for (const thread of listedThreads) {
+    const children = childrenByParent.get(
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    if (children !== undefined && children.length > 0) {
+      result.push(...children);
+    }
+  }
+  return result;
+}
+
+export function buildSidebarParentTitleByChildKey<
+  T extends Pick<SidebarThreadSummary, "environmentId" | "id" | "title">,
+>(
+  threads: readonly T[],
+  childrenByParent: ReadonlyMap<string, ReadonlyArray<Pick<T, "environmentId" | "id">>>,
+): ReadonlyMap<string, string> {
+  if (childrenByParent.size === 0) return EMPTY_PARENT_TITLE_BY_CHILD_KEY;
+  const titleByParentKey = new Map<string, string>();
+  for (const thread of threads) {
+    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    if (childrenByParent.has(key)) {
+      titleByParentKey.set(key, thread.title);
+    }
+  }
+  if (titleByParentKey.size === 0) return EMPTY_PARENT_TITLE_BY_CHILD_KEY;
+  const parentTitleByChildKey = new Map<string, string>();
+  for (const [parentKey, children] of childrenByParent) {
+    const parentTitle = titleByParentKey.get(parentKey);
+    if (parentTitle === undefined) continue;
+    for (const child of children) {
+      parentTitleByChildKey.set(
+        scopedThreadKey(scopeThreadRef(child.environmentId, child.id)),
+        parentTitle,
+      );
+    }
+  }
+  return parentTitleByChildKey;
+}
+
 export function sortScopedProjectsForSidebar<
   TProject extends ScopedSidebarProject,
   TThread extends ScopedSidebarThread,

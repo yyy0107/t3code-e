@@ -1,6 +1,21 @@
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
+import type { SidebarChildThreadEntry } from "@t3tools/client-runtime/state/sidebar-child-threads";
+import type {
+  ParentChildRowMeta,
+  ThreadListChildRowItem,
+} from "@t3tools/client-runtime/state/thread-list-child-rows";
+import {
+  resolveThreadActivityTimestamp,
+  toSortableTimestamp,
+} from "@t3tools/client-runtime/state/thread-sort";
+import type { SidebarRowLayout, SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { isListedThreadLineage, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SidebarSectionId } from "@t3tools/contracts/settings";
+import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { useNavigationState } from "@react-navigation/native";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
@@ -11,6 +26,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadListRowsAreEqual,
+  type ThreadListSection,
   type ThreadListSectionsConfig,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
@@ -26,7 +42,14 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  resolveSearchResultParentContext,
+  threadSearchMatchKey,
+  threadSearchSubject,
+  type EnvironmentThreadSearchMatch,
+  type SearchResultParentContext,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   exitThreadSelection,
   IDLE_THREAD_SELECTION,
@@ -45,17 +68,25 @@ import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RelativeTime } from "../../components/RelativeTime";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import * as Dialog from "../../components/ui/Dialog";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { useBarInset } from "../../components/ui/useBarInset";
+import { cn } from "../../lib/cn";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
-import { useProjects } from "../../state/entities";
+import { useDelegatedUnderParent, useProjects } from "../../state/entities";
 import {
+  environmentThreadShells,
   searchThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
+  threadEnvironment,
   useThreadListOnScreen,
 } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
@@ -76,6 +107,22 @@ import {
   useThreadListSnoozePresets,
 } from "./useThreadList";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
+import {
+  ParentChildCollapseToggle,
+  SidebarChildThreadRow,
+  SidebarChildToggleRow,
+} from "./SidebarChildThreadRow";
+import {
+  selectedThreadRowColors,
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
+  THREAD_LIST_SIDEBAR_ROW_STYLE,
+} from "./thread-list-row-appearance";
+import { ThreadSearchMatchExcerpt } from "./thread-search-match";
+import {
+  selectInspectorThreadKeyFromNavigationState,
+  useMobileSidebarChildThreads,
+} from "./useMobileSidebarChildThreads";
+import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
@@ -131,15 +178,188 @@ import { useRememberThreadSearch } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 
+type SidebarChildRowListItem = {
+  readonly type: "list-child-row";
+  readonly key: string;
+  readonly childRow: ThreadListChildRowItem;
+};
+
+type SidebarChildSearchListItem = {
+  readonly type: "list-child-search";
+  readonly key: string;
+  readonly thread: EnvironmentThreadShell;
+  readonly parentContext: SearchResultParentContext;
+  readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
+};
+
 type SidebarListItem =
   | ThreadListRowItem
   | ThreadListShelfSpacerItem
+  | SidebarChildRowListItem
+  | SidebarChildSearchListItem
   | {
       readonly type: "list-show-more";
       readonly key: string;
       readonly hiddenCount: number;
       readonly state?: "loading" | "failed";
     };
+
+interface SidebarParentRowChildInfo {
+  readonly section: ThreadListSection;
+  readonly parentMeta: ParentChildRowMeta;
+}
+
+function hideSubagentsInSidebarRowLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  if (layout.hidden.some((token) => token.id === "subagents")) return layout;
+  const moved: SidebarRowToken[] = [];
+  const strip = (line: ReadonlyArray<SidebarRowToken>) =>
+    line.filter((token) => {
+      if (token.id === "subagents") {
+        moved.push(token);
+        return false;
+      }
+      return true;
+    });
+  const top = strip(layout.top);
+  const middle = strip(layout.middle);
+  const bottom = strip(layout.bottom);
+  if (moved.length === 0) return layout;
+  return {
+    top,
+    middle,
+    bottom,
+    hidden: [...layout.hidden, ...moved],
+    keepLines: layout.keepLines,
+  };
+}
+
+function sidebarChildRowsAreEqual(
+  previous: ThreadListChildRowItem,
+  item: ThreadListChildRowItem,
+): boolean {
+  if (
+    previous.kind !== item.kind ||
+    previous.key !== item.key ||
+    previous.parentKey !== item.parentKey ||
+    previous.isLastInParent !== item.isLastInParent
+  ) {
+    return false;
+  }
+  if (previous.kind === "child-thread" && item.kind === "child-thread") {
+    return (
+      previous.highlight === item.highlight &&
+      previous.entry.thread === item.entry.thread &&
+      previous.entry.kind === item.entry.kind &&
+      previous.entry.status === item.entry.status &&
+      previous.entry.needsAttention === item.entry.needsAttention &&
+      previous.entry.isActive === item.entry.isActive &&
+      previous.entry.activityTimestampMs === item.entry.activityTimestampMs
+    );
+  }
+  if (previous.kind === "child-overflow-toggle" && item.kind === "child-overflow-toggle") {
+    return previous.hiddenCount === item.hiddenCount && previous.expanded === item.expanded;
+  }
+  if (previous.kind === "child-completed-toggle" && item.kind === "child-completed-toggle") {
+    return previous.completedCount === item.completedCount && previous.expanded === item.expanded;
+  }
+  return false;
+}
+
+function SidebarChildSearchRow(props: {
+  readonly item: SidebarChildSearchListItem;
+  readonly primarySelected: boolean;
+  readonly secondarySelected: boolean;
+  readonly searchQuery: string;
+  readonly onPress: (item: SidebarChildSearchListItem) => void;
+}) {
+  const gt = useGT();
+  const { item, primarySelected, secondarySelected, onPress } = props;
+  const { thread, parentContext, searchMatch } = item;
+  const isSideChat = parentContext.kind === "side-chat";
+  const kindLabel = isSideChat ? gt`Side chat` : gt`Subagent`;
+  const parentTitle = parentContext.parentTitle.trim();
+  const hintLabel = parentTitle ? `${kindLabel} · ${parentTitle}` : kindLabel;
+  const title = thread.title.trim() || kindLabel;
+  const activityTimestamp = resolveThreadActivityTimestamp(thread) ?? thread.createdAt;
+  const backgroundClassName = primarySelected
+    ? "bg-thread-selected"
+    : secondarySelected
+      ? "bg-primary/12"
+      : "bg-drawer";
+
+  return (
+    <View style={THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE}>
+      <RowPressable
+        accessibilityLabel={`${kindLabel}, ${title}, ${parentTitle}`}
+        accessibilityRole="button"
+        accessibilityState={{ selected: primarySelected || secondarySelected }}
+        className={backgroundClassName}
+        interactionClassName="bg-thread-hover"
+        interactionOpacity={primarySelected ? 0 : 1}
+        onPress={() => onPress(item)}
+        style={THREAD_LIST_SIDEBAR_ROW_STYLE}
+      >
+        <View className="gap-1">
+          <View className="flex-row items-center gap-2">
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "min-w-0 flex-1 text-base font-t3-medium",
+                primarySelected
+                  ? selectedThreadRowColors.foregroundClassName
+                  : "text-drawer-foreground",
+              )}
+            >
+              {title}
+            </Text>
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "shrink-0 text-xs tabular-nums",
+                primarySelected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : "text-drawer-foreground-muted",
+              )}
+            >
+              <RelativeTime timestamp={activityTimestamp} />
+            </Text>
+          </View>
+          <View className="flex-row items-center gap-1.5">
+            <SymbolView
+              name={isSideChat ? "bubble.left.and.bubble.right" : "robot"}
+              size={11}
+              tintColorClassName={
+                primarySelected
+                  ? selectedThreadRowColors.mutedIconTintClassName
+                  : "accent-drawer-foreground-muted"
+              }
+              type="monochrome"
+            />
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "min-w-0 flex-1 text-xs",
+                primarySelected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : "text-drawer-foreground-muted",
+              )}
+            >
+              {hintLabel}
+            </Text>
+          </View>
+          {searchMatch ? (
+            <ThreadSearchMatchExcerpt
+              sidebar
+              match={searchMatch}
+              query={props.searchQuery}
+              selected={primarySelected}
+            />
+          ) : null}
+        </View>
+      </RowPressable>
+    </View>
+  );
+}
 
 interface ThreadNavigationSidebarProps {
   readonly width: number;
@@ -199,7 +419,28 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
     tabActive,
   );
-  const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
+  const allThreadShells = useAtomValueWhileVisible(
+    environmentThreadShells.quietThreadShellsAtom,
+    tabActive,
+  );
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const { fileInspector } = useWorkspacePaneState();
+  const inspectorThreadKey = useNavigationState(selectInspectorThreadKeyFromNavigationState);
+  const sidebarRowThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
+  const childThreads = useMobileSidebarChildThreads({
+    threads: allThreadShells,
+    delegatedUnderParent,
+    openThreadKey: sidebarRowThreadKey,
+    inspectorThreadKey,
+  });
+  const selectedThreadKey = childThreads.highlightState.primaryHighlightKey;
+  const listedSelectedThreadKey =
+    childThreads.highlightState.forceExpandParentKey ?? selectedThreadKey;
+  const rowLayoutWithoutSubagents = useMemo(
+    () => hideSubagentsInSidebarRowLayout(rowLayout),
+    [rowLayout],
+  );
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const environmentLabelsById = useSavedEnvironmentLabels();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -479,9 +720,149 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     sections: sectionsConfig,
     snoozedShelfExpanded,
     settledShelfExpanded,
-    selectedThreadKey,
+    selectedThreadKey: listedSelectedThreadKey,
     toggledGroupKeys,
   });
+  const childSearchItems = useMemo<ReadonlyArray<SidebarChildSearchListItem>>(() => {
+    if (!searching || attentionOnly) return [];
+    const foldedQuery = foldSearchQuery(props.searchQuery);
+    if (foldedQuery.length === 0) return [];
+    const allThreadsByKey = new Map<string, EnvironmentThreadShell>();
+    for (const thread of allThreadShells) {
+      allThreadsByKey.set(scopedThreadKey(thread.environmentId, thread.id), thread);
+    }
+    const listedKeys = new Set<string>();
+    for (const item of threadListItems) {
+      if (item.type === "list-thread") {
+        listedKeys.add(scopedThreadKey(item.item.thread.environmentId, item.item.thread.id));
+      }
+    }
+    const scopedProjectKeys =
+      selectedProjectScope === null
+        ? null
+        : new Set(
+            selectedProjectScope.projectRefs.map((ref) =>
+              scopedProjectKey(ref.environmentId, ref.projectId),
+            ),
+          );
+    const serverMatchByKey = new Map<string, EnvironmentThreadSearchMatch>();
+    for (const match of threadSearch.matches) {
+      serverMatchByKey.set(threadSearchMatchKey(match), match);
+    }
+    const nowMs = Date.parse(now) || 0;
+    const candidates = filterSearchableThreads(allThreadShells, { includeChildThreads: true });
+    const matched: Array<{
+      readonly item: SidebarChildSearchListItem;
+      readonly score: number;
+      readonly activityMs: number;
+    }> = [];
+    for (const thread of candidates) {
+      if (isListedThreadLineage(thread.lineage)) continue;
+      if (
+        options.selectedEnvironmentId !== null &&
+        thread.environmentId !== options.selectedEnvironmentId
+      ) {
+        continue;
+      }
+      if (
+        scopedProjectKeys !== null &&
+        !scopedProjectKeys.has(scopedProjectKey(thread.environmentId, thread.projectId))
+      ) {
+        continue;
+      }
+      const key = scopedThreadKey(thread.environmentId, thread.id);
+      if (listedKeys.has(key)) continue;
+      const parentContext = resolveSearchResultParentContext(thread, allThreadsByKey);
+      if (parentContext === null) continue;
+      const subject = threadSearchSubject(
+        thread,
+        searchProjectTitleByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ??
+          null,
+        searchEnvironmentLabelById?.get(thread.environmentId) ?? null,
+      );
+      const titleMatch = scoreThreadSearch(foldedQuery, subject, nowMs, { picks: false });
+      const serverMatch = serverMatchByKey.get(
+        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      );
+      if (titleMatch === null && serverMatch === undefined) continue;
+      const activityMs =
+        toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? thread.createdAt) ?? 0;
+      matched.push({
+        item: {
+          type: "list-child-search",
+          key: `child-search:${key}`,
+          thread,
+          parentContext,
+          searchMatch: titleMatch === null ? serverMatch : undefined,
+        },
+        score: titleMatch?.score ?? 0,
+        activityMs,
+      });
+    }
+    matched.sort((left, right) => right.score - left.score || right.activityMs - left.activityMs);
+    return matched.map((entry) => entry.item);
+  }, [
+    allThreadShells,
+    attentionOnly,
+    now,
+    options.selectedEnvironmentId,
+    props.searchQuery,
+    searchEnvironmentLabelById,
+    searchProjectTitleByKey,
+    searching,
+    selectedProjectScope,
+    threadListItems,
+    threadSearch.matches,
+  ]);
+  const { splicedThreadItems, parentRowInfoByKey } = (() => {
+    const parentInfoMap = new Map<string, SidebarParentRowChildInfo>();
+    if (searching) {
+      return {
+        splicedThreadItems:
+          childSearchItems.length === 0
+            ? (threadListItems as ReadonlyArray<
+                Exclude<SidebarListItem, ThreadListShelfSpacerItem>
+              >)
+            : [...threadListItems, ...childSearchItems],
+        parentRowInfoByKey: parentInfoMap,
+      };
+    }
+    const spliced: Array<Exclude<SidebarListItem, ThreadListShelfSpacerItem>> = [];
+    let inWorkingShelf = false;
+    for (const item of threadListItems) {
+      if (item.type === "list-working-shelf") {
+        inWorkingShelf = true;
+      } else if (item.type === "list-snoozed-shelf" || item.type === "list-settled-shelf") {
+        inWorkingShelf = false;
+      }
+      spliced.push(item);
+      if (item.type !== "list-thread") continue;
+      const parentKey = scopedThreadKey(item.item.thread.environmentId, item.item.thread.id);
+      const section: ThreadListSection = item.item.snoozed
+        ? "snoozed"
+        : item.item.variant === "slim"
+          ? "settled"
+          : item.item.pinned
+            ? "pinned"
+            : inWorkingShelf
+              ? "working"
+              : "active";
+      const childRows = childThreads.getParentChildRows(section, parentKey);
+      if (childRows === null) continue;
+      parentInfoMap.set(parentKey, { section, parentMeta: childRows.parentMeta });
+      for (const childRow of childRows.items) {
+        spliced.push({
+          type: "list-child-row",
+          key: childRow.key,
+          childRow,
+        });
+      }
+    }
+    return {
+      splicedThreadItems: spliced,
+      parentRowInfoByKey: parentInfoMap,
+    };
+  })();
   const visibleThreads = threadListItems.flatMap((item) =>
     item.type === "list-thread" ? [item.item.thread] : [],
   );
@@ -502,7 +883,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const baseListItems: readonly Exclude<SidebarListItem, ThreadListShelfSpacerItem>[] =
     settledShelfExpanded && threadListLayout.hiddenSettledCount > 0
       ? [
-          ...threadListItems,
+          ...splicedThreadItems,
           {
             type: "list-show-more",
             key: "list-show-more",
@@ -514,7 +895,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 : {}),
           },
         ]
-      : threadListItems;
+      : splicedThreadItems;
+  const scrollAnchorItems = insertThreadListShelfSpacer(threadListItems);
   const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
@@ -534,7 +916,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     hasShelves: listItems !== baseListItems,
   });
   const { bindContainer, maintainVisibleContentPosition } = useThreadListScrollAnchor(
-    listItems,
+    scrollAnchorItems,
     tabActive &&
       props.visible &&
       !searching &&
@@ -547,6 +929,26 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     () => listRef.current?.getState(),
     attentionOnly,
   );
+  const maintainSidebarVisibleContentPosition = {
+    data: true as const,
+    size: true as const,
+    shouldRestorePosition: (
+      item: SidebarListItem,
+      index: number,
+      data: ReadonlyArray<SidebarListItem>,
+    ): boolean => {
+      if (
+        data !== listItems ||
+        item.type === "list-shelf-spacer" ||
+        item.type === "list-child-row" ||
+        item.type === "list-child-search" ||
+        item.type === "list-show-more"
+      ) {
+        return false;
+      }
+      return maintainVisibleContentPosition.shouldRestorePosition(item, index, scrollAnchorItems);
+    },
+  };
 
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
@@ -574,6 +976,87 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     rememberSearch(searchQuery);
     onSelectThread(thread);
     openSwipeableRef.current?.close();
+  };
+  const openChildThread = (
+    thread: EnvironmentThreadShell,
+    parentKey: string | null,
+    messageId?: MessageId,
+  ) => {
+    if (messageId) {
+      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    }
+    rememberSearch(searchQuery);
+    const presentation = resolveMobileSideThreadPresentation({
+      inspectorAvailable: fileInspector.supported,
+    });
+    if (presentation === "inspector") {
+      const resolvedParentKey =
+        parentKey ??
+        childThreads.childToParentKey.get(scopedThreadKey(thread.environmentId, thread.id)) ??
+        null;
+      const parentRef = resolvedParentKey === null ? null : parseScopedThreadKey(resolvedParentKey);
+      if (parentRef !== null) {
+        selectDetail({
+          name: "Thread",
+          params: {
+            environmentId: String(parentRef.environmentId),
+            threadId: String(parentRef.threadId),
+            inspector: {
+              type: "thread",
+              environmentId: String(thread.environmentId),
+              threadId: String(thread.id),
+            },
+          },
+        });
+        return;
+      }
+    }
+    onSelectThread(thread);
+  };
+  const handlePressChildRow = (entry: SidebarChildThreadEntry) => {
+    openSwipeableRef.current?.close();
+    openChildThread(entry.thread, entry.parentKey);
+  };
+  const handleOpenChildFullScreen = (entry: SidebarChildThreadEntry) => {
+    openSwipeableRef.current?.close();
+    onSelectThread(entry.thread);
+  };
+  const handleStopChildThread = (entry: SidebarChildThreadEntry) => {
+    openSwipeableRef.current?.close();
+    const label = entry.thread.title.trim() || gt`Subagent`;
+    Dialog.confirm({
+      title: gt`Stop agent?`,
+      message: gt`Stop ${{ label }}?`,
+      confirmText: gt({ context: "verb, confirm button" })`Stop`,
+      destructive: true,
+      onConfirm: () => {
+        void interruptTurn({
+          environmentId: entry.thread.environmentId,
+          input: { threadId: entry.thread.id },
+        }).then((result) => {
+          if (result._tag === "Failure") {
+            Dialog.alert(gt`Could not stop agent`);
+          }
+        });
+      },
+    });
+  };
+  const handleToggleChildRow = (
+    item: Extract<
+      ThreadListChildRowItem,
+      { readonly kind: "child-overflow-toggle" | "child-completed-toggle" }
+    >,
+  ) => {
+    openSwipeableRef.current?.close();
+    if (item.kind === "child-overflow-toggle") {
+      childThreads.toggleOverflow(item.parentKey);
+    } else {
+      childThreads.toggleCompleted(item.parentKey);
+    }
+  };
+  const handlePressChildSearchRow = (item: SidebarChildSearchListItem) => {
+    openSwipeableRef.current?.close();
+    openChildThread(item.thread, item.parentContext.parentKey, item.searchMatch?.messageId);
   };
   const handleOpenThreadPullRequests = (
     thread: EnvironmentThreadShell,
@@ -628,6 +1111,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
       return true;
     }
+    if (previous.type === "list-child-row" && item.type === "list-child-row") {
+      return sidebarChildRowsAreEqual(previous.childRow, item.childRow);
+    }
+    if (previous.type === "list-child-search" && item.type === "list-child-search") {
+      return (
+        previous.key === item.key &&
+        previous.thread === item.thread &&
+        previous.parentContext.kind === item.parentContext.kind &&
+        previous.parentContext.parentKey === item.parentContext.parentKey &&
+        previous.parentContext.parentTitle === item.parentContext.parentTitle &&
+        previous.searchMatch === item.searchMatch
+      );
+    }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
       return threadListRowsAreEqual(previous, item);
     }
@@ -651,6 +1147,43 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     switch (item.type) {
       case "list-shelf-spacer":
         return <ThreadListShelfSpacer store={shelfAnchor.store} />;
+      case "list-child-row": {
+        const { childRow } = item;
+        if (childRow.kind === "child-thread") {
+          const childPermissions =
+            rowPermissionsByEnvironmentId.get(childRow.entry.thread.environmentId) ??
+            DEFAULT_THREAD_ROW_PERMISSIONS;
+          return (
+            <SidebarChildThreadRow
+              item={childRow}
+              pane="sidebar"
+              canOperateThread={childPermissions.canOperateThread}
+              onPress={handlePressChildRow}
+              onOpenFullScreen={fileInspector.supported ? handleOpenChildFullScreen : undefined}
+              onRename={(entry) => renameThread(entry.thread)}
+              onStop={handleStopChildThread}
+              onArchive={(entry) => archiveThread(entry.thread)}
+            />
+          );
+        }
+        return (
+          <SidebarChildToggleRow item={childRow} pane="sidebar" onPress={handleToggleChildRow} />
+        );
+      }
+      case "list-child-search": {
+        const childKey = scopedThreadKey(item.thread.environmentId, item.thread.id);
+        return (
+          <SidebarChildSearchRow
+            item={item}
+            primarySelected={!activeNewTask && childKey === selectedThreadKey}
+            secondarySelected={
+              !activeNewTask && childKey === childThreads.highlightState.secondaryHighlightKey
+            }
+            searchQuery={item.searchMatch ? threadSearch.query : ""}
+            onPress={handlePressChildSearchRow}
+          />
+        );
+      }
       case "list-pending": {
         const pendingScopeKey = scopedProjectKey(
           item.pendingTask.environmentId,
@@ -703,10 +1236,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
-        return (
+        const parentInfo = searching ? undefined : parentRowInfoByKey.get(threadKey);
+        const parentRowSelected = !activeNewTask && threadKey === selectedThreadKey;
+        const parentRowNode = (
           <ThreadListRow
             threadSwipes={threadSwipes}
-            rowLayout={rowLayout}
+            rowLayout={
+              parentInfo?.parentMeta.hideSubagentsBadge ? rowLayoutWithoutSubagents : rowLayout
+            }
             selectionMode={selectionMode}
             multiSelected={selectedThreadKeys.has(threadKey)}
             onStartMultiSelect={attentionOnly ? undefined : startSelection}
@@ -743,10 +1280,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             // Only rows that show the query get it, so a new one does not render the others.
             searchQuery={searchMatch ? threadSearch.query : ""}
             pane="sidebar"
-            selected={
-              !activeNewTask &&
-              scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey
-            }
+            selected={parentRowSelected}
             fullSwipeWidth={props.width - 20}
             onSelectThread={handleSelectThread}
             onOpenThreadPullRequests={handleOpenThreadPullRequests}
@@ -779,6 +1313,29 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}
           />
+        );
+        if (!parentInfo?.parentMeta.hasChildren || selectionMode) {
+          return parentRowNode;
+        }
+        return (
+          <View className="relative">
+            {parentRowNode}
+            <View
+              className={
+                item.item.variant === "slim"
+                  ? "absolute inset-y-0 left-0 z-10 justify-center"
+                  : "absolute left-0 top-2 z-10"
+              }
+            >
+              <ParentChildCollapseToggle
+                collapsed={parentInfo.parentMeta.isParentCollapsed}
+                childCount={parentInfo.parentMeta.childCount}
+                selected={parentRowSelected}
+                pane="sidebar"
+                onPress={() => childThreads.toggleParentCollapsed(parentInfo.section, threadKey)}
+              />
+            </View>
+          </View>
         );
       }
       case "list-group":
@@ -1047,10 +1604,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 data={listItems}
                 drawDistance={500}
                 estimatedItemSize={64}
-                maintainVisibleContentPosition={maintainVisibleContentPosition}
+                maintainVisibleContentPosition={maintainSidebarVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? `list-thread:${item.item.variant}`
+                    : item.type === "list-child-row"
+                      ? `list-child-row:${item.childRow.kind}`
+                      : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}
@@ -1131,10 +1692,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 data={listItems}
                 drawDistance={500}
                 estimatedItemSize={64}
-                maintainVisibleContentPosition={maintainVisibleContentPosition}
+                maintainVisibleContentPosition={maintainSidebarVisibleContentPosition}
                 extraData={listExtraData}
                 getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
+                  item.type === "list-thread"
+                    ? `list-thread:${item.item.variant}`
+                    : item.type === "list-child-row"
+                      ? `list-child-row:${item.childRow.kind}`
+                      : item.type
                 }
                 itemsAreEqual={sidebarItemsAreEqual}
                 keyExtractor={(item) => item.key}

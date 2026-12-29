@@ -1,7 +1,11 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { classifySidebarChildKind } from "@t3tools/client-runtime/state/sidebar-child-threads";
+import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -11,6 +15,8 @@ import { use } from "react";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { uuidv4 } from "../../../lib/uuid";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
+import { appAtomRegistry } from "../../../state/atom-registry";
+import { environmentThreadShells } from "../../../state/threads";
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { openSettings } from "../../settings/settings-navigation";
@@ -49,12 +55,41 @@ export function WorkspaceThreadSidebar() {
   const navigation = useNavigation();
   const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
     useAdaptiveWorkspaceLayout();
-  const { panes, primarySidebarSearchQuery } = useWorkspacePaneState();
+  const { panes, fileInspector, primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
     selectDetail({ name: "Thread", params });
+  const handleSelectThread = (thread: EnvironmentThreadShell) => {
+    if (
+      classifySidebarChildKind(thread) !== null &&
+      resolveMobileSideThreadPresentation({ inspectorAvailable: fileInspector.supported }) ===
+        "inspector"
+    ) {
+      const shells = appAtomRegistry.get(environmentThreadShells.quietThreadShellsAtom);
+      const ancestor = resolveListedAncestorThreadRef(
+        scopeThreadRef(thread.environmentId, thread.id),
+        shells,
+      );
+      if (ancestor.environmentId !== thread.environmentId || ancestor.threadId !== thread.id) {
+        selectThreadRoute({
+          environmentId: String(ancestor.environmentId),
+          threadId: String(ancestor.threadId),
+          inspector: {
+            type: "thread",
+            environmentId: String(thread.environmentId),
+            threadId: String(thread.id),
+          },
+        });
+        return;
+      }
+    }
+    selectThreadRoute({
+      environmentId: String(thread.environmentId),
+      threadId: String(thread.id),
+    });
+  };
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
   // A retained Android tab pane keeps this list mounted while another tab is shown.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -99,12 +134,7 @@ export function WorkspaceThreadSidebar() {
         })
       }
       onOpenPendingTask={openPendingTask}
-      onSelectThread={(thread) =>
-        selectThreadRoute({
-          environmentId: String(thread.environmentId),
-          threadId: String(thread.id),
-        })
-      }
+      onSelectThread={handleSelectThread}
       onOpenThread={selectThreadRoute}
       onOpenThreadPullRequests={openThreadPullRequests}
       onSearchQueryChange={setPrimarySidebarSearchQuery}

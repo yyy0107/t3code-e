@@ -11,11 +11,13 @@ import {
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
+import { classifySidebarChildKind } from "@t3tools/client-runtime/state/sidebar-child-threads";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  isShownUnderParent,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createProjectHasThreadsAtom,
@@ -245,19 +247,88 @@ const sidebarRowThreadKeyAtom = Atom.family((openThreadKey: string) =>
   Atom.make((get): string | null => {
     const openThreadRef = parseScopedThreadKey(openThreadKey);
     if (openThreadRef === null) return openThreadKey;
-    const rowRef = resolveListedAncestorThreadRef(
-      openThreadRef,
-      get(environmentThreadShells.quietThreadShellsAtom),
+    const shells = get(environmentThreadShells.quietThreadShellsAtom);
+    const openThread = shells.find(
+      (shell) =>
+        shell.environmentId === openThreadRef.environmentId && shell.id === openThreadRef.threadId,
     );
-    return scopedThreadKey(rowRef);
+    const ancestorRef = resolveListedAncestorThreadRef(openThreadRef, shells);
+    // Sidebar child threads have their own row under their parent, so preserve their key directly.
+    if (
+      openThread !== undefined &&
+      openThread.archivedAt === null &&
+      classifySidebarChildKind(openThread) !== null &&
+      isShownUnderParent(
+        openThreadRef,
+        openThread.lineage,
+        get(environmentThreadShells.delegatedUnderParentAtom),
+      ) &&
+      (ancestorRef.environmentId !== openThreadRef.environmentId ||
+        ancestorRef.threadId !== openThreadRef.threadId)
+    ) {
+      return openThreadKey;
+    }
+    return scopedThreadKey(ancestorRef);
   }),
 );
 
-/** An open subagent, side chat or delegated task has no row; its listed ancestor's row is selected. */
+/**
+ * Resolves the sidebar row key for an open thread. Sidebar child threads preserve their own key
+ * so they highlight directly; other unlisted threads fall back to their nearest listed ancestor.
+ */
 export function useSidebarRowThreadKey(openThreadKey: string | null): string | null {
   return useAtomValue(
     openThreadKey === null ? NULL_ROW_KEY_ATOM : sidebarRowThreadKeyAtom(openThreadKey),
   );
+}
+
+/** Scoped thread key of the child thread currently shown in the detail inspector pane, if any. */
+export const inspectorChildThreadKeyAtom = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:inspector-child-thread-key"),
+);
+
+export function setInspectorChildThreadKey(key: string | null): void {
+  if (appAtomRegistry.get(inspectorChildThreadKeyAtom) === key) return;
+  appAtomRegistry.set(inspectorChildThreadKeyAtom, key);
+}
+
+export function useInspectorChildThreadKey(): string | null {
+  return useAtomValue(inspectorChildThreadKeyAtom);
+}
+
+export type InspectorChildThreadOpener = (target: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+}) => boolean;
+
+let inspectorChildThreadOpener: InspectorChildThreadOpener | null = null;
+
+export function registerInspectorChildThreadOpener(
+  opener: InspectorChildThreadOpener | null,
+): () => void {
+  inspectorChildThreadOpener = opener;
+  return () => {
+    if (inspectorChildThreadOpener === opener) {
+      inspectorChildThreadOpener = null;
+    }
+  };
+}
+
+export function openInspectorChildThread(target: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+}): boolean {
+  if (inspectorChildThreadOpener === null) return false;
+  const opened = inspectorChildThreadOpener(target);
+  if (opened) {
+    setInspectorChildThreadKey(
+      scopedThreadKey({ environmentId: target.environmentId, threadId: target.threadId }),
+    );
+  }
+  return opened;
 }
 
 /** The threads that lists arrange; see `steadyShellsHoldingAtom`. Search reads the live rows. */

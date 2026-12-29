@@ -134,6 +134,8 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  registerInspectorChildThreadOpener,
+  setInspectorChildThreadKey,
   threadEnvironment,
   threadSendsInFlightAtom,
   threadStateAtom,
@@ -668,6 +670,36 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     },
     [canUseInspectorColumn, environmentId, split, threadId],
   );
+  const inspectorOpenChildKey =
+    inspectorPreview === undefined &&
+    split?.isInspectorVisible === true &&
+    activeInspectorMode === "preview" &&
+    previewTarget !== null &&
+    (previewTarget.type === "thread" || previewTarget.type === "linkedThread")
+      ? scopedThreadKey({
+          environmentId: previewTarget.environmentId,
+          threadId: previewTarget.threadId,
+        })
+      : null;
+  useEffect(() => {
+    if (inspectorPreview !== undefined) return;
+    setInspectorChildThreadKey(inspectorOpenChildKey);
+    return () => {
+      setInspectorChildThreadKey(null);
+    };
+  }, [inspectorOpenChildKey, inspectorPreview]);
+  useEffect(() => {
+    if (inspectorPreview !== undefined || !canUseInspectorColumn || split === null) return;
+    return registerInspectorChildThreadOpener((target) => {
+      openInspectorPreview({
+        type: "thread",
+        environmentId: target.environmentId,
+        threadId: target.threadId,
+        title: target.title,
+      });
+      return true;
+    });
+  }, [canUseInspectorColumn, inspectorPreview, openInspectorPreview, split]);
 
   const threadInspectorShortcuts = useMemo(
     () =>

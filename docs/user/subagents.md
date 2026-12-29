@@ -13,6 +13,7 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 ## Follow and manage subagents
 
+- **Sidebar child rows**: Running, attention-needing, and failed subagents automatically expand beneath their parent thread in the sidebar (up to 4 visible at once, with a **+N more** toggle for extras), while completed subagents fold into a compact **N completed subagents** row. Settled and snoozed threads start with their child rows collapsed; use the parent row's left-gutter chevron to toggle them manually.
 - Expand the work duration and select a subagent to see its timeline. Use **Show more** to reveal the remaining agents in place and **Show less** to shorten the list. On mobile, tap the agent count beside the collapsed duration to open **Agents**.
 - **Side panel vs. main view**: On web and desktop, subagents open as a tab in the right panel by default (`Cmd`/`Ctrl`-click or middle-click opens in the main view). Change the default in **Settings → Chat → Open subagents and side chats in**.
 - **Fewer status updates**: Turn on **Settings → Labs → Fold background updates** on each device to fold short subagent and pull request updates once a newer reply replaces them. Answers to your messages and longer updates stay in view.
