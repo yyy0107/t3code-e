@@ -356,7 +356,8 @@ internal class ToolbarSearch(
     return BitmapDrawable(context.resources, bitmap).apply { setBounds(0, 0, toolbar.width, toolbar.height) }
   }
 
-  fun open(segment: View) {
+  /** Opens from [segment], the search button the field grows out of. */
+  fun open(segment: View, initialText: String) {
     if (isOpen) return
     isOpen = true
     animator?.cancel()
@@ -379,9 +380,9 @@ internal class ToolbarSearch(
       it.alpha = 255
       toolbar.overlay.add(it)
     }
-    field.setText("")
     clearWrap.visibility = View.INVISIBLE
     clearWrap.alpha = 0f
+    setText(initialText)
     setProgress(0f)
     container.post {
       animate(0f, 1f, 280L) { done -> if (done) header?.let { toolbar.overlay.remove(it) } }

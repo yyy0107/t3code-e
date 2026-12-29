@@ -59,7 +59,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { appReturningAtom, environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
-import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { filterGroup, NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
@@ -351,6 +351,7 @@ export function IssuesScreen() {
   const [project, setProject] = useState<IssueProjectFilter | null>(null);
   const [sort, setSort] = useState<IssueListSort>("updated");
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
   const [pulled, setPulled] = useState(false);
 
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -578,8 +579,9 @@ export function IssuesScreen() {
           );
           setSort(view.sort);
           setFilters({ labels: view.labels, assignee: view.assignee });
-          // The native search field keeps its text; the list follows the view's query.
-          setQuery(view.query.trim());
+          const viewQuery = view.query.trim();
+          searchField.setText(viewQuery);
+          setQuery(viewQuery);
           resetPages();
         }}
       />
@@ -737,6 +739,7 @@ export function IssuesScreen() {
             search={{
               debounceMs: 300,
               placeholder: m(msg("Search issues")),
+              field: searchField,
               onChange: (text) => {
                 setQuery(text.trim());
                 resetPages();
