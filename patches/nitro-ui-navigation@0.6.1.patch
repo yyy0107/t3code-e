@@ -824,7 +824,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..0fb4651c1a3ce7a2d2239d5f7622f56464525391
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,646 @@
+@@ -0,0 +1,645 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -1103,7 +1103,7 @@ index 0000000000000000000000000000000000000000..0fb4651c1a3ce7a2d2239d5f7622f564
 +  fun styleSheetSurface(sheet: View) {
 +    val palette = paletteFor(sheet.context)
 +    val density = sheet.resources.displayMetrics.density
-+    val radius = 28f * density
++    val radius = SHEET_CORNER_DP * density
 +    (sheet.background as? MaterialShapeDrawable)?.apply {
 +      fillColor = ColorStateList.valueOf(palette.screenBg)
 +      elevation = 0f
@@ -1115,7 +1115,6 @@ index 0000000000000000000000000000000000000000..0fb4651c1a3ce7a2d2239d5f7622f564
 +    sheet.elevation = 0f
 +    // Material squares the corners of a sheet that reaches its full height, and draws them behind
 +    // the content; the outline cuts both.
-+    val radius = SHEET_CORNER_DP * sheet.resources.displayMetrics.density
 +    sheet.outlineProvider = object : ViewOutlineProvider() {
 +      override fun getOutline(view: View, outline: Outline) {
 +        outline.setRoundRect(0, 0, view.width, view.height + radius.toInt(), radius)
