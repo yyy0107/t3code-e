@@ -787,6 +787,7 @@ function ThreadFilesBrowser(props: {
                   placeholder: m(msg("Search files")),
                   onChange: setQuery,
                   debounceMs: 200,
+                  clearsAtOnce: true,
                 },
               }
             : {})}

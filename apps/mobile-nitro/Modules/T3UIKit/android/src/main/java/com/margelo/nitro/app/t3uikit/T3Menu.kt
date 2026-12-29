@@ -29,11 +29,14 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitro.navigation.LiquidGlassSurface
 import com.margelo.nitro.renderer.PressHighlightDrawable
 import com.margelo.nitro.renderer.PressShape
 import org.json.JSONObject
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -101,6 +104,8 @@ internal class T3Menu private constructor(
   private var heightAnimator: ValueAnimator? = null
 
   private fun show(sections: List<T3MenuSection>) {
+    // Otherwise the keyboard returns to a page's field as the menu closes. A composer keeps it.
+    anchor.rootView.findFocus()?.let(KeyboardInsetHostView::pageAround)?.releaseKeyboard()
     val display = Rect()
     anchor.getWindowVisibleDisplayFrame(display)
     val location = IntArray(2)
@@ -132,11 +137,24 @@ internal class T3Menu private constructor(
     val spaceBelow = display.bottom - anchorBottom - gap - edge
     val spaceAbove = anchorTop - display.top - gap - edge
     above = firstHeight > spaceBelow && spaceAbove > spaceBelow
-    maxCardHeight = min(contentHeight, if (above) spaceAbove else spaceBelow)
+    // Fits on neither side: it covers its row and uses the whole window, also where a keyboard is,
+    // since opening a menu closes that.
+    val bars = ViewCompat.getRootWindowInsets(anchor)?.getInsets(WindowInsetsCompat.Type.systemBars())
+    val windowTop = max(display.top, bars?.top ?: 0) + edge
+    val windowBottom = max(display.bottom, anchor.rootView.height - (bars?.bottom ?: 0)) - edge
+    val covers = firstHeight > max(spaceBelow, spaceAbove)
+    if (covers) above = false
+    maxCardHeight =
+      min(contentHeight, if (covers) windowBottom - windowTop else if (above) spaceAbove else spaceBelow)
 
     val anchorStart = location[0] + if (gravity == Gravity.START) 0 else anchor.width - cardWidth
     val x = anchorStart.coerceIn(display.left + edge, display.right - edge - cardWidth)
-    val cardTop = if (above) anchorTop - gap - maxCardHeight else anchorBottom + gap
+    val cardTop =
+      when {
+        covers -> min(anchorBottom + gap, windowBottom - maxCardHeight).coerceAtLeast(windowTop)
+        above -> anchorTop - gap - maxCardHeight
+        else -> anchorBottom + gap
+      }
     val targetScreenX = (anchorScreen[0] - location[0]) + x
     val targetScreenY = (anchorScreen[1] - location[1]) + cardTop
 
@@ -236,7 +254,8 @@ internal class T3Menu private constructor(
       .start()
 
     card.pivotX = if (gravity == Gravity.START) dp(24f).toFloat() else (cardWidth - dp(24f)).toFloat()
-    card.pivotY = if (above) min(firstHeight, maxCardHeight).toFloat() else 0f
+    val cardHeight = min(firstHeight, maxCardHeight)
+    card.pivotY = if (above) cardHeight.toFloat() else (anchorBottom - cardTop).coerceIn(0, cardHeight).toFloat()
     card.alpha = 0f
     card.scaleX = 0.84f
     card.scaleY = 0.84f
@@ -536,6 +555,7 @@ internal class T3Menu private constructor(
     private val APPLE_EASE = PathInterpolator(0.32f, 0.72f, 0f, 1f)
     private const val ICON_PAD = 3f
 
+    /** Opens [sections] under [anchor], above it, or over it when neither side has the room. */
     fun show(
       anchor: View,
       sections: List<T3MenuSection>,

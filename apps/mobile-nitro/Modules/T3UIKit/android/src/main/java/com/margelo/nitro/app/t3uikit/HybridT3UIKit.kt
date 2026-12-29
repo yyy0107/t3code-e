@@ -113,6 +113,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     content: HybridViewControllerSpec,
     title: String,
     searchPlaceholder: String,
+    fitsContent: Boolean,
     onSearchTextChanged: Callback<(text: String) -> Unit>,
     onDismiss: Callback<() -> Unit>,
     onConfirm: Callback<() -> Unit>?,
@@ -141,64 +142,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         )
       }
 
-      val handle = AndroidNavigationChrome.createAppleGrabberView(activity)
-      root.addView(
-        handle,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ),
-      )
-
-      val header = FrameLayout(activity).apply {
-        setPadding(dp(16), dp(4), dp(16), dp(8))
-        visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
-      }
-      val closeBtn = ImageButton(activity).apply {
-        val glass = LiquidGlassSurface.GlassDrawable(palette.dark, density, dp(18).toFloat())
-        background = glass
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        contentDescription = cancelTitle
-        val closeRes = activity.resources.getIdentifier("ic_t3_close", "drawable", activity.packageName)
-        if (closeRes != 0) {
-          setImageDrawable(activity.getDrawable(closeRes)?.mutate()?.apply { setTint(palette.headerFg) })
+      val confirm = onConfirm?.let { listener ->
+        confirmButton(activity) {
+          listener.callAndForget()
+          dialog.dismiss()
         }
-        setOnClickListener { dialog.dismiss() }
-      }
-      val titleView = TextView(activity).apply {
-        text = title
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        letterSpacing = -0.015f
-        gravity = Gravity.CENTER
-        setTextColor(palette.headerFg)
-      }
-      header.addView(
-        closeBtn,
-        FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER_VERTICAL or Gravity.START),
-      )
-      header.addView(
-        titleView,
-        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
-          marginStart = dp(48)
-          marginEnd = dp(48)
-        },
-      )
-      if (onConfirm != null) {
-        header.addView(
-          confirmButton(activity) {
-            onConfirm.callAndForget()
-            dialog.dismiss()
-          },
-          FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER_VERTICAL or Gravity.END),
-        )
       }
       root.addView(
-        header,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ),
+        AndroidNavigationChrome.sheetHeader(activity, title, confirm) { dialog.cancel() },
+        AndroidNavigationChrome.sheetHeaderLayout(activity),
       )
 
       if (searchPlaceholder.isNotEmpty()) {
@@ -331,13 +283,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       dialog.setOnShowListener {
         val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
         if (sheet != null) {
-          val maxHeight = (activity.window.decorView.height * 0.85).toInt()
+          val maxHeight = AndroidNavigationChrome.fullSheetHeight(activity)
           sheet.layoutParams.height = maxHeight
           sheet.requestLayout()
           dialog.behavior.peekHeight = maxHeight
           dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-          dialog.behavior.skipCollapsed = true
+          AndroidNavigationChrome.easeSheetDismissal(sheet, dialog.behavior)
           AndroidNavigationChrome.styleSheetSurface(sheet)
+          if (fitsContent) SheetContentFit(sheet, dialog.behavior, maxHeight, maxHeight)
         }
       }
       dialog.setOnDismissListener {
