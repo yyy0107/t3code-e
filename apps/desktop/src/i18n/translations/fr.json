@@ -107,7 +107,6 @@
   "1cf3eda3c00343a1": "Si vous avez extrait une AppImage, faites pointer votre raccourci vers le fichier AppImage d’origine ou installez le paquet .deb sous Ubuntu ou Debian. Si vous avez utilisé un gestionnaire de paquets, passez par celui-ci pour les mises à jour.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
-  "f2005ff2300b594c": "What's changed",
   "401d077e95c45668": "Vous êtes à jour !",
   "8fad8b3d58041567": ["T3 Code ", ["version"], " est actuellement la version la plus récente."],
   "bc180ba81f137d59": "Mise à jour disponible",
@@ -116,7 +115,6 @@
   "ea99dc48faea2f7d": ["Vous utilisez T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Télécharger",
   "e821adbeb7085e2f": "Plus tard",
-  "e1e78e89c83f3bb5": "Release notes",
   "6b1b0f96f8c91702": "Téléchargement de la mise à jour",
   "c9d7dc5db1cde9e3": "Une nouvelle version de T3 Code est déjà en cours de téléchargement.",
   "5145d26d268fab9c": ["T3 Code ", ["version"], " est déjà en cours de téléchargement."],
@@ -196,5 +194,7 @@
   "4188ef53a7b02ef1": "Images",
   "c38ec1ad5100c82e": "Mise à jour manuelle requise",
   "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Voir les téléchargements"
+  "9836bb67559ddebc": "Voir les téléchargements",
+  "f2005ff2300b594c": "What's changed",
+  "e1e78e89c83f3bb5": "Release notes"
 }

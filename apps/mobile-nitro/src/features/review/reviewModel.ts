@@ -1,4 +1,5 @@
 import { reviewRepositoryFolder } from "@t3tools/client-runtime/review-anchors";
+import { hideWhitespaceChanges } from "@t3tools/client-runtime/whitespace-changes";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import {
@@ -708,6 +709,8 @@ export function buildReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
   resolve: MessageResolver = m,
+  /** Leaves out changes that only move whitespace, for diffs a host sends as they are. */
+  ignoreWhitespace = false,
 ): ReviewParsedDiff {
   if (!diff?.trim()) {
     return { kind: "empty" };
@@ -724,7 +727,8 @@ export function buildReviewParsedDiff(
 
   try {
     const cacheKey = buildPatchCacheKey(text, cacheScope);
-    const patchId = getReviewPatchId(cacheKey);
+    // The rows differ, so a line selected with whitespace shown must not name another without it.
+    const patchId = getReviewPatchId(ignoreWhitespace ? `${cacheKey}:ignore-whitespace` : cacheKey);
     const parsedPatches = runDiffParserSilently(() =>
       parsePatchFiles(text, { cacheKeyPrefix: cacheKey }),
     );
@@ -740,7 +744,7 @@ export function buildReviewParsedDiff(
       Arr.flatMap((patch) => patch.files),
       Arr.map((file, index) =>
         mapRenderableFile(
-          file,
+          ignoreWhitespace ? hideWhitespaceChanges(file) : file,
           `${patchId}:f${index.toString(36)}`,
           rawFiles.get(
             `diff --git ${quoteGitPatchPath(`a/${file.name}`)} ${quoteGitPatchPath(`b/${file.name}`)}`,

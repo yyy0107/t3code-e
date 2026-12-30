@@ -222,6 +222,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     glassSurface: v["--color-glass-surface"],
     cardAlt: v["--color-card-alt"],
     subtleStrong: v["--color-subtle-strong"],
+    iconTile: v["--color-icon-tile"],
     splitSelection: themeColorWithAlpha(
       v["--color-foreground"],
       appearance === "dark" ? 0.14 : 0.08,

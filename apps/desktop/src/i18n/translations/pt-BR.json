@@ -107,7 +107,6 @@
   "1cf3eda3c00343a1": "Se você extraiu um AppImage, altere o atalho para abrir o AppImage original ou instale o pacote .deb no Ubuntu ou Debian. Se usou um gerenciador de pacotes, atualize por ele.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estável",
-  "f2005ff2300b594c": "What's changed",
   "401d077e95c45668": "Você está atualizado!",
   "8fad8b3d58041567": ["O T3 Code ", ["version"], " é a versão mais recente disponível."],
   "bc180ba81f137d59": "Atualização disponível",
@@ -116,7 +115,6 @@
   "ea99dc48faea2f7d": ["Você está usando o T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Baixar",
   "e821adbeb7085e2f": "Depois",
-  "e1e78e89c83f3bb5": "Release notes",
   "6b1b0f96f8c91702": "Baixando atualização",
   "c9d7dc5db1cde9e3": "Uma nova versão do T3 Code já está sendo baixada.",
   "5145d26d268fab9c": ["O T3 Code ", ["version"], " já está sendo baixado."],
@@ -196,5 +194,7 @@
   "4188ef53a7b02ef1": "Imagens",
   "c38ec1ad5100c82e": "Atualização manual necessária",
   "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Abrir página de downloads"
+  "9836bb67559ddebc": "Abrir página de downloads",
+  "f2005ff2300b594c": "What's changed",
+  "e1e78e89c83f3bb5": "Release notes"
 }
