@@ -8,9 +8,11 @@ import {
   useContext,
 } from "react";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
+import { msg } from "gt-i18n";
 
+import { useMessages } from "../i18n/messages.ts";
 import { Icon } from "./Icon.tsx";
-import { Pressable } from "./Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
 import { rem, useTextRoles } from "./typography.ts";
 
@@ -260,6 +262,8 @@ export function LargeTitle(props: { readonly title: string; readonly topInset: n
 function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
   const theme = useTheme();
   const size = useTextRoles();
+  const m = useMessages();
+  const label = [props.title, props.subtitle, props.detail].filter(Boolean).join(", ");
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
   const selectedStyle =
@@ -312,6 +316,9 @@ function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
         </Text>
       )}
       {props.accessory}
+      {props.selected === true ? (
+        <AccessibilityTitle title={m(msg`${{ title: label }} (selected)`)} />
+      ) : null}
     </>
   );
   return props.onPress === undefined || disabled ? (

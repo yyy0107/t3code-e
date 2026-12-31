@@ -385,7 +385,7 @@ export function beginNewChatInWorktree(input: {
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, worktreePath, ...rest } = current;
+  const { pullRequestReference: currentPullRequestReference, worktreePath, ...rest } = current;
   // A pull request or existing worktree target belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
@@ -399,11 +399,24 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
       : keepsWorktree
         ? worktreePath
         : undefined;
-  const { worktreePath: _patchWorktreePath, ...restPatch } = patch;
+  const {
+    worktreePath: _patchWorktreePath,
+    pullRequestReference: patchPullRequestReference,
+    ...restPatch
+  } = patch;
+  const nextPullRequestReference =
+    "pullRequestReference" in patch
+      ? patchPullRequestReference
+      : sameProject
+        ? currentPullRequestReference
+        : undefined;
+  // The saved draft's schema takes a missing key, not an undefined one.
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
-    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...restPatch,
+    ...(nextPullRequestReference !== undefined
+      ? { pullRequestReference: nextPullRequestReference }
+      : {}),
     ...(nextWorktreePath !== undefined && nextWorktreePath !== null
       ? { worktreePath: nextWorktreePath }
       : {}),

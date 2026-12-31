@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -116,6 +115,7 @@ import { threadPrBadge } from "./threadPrBadge.ts";
 import { NitroParentChildBranchStem } from "./SidebarChildThreadRow.tsx";
 import { selectThreadSearchResult } from "./threadSearchHistory.ts";
 import {
+  HISTORY_ICON_LAYOUT,
   HighlightedTitle,
   renderThreadRowToken,
   searchTitleParts,
@@ -361,7 +361,6 @@ const SUB_ROW_FLUSH_LAYOUT = {
 };
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
-const HISTORY_ICON_LAYOUT = { marginRight: 4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const CARD_DIVIDER_FOLDER_LAYOUT = {
@@ -1092,7 +1091,6 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
         searchQuery: context.titleQuery,
-        recede: card.recede,
         fade: card.fade,
         project:
           project === null
@@ -2539,13 +2537,6 @@ function ThreadListRowView(props: ThreadRowData) {
           : m(msg("Collapse child threads"));
   const rowContent = (
     <>
-      {outline?.color ? (
-        <ThreadGroupTint
-          color={outline.color}
-          end={item.item.groupEnd === true}
-          inset={sidebarPane || cardPosition !== undefined ? 0 : 8}
-        />
-      ) : null}
       {grouped ? (
         <ThreadGroupRail
           end={item.item.groupEnd === true}

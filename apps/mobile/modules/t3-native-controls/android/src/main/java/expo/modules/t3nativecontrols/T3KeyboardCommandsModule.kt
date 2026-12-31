@@ -95,29 +95,41 @@ class T3KeyboardCommandsView(
       }
     }
     if (!event.isCtrlPressed) return null
+    val shift = event.isShiftPressed
+    val alt = event.isAltPressed
     return when {
-      event.keyCode == KeyEvent.KEYCODE_K &&
-        !event.isShiftPressed && !event.isAltPressed && !event.isMetaPressed ->
-        "commandPalette"
-      event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed && event.isAltPressed ->
-        "searchFileContents"
-      event.keyCode == KeyEvent.KEYCODE_F && event.isShiftPressed -> "files"
-      event.keyCode == KeyEvent.KEYCODE_Y && event.isShiftPressed && !event.isAltPressed ->
-        "project.switchBack"
-      event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
-        "copyThreadReference"
-      event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
-        "cycleHost"
-      event.keyCode == KeyEvent.KEYCODE_G && event.isAltPressed && !event.isShiftPressed ->
-        "gitGraph.open"
-      event.keyCode == KeyEvent.KEYCODE_W && event.isAltPressed && !event.isShiftPressed ->
-        "worktrees.open"
-      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
-        !event.isShiftPressed && !event.isAltPressed ->
-        "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
+      shift && alt && event.keyCode == KeyEvent.KEYCODE_F -> "searchFileContents"
+      shift && !alt -> shiftCommandFor(event.keyCode)
+      alt && !shift -> altCommandFor(event.keyCode)
+      !shift && !alt -> plainCommandFor(event)
       else -> null
     }
   }
+
+  private fun shiftCommandFor(keyCode: Int): String? =
+    when (keyCode) {
+      KeyEvent.KEYCODE_F -> "files"
+      KeyEvent.KEYCODE_Y -> "project.switchBack"
+      KeyEvent.KEYCODE_C -> "copyThreadReference"
+      KeyEvent.KEYCODE_H -> "cycleHost"
+      else -> null
+    }
+
+  private fun altCommandFor(keyCode: Int): String? =
+    when (keyCode) {
+      KeyEvent.KEYCODE_G -> "gitGraph.open"
+      KeyEvent.KEYCODE_W -> "worktrees.open"
+      KeyEvent.KEYCODE_O -> "arrangeThreads"
+      else -> null
+    }
+
+  private fun plainCommandFor(event: KeyEvent): String? =
+    when {
+      event.keyCode == KeyEvent.KEYCODE_K && !event.isMetaPressed -> "commandPalette"
+      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
+        "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
+      else -> null
+    }
 }
 
 /**

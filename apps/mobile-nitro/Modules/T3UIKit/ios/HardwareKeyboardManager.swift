@@ -69,6 +69,7 @@ public final class T3HardwareKeyboardManager {
     add("worktrees.open", "w", [.command, .alternate], "Worktrees")
     add("project.switchBack", "y", [.command, .shift], "Switch back to previous project")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
+    add("arrangeThreads", "o", [.command, .alternate], "Arrange Threads")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
     }
