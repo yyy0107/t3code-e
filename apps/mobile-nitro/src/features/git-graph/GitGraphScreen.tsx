@@ -78,7 +78,6 @@ import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import {
   alert,
   confirm,
-  hideToast,
   isListScrolling,
   prompt,
   showToast,
@@ -766,13 +765,13 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
       resetSkips();
       appAtomRegistry.refresh(headAtom);
     }
-    showToast({
+    const dismiss = showToast({
       message: m(msg("Fetched remote updates")),
       actionTitle: "",
       onAction: () => {},
       onDismiss: () => {},
     });
-    setTimeout(() => hideToast(), 2_200);
+    setTimeout(dismiss, 2_200);
   };
 
   const handleCreateWorktree = async () => {
@@ -816,13 +815,13 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
       resetSkips();
       appAtomRegistry.refresh(headAtom);
     }
-    showToast({
+    const dismiss = showToast({
       message: m(msg`Created worktree ${{ branch: branchName }}`),
       actionTitle: "",
       onAction: () => {},
       onDismiss: () => {},
     });
-    setTimeout(() => hideToast(), 2_200);
+    setTimeout(dismiss, 2_200);
   };
 
   const handleRemoveWorktree = async (worktree: GitGraphWorktree) => {
@@ -861,13 +860,13 @@ export function GitGraphScreen(props?: { readonly inForgeList?: boolean }) {
       resetSkips();
       appAtomRegistry.refresh(headAtom);
     }
-    showToast({
+    const dismiss = showToast({
       message: m(msg("Removed worktree")),
       actionTitle: "",
       onAction: () => {},
       onDismiss: () => {},
     });
-    setTimeout(() => hideToast(), 2_200);
+    setTimeout(dismiss, 2_200);
   };
 
   const hasMore = lastPage?.hasMore === true && lastPage.nextSkip !== null;

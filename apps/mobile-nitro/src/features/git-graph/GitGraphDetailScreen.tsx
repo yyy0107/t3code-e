@@ -39,15 +39,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import {
-  alert,
-  chooseOption,
-  copyText,
-  hideToast,
-  prompt,
-  showAlert,
-  showToast,
-} from "../../ui/uikit.ts";
+import { alert, chooseOption, copyText, prompt, showAlert, showToast } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import {
   gitGraphCommandError,
@@ -57,13 +49,13 @@ import {
 } from "./gitGraphModel.ts";
 
 function showBriefToast(message: string) {
-  showToast({
+  const dismiss = showToast({
     message,
     actionTitle: "",
     onAction: () => {},
     onDismiss: () => {},
   });
-  setTimeout(() => hideToast(), 2_400);
+  setTimeout(dismiss, 2_400);
 }
 
 function refPillColor(

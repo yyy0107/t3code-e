@@ -17,7 +17,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
-import { copyText, hideToast, showToast } from "../../ui/uikit.ts";
+import { copyText, showToast } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { getCachedNativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
 import { ReviewDiffView } from "../review/ReviewDiffView.tsx";
@@ -156,13 +156,13 @@ export function GitGraphDiffScreen() {
               icon: "doc.on.doc",
               onPress: () => {
                 copyText(params.path);
-                showToast({
+                const dismiss = showToast({
                   message: m(msg("Copied file path")),
                   actionTitle: "",
                   onAction: () => {},
                   onDismiss: () => {},
                 });
-                setTimeout(() => hideToast(), 2_000);
+                setTimeout(dismiss, 2_000);
               },
             },
             {

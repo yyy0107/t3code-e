@@ -31,7 +31,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, confirm, hideToast, showToast } from "../../ui/uikit.ts";
+import { alert, confirm, showToast } from "../../ui/uikit.ts";
 import { WorkingIndicatorIcon } from "../../ui/WorkingIndicatorIcon.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 
@@ -533,13 +533,13 @@ export const WorktreeCheckoutCard = memo(function WorktreeCheckoutCard(props: {
         return;
       }
       props.onWorktreeRemoved?.();
-      showToast({
+      const dismiss = showToast({
         message: m(msg`Removed ${{ name: checkout.displayName }}`),
         actionTitle: "",
         onAction: () => {},
         onDismiss: () => {},
       });
-      setTimeout(() => hideToast(), 2_200);
+      setTimeout(dismiss, 2_200);
     } finally {
       setRemoving(false);
     }
