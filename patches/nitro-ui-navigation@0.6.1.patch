@@ -2340,26 +2340,26 @@ index 0000000000000000000000000000000000000000..53bee34b9c3924e9ac12df5fe8d1d34b
 +  }
 +
 +  companion object {
-+    const val BAR_HEIGHT_DP = 64f
-+    const val FLOATING_BAR_HEIGHT_DP = 56f
-+    const val FLOATING_COMPACT_BAR_HEIGHT_DP = 48f
++    const val BAR_HEIGHT_DP = 54f
++    const val FLOATING_BAR_HEIGHT_DP = 46f
++    const val FLOATING_COMPACT_BAR_HEIGHT_DP = 42f
 +    const val FLOATING_HORIZONTAL_INSET_DP = 4f
-+    private const val FLOATING_LENS_HEIGHT_DP = 48f
-+    private const val FLOATING_COMPACT_LENS_HEIGHT_DP = 40f
-+    private const val FLOATING_SLOT_WIDTH_DP = 62f
-+    private const val FLOATING_COMPACT_SLOT_WIDTH_DP = 52f
-+    private const val FLOATING_ICON_DP = 22f
++    private const val FLOATING_LENS_HEIGHT_DP = 38f
++    private const val FLOATING_COMPACT_LENS_HEIGHT_DP = 34f
++    private const val FLOATING_SLOT_WIDTH_DP = 54f
++    private const val FLOATING_COMPACT_SLOT_WIDTH_DP = 46f
++    private const val FLOATING_ICON_DP = 20f
 +    private const val SPRING_OMEGA = 20.5f
 +    private const val SPRING_ZETA = 0.78f
 +    private const val ENTER_SCALE = 0.85f
 +    private const val OUTGOING_MS = 150L
 +    private const val SLOT_WIDTH_DP = 82f
 +    private const val PILL_WIDTH_DP = 64f
-+    private const val ICON_DP = 20f
-+    private const val PILL_HEIGHT_DP = 40f
-+    private const val COMPACT_BAR_HEIGHT_DP = 52f
++    private const val ICON_DP = 18f
++    private const val PILL_HEIGHT_DP = 34f
++    private const val COMPACT_BAR_HEIGHT_DP = 46f
 +    private const val COMPACT_PILL_WIDTH_DP = 56f
-+    private const val COMPACT_PILL_HEIGHT_DP = 32f
++    private const val COMPACT_PILL_HEIGHT_DP = 28f
 +    private const val PILL_MS = 220L
 +    private const val BADGE_COLOR = 0xFFE5484D.toInt()
 +  }
@@ -3583,15 +3583,15 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..397e5f4e7fcb9d887819e0d6d75906d8
 +private const val WIDE_MIN_WIDTH_DP = 600f
 +private const val WIDE_MIN_HEIGHT_DP = 480f
 +private const val FAB_EDGE_DP = 16
-+private const val FAB_SIZE_DP = 56
++private const val FAB_SIZE_DP = 50
 +private const val FLOATING_EDGE_DP = 16
-+private const val FLOATING_GAP_DP = 12
-+private const val FLOATING_BOTTOM_OFFSET_DP = 12
++private const val FLOATING_GAP_DP = 10
++private const val FLOATING_BOTTOM_OFFSET_DP = 8
 +private const val FLOATING_SIDEBAR_EDGE_DP = 10
 +private const val FLOATING_SIDEBAR_GAP_DP = 8
-+private const val FLOATING_SIDEBAR_BOTTOM_OFFSET_DP = 10
-+private const val FLOATING_CLEARANCE_DP = 12
-+private const val FLOATING_SCRIM_EXTRA_DP = 28
++private const val FLOATING_SIDEBAR_BOTTOM_OFFSET_DP = 8
++private const val FLOATING_CLEARANCE_DP = 10
++private const val FLOATING_SCRIM_EXTRA_DP = 22
 +private const val FLOATING_ELEVATION_DP = 10
 +private const val BAR_FADE_MS = 150L
 +private const val TOOLTIP_VISIBLE_MS = 1500L
@@ -4113,7 +4113,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..397e5f4e7fcb9d887819e0d6d75906d8
 +    showComposeFab(showComposeFab)
 +    if (showComposeFab) {
 +      val sizePx = if (floating) floatingComposeSize else dp(FAB_SIZE_DP)
-+      val iconPx = dp(if (floating && inSidebar) 20 else if (floating) 22 else 24)
++      val iconPx = dp(if (floating && inSidebar) 18 else if (floating) 20 else 22)
 +      (composeFabIcon.layoutParams as? FrameLayout.LayoutParams)?.let { iconLp ->
 +        if (iconLp.width != iconPx || iconLp.height != iconPx) {
 +          iconLp.width = iconPx
