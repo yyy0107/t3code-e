@@ -1,3 +1,4 @@
+import type { ThreadStatusFilter } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type SidebarProjectGroupingMode,
@@ -16,7 +17,7 @@ export interface HomeListOptions {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
-  readonly attentionOnly: boolean;
+  readonly statusFilter: ThreadStatusFilter;
 }
 
 export interface ResolvedHomeListOptions extends HomeListOptions {
@@ -31,7 +32,7 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
       DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
         ? "updated_at"
         : DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
-    attentionOnly: false,
+    statusFilter: "all",
   };
 }
 
@@ -107,22 +108,22 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   const setProjectSortOrder = (value: HomeProjectSortOrder) => {
     updateOptions({ projectSortOrder: value });
   };
-  const setAttentionOnly = (value: boolean) => {
-    updateOptions({ attentionOnly: value });
+  const setStatusFilter = (value: ThreadStatusFilter) => {
+    updateOptions({ statusFilter: value });
   };
   return {
     options: resolvedOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
     setProjectSortOrder,
-    setAttentionOnly,
+    setStatusFilter,
   } as const;
 }
 
-export function useAttentionOnlyOption() {
+export function useThreadStatusFilterOption() {
   const shared = useContext(HomeListOptionsContext);
   return {
-    attentionOnly: shared?.options.attentionOnly ?? false,
-    setAttentionOnly: (value: boolean) => shared?.updateOptions({ attentionOnly: value }),
+    statusFilter: shared?.options.statusFilter ?? "all",
+    setStatusFilter: (value: ThreadStatusFilter) => shared?.updateOptions({ statusFilter: value }),
   } as const;
 }

@@ -103,7 +103,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
-import { useAttentionOnlyOption } from "../home/home-list-options";
+import { useThreadStatusFilterOption } from "../home/home-list-options";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { threadOpens } from "../../state/threadOpens";
 
@@ -282,7 +282,8 @@ export function CommandPalette(props: {
   const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { layout: workspaceLayout, revealPrimarySidebar } = useAdaptiveWorkspaceLayout();
-  const { attentionOnly, setAttentionOnly } = useAttentionOnlyOption();
+  const { statusFilter, setStatusFilter } = useThreadStatusFilterOption();
+  const attentionOnly = statusFilter === "attention";
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
   const runCommand = props.onCommand;
@@ -481,9 +482,9 @@ export function CommandPalette(props: {
       title: m(attentionOnly ? attentionFilter.clear : attentionFilter.show),
       searchTerms: ["sidebar", "attention", "pending", "unread", m(attentionFilter.label)],
       run: () => {
-        const next = !attentionOnly;
-        setAttentionOnly(next);
-        if (next) {
+        const next = attentionOnly ? "all" : "attention";
+        setStatusFilter(next);
+        if (next === "attention") {
           selectTab("threads");
           if (workspaceLayout.usesSplitView) {
             revealPrimarySidebar();
@@ -692,7 +693,7 @@ export function CommandPalette(props: {
   }, [
     selectTab,
     attentionOnly,
-    setAttentionOnly,
+    setStatusFilter,
     workspaceLayout.usesSplitView,
     revealPrimarySidebar,
     activeThread,

@@ -1,4 +1,4 @@
-import { setSidebarAttention, useSidebarAttention } from "../sidebarAttentionStore";
+import { setSidebarStatusFilter, useSidebarAttention } from "../sidebarAttentionStore";
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { isEditableFocused } from "../lib/editableFocus";
@@ -49,9 +49,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   advanceProjectFolderVisibleLimit,
-  attentionFilter,
-  selectThreadAttention,
-  selectAttentionResults,
+  selectStatusFilterResults,
+  selectThreadStatusSummary,
+  threadStatusFilter,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   isDefaultSidebarSectionOrder,
@@ -124,6 +124,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
 
 import {
@@ -358,6 +359,7 @@ import {
   draftTerminalLabel,
   SidebarDraftBlock,
   useDraftTerminalLabels,
+  useDraftThreadKeys,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
 import {
@@ -599,7 +601,8 @@ function resolveDraggedSettledOrder(
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
-  readonly attentionOnly: boolean;
+  readonly hasStatusFilter: boolean;
+  readonly draftThreadKeys: ReadonlySet<string>;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
@@ -731,7 +734,13 @@ function useSidebarThreads(input: {
   const localVisits = useUiStateStore((state) =>
     legacyVisits ? state.threadLastVisitedAtById : undefined,
   );
-  const attention = selectThreadAttention({ partition, now: partition.snoozeNow, localVisits });
+  const statusSummary = selectThreadStatusSummary({
+    partition,
+    now: partition.snoozeNow,
+    isWorking: inboxReturns.isWorking,
+    draftThreadKeys: input.draftThreadKeys,
+    localVisits,
+  });
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -739,7 +748,7 @@ function useSidebarThreads(input: {
       scopedProjectKeys,
     }),
     expanded: settledShelfExpanded,
-    visibleCount: input.attentionOnly ? 0 : settledVisibleCount,
+    visibleCount: input.hasStatusFilter ? 0 : settledVisibleCount,
   });
   const shelves = deriveThreadListShelves({
     workingThreads,
@@ -888,7 +897,7 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
-    attention,
+    statusSummary,
     workingShelfEnabled,
     threads,
     searchableThreads:
@@ -1494,8 +1503,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const attentionOnly = useSidebarAttention((state) => state.active);
-  const showFlatResults = isSearchingThreads || attentionOnly;
+  const statusFilter = useSidebarAttention((state) => state.statusFilter);
+  const hasStatusFilter = statusFilter !== "all";
+  const showFlatResults = isSearchingThreads || hasStatusFilter;
   const showRecentSearches = recentSearchesOpen && !showFlatResults && recentSearches.length > 0;
   const showThreadList = !showFlatResults && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
@@ -1670,6 +1680,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const draftTerminalLabels = useDraftTerminalLabels();
+  const draftThreadKeys = useDraftThreadKeys();
 
   const openProjectSettings = useStableCallback(
     (projectGroup: SidebarProjectSnapshot, projectRef?: ScopedProjectRef) => {
@@ -1815,7 +1826,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     inboxReturnAt,
     workingShelfEnabled,
     snoozeNow,
-    attention,
+    statusSummary,
     searchableThreads,
     settledVisibleCount,
     settledCount,
@@ -1848,7 +1859,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeys,
     activeKeys,
   } = useSidebarThreads({
-    attentionOnly,
+    hasStatusFilter,
+    draftThreadKeys,
     projectScopeKey,
     scopedProjectKeys,
     serverConfigs,
@@ -2018,7 +2030,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const searchCandidates = isSearchingThreads
     ? filterSearchableThreads(
-        attentionOnly ? attention.rows.map((row) => row.thread) : searchableThreadsWithChildren,
+        statusFilter !== "all"
+          ? (statusFilter === "attention"
+              ? statusSummary.attention.rows
+              : statusSummary[statusFilter]
+            ).map((row) => row.thread)
+          : searchableThreadsWithChildren,
         { includeChildThreads: true },
       )
     : searchableThreads;
@@ -2038,7 +2055,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : undefined;
   const threadByMatchKey =
     threadSearch.matches.length === 0 ||
-    (attentionOnly && threadSearch.query !== normalizeThreadSearchQuery(threadSearchQuery))
+    (hasStatusFilter && threadSearch.query !== normalizeThreadSearchQuery(threadSearchQuery))
       ? null
       : new Map(
           searchCandidates.map((thread) => [
@@ -2072,7 +2089,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const serverMatchByKey = new Map(
     rankedServerMatches.map((match) => [threadSearchMatchKey(match), match] as const),
   );
-  const listMode = JSON.stringify([attentionOnly, projectScopeKey]);
+  const listMode = JSON.stringify([statusFilter, projectScopeKey]);
   const [lastMode, setLastMode] = useState(listMode);
   const [attentionLimit, setAttentionLimit] = useState(50);
   const [shownMessageOrder, setShownMessageOrder] = useState<ShownOrder | null>(null);
@@ -2108,15 +2125,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? {}
       : { environmentLabelOf: searchEnvironmentLabelOf }),
   };
-  const filtered = attentionOnly
-    ? selectAttentionResults({
-        summary: attention,
-        query: threadSearchQuery,
-        messageMatches,
-        nowMs: searchRankedAt,
-        options: searchOptions,
-      })
-    : null;
+  const filtered =
+    statusFilter !== "all"
+      ? selectStatusFilterResults({
+          summary: statusSummary,
+          filter: statusFilter,
+          query: threadSearchQuery,
+          messageMatches,
+          nowMs: searchRankedAt,
+          options: searchOptions,
+        })
+      : null;
   const search =
     filtered === null
       ? searchThreadList(searchCandidates, threadSearchQuery, messageMatches, searchRankedAt, {
@@ -2125,9 +2144,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         })
       : null;
   const attentionRows = filtered?.rows.slice(0, attentionLimit);
-  const attentionReasons = attentionRows
-    ? new Map(attentionRows.map((row) => [row.key, row.reason]))
-    : null;
+  const attentionReasons =
+    attentionRows && statusFilter === "attention"
+      ? new Map(
+          attentionRows.flatMap((row) => (row.reason ? [[row.key, row.reason] as const] : [])),
+        )
+      : null;
   const threadSearchResults = attentionRows?.map((row) => row.thread) ?? search?.results ?? [];
   const contentKeys =
     filtered?.contentOnlyThreadKeys ??
@@ -2164,7 +2186,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : listedThreadByKey;
   const liveEnvironmentIds = useAtomValue(liveShellEnvironmentIdsAtom);
   const attentionStale =
-    attentionOnly &&
+    statusFilter === "attention" &&
     environments.some(
       ({ environmentId }) =>
         !excludedEnvironmentIds.has(environmentId) &&
@@ -2208,9 +2230,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draftTerminalLabels,
     excludedEnvironmentIds,
   );
+  const statusCounts = {
+    ...statusSummary.counts,
+    draft: statusSummary.counts.draft + draftIds.length,
+  };
+  const foldedDraftSearchQuery = statusFilter === "draft" ? foldSearchQuery(threadSearchQuery) : "";
+  const filteredDraftIds = useComposerDraftStore(
+    useShallow((draftStore) => {
+      if (statusFilter !== "draft") return EMPTY_DRAFT_IDS;
+      if (foldedDraftSearchQuery.length === 0) return draftIds;
+      return draftIds.filter((draftId) => {
+        const session = draftStore.draftThreadsByThreadKey[draftId];
+        const composer =
+          (draftId === routeDraftIdForRows ? routeDraftComposer : null) ??
+          draftStore.draftsByThreadKey[draftId] ??
+          null;
+        const prompt = composer?.prompt ?? "";
+        const projectTitle = session
+          ? (projectDisplayNameByKey.get(`${session.environmentId}:${session.projectId}`) ??
+            projectByKey.get(`${session.environmentId}:${session.projectId}`)?.title ??
+            "")
+          : "";
+        const terminal = session ? (draftTerminalLabel(session, draftTerminalLabels) ?? "") : "";
+        return foldSearchQuery(`${prompt} ${projectTitle} ${terminal}`).includes(
+          foldedDraftSearchQuery,
+        );
+      });
+    }),
+  );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
-  // Search hides them, so they drop out while it is open.
-  const listedDraftIds = showThreadList ? draftIds : EMPTY_DRAFT_IDS;
+  // Search hides them, except when filtering specifically by Drafts.
+  const listedDraftIds = showThreadList
+    ? draftIds
+    : statusFilter === "draft"
+      ? filteredDraftIds
+      : EMPTY_DRAFT_IDS;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
@@ -2434,7 +2488,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (event.repeat) return;
       if (isSearchingThreads) clearThreadSearch();
       else {
-        if (attentionOnly) setSidebarAttention(false);
+        if (hasStatusFilter) setSidebarStatusFilter("all");
         event.currentTarget.blur();
       }
       return;
@@ -2817,7 +2871,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore the previous viewport after the ordinary list DOM returns
   useLayoutEffect(() => {
-    if (attentionOnly) {
+    if (hasStatusFilter) {
       scrollSidebarToTop(sidebarContentRef.current);
       return;
     }
@@ -2842,7 +2896,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         viewport.getBoundingClientRect().top -
         saved.offset
       : saved.top;
-  }, [attentionOnly, projectScopeKey, routeRowThreadKey, savedScrollRef]);
+  }, [hasStatusFilter, projectScopeKey, routeRowThreadKey, savedScrollRef]);
 
   const cancelThreadDrag = () => {
     dragSensorRef.current?.cancel();
@@ -4717,8 +4771,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }}
           >
             <SidebarThreadHeader
-              attentionOnly={attentionOnly}
-              attentionCount={attention.total}
+              statusFilter={statusFilter}
+              statusCounts={statusCounts}
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
                 <SidebarProjectScopeMenu
@@ -4822,11 +4876,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {attentionStale ? (
             <p role="status" className="px-2 py-1 text-xs text-sidebar-muted-foreground">
-              {messages(attentionFilter.stale)}
+              {messages(threadStatusFilter.stale)}
             </p>
           ) : null}
           {showFlatResults ? (
-            threadSearchResults.length > 0 ? (
+            threadSearchResults.length > 0 || filteredDraftIds.length > 0 ? (
               <DndContext
                 sensors={dndSensors}
                 autoScroll={false}
@@ -4834,40 +4888,58 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   contextDragKeyRef.current = String(event.active.id);
                 }}
               >
-                <SidebarThreadSearchResults
-                  listRef={searchResultsListRef}
-                  results={threadSearchResults}
-                  attentionReasons={attentionReasons}
-                  jumpLabels={showJumpHints ? jumpLabelByKey : null}
-                  resultKeys={searchResultKeys}
-                  highlight={searchHighlight}
-                  lostHighlightKey={lostSearchHighlightKey}
-                  routeThreadKey={effectivePrimaryHighlightKey ?? routeRowThreadKey}
-                  settledThreadKeys={settledThreadKeys}
-                  projectByKey={projectByKey}
-                  projectIconFallbacksByKey={projectIconFallbacksByKey}
-                  projectDisplayNameByKey={projectDisplayNameByKey}
-                  environmentLabelById={environmentLabelById}
-                  environmentMachineById={environmentMachineById}
-                  providerEntriesByEnvironment={providerEntriesByEnvironment}
-                  matchByKey={threadSearchMatchByKey}
-                  parentTitleByChildKey={parentTitleByChildKey}
-                  searchQuery={threadSearchQuery}
-                  searchMatchQuery={threadSearch.query}
-                  onInteract={threadSearch.holdOrder}
-                  onHighlight={highlightHoveredSearchResult}
-                  onSelect={selectThreadSearchResult}
-                  onOpenChildThread={handleOpenSearchChildThread}
-                  onContextMenu={handleSearchResultContextMenu}
-                  onFileDropThreads={handleFileDrop}
-                />
+                {filteredDraftIds.length > 0 ? (
+                  <SidebarDraftBlock
+                    draftIds={filteredDraftIds}
+                    routeDraftComposer={routeDraftComposer}
+                    terminalLabels={draftTerminalLabels}
+                    jumpLabelByDraftId={draftJumpLabelById}
+                    projectByKey={projectByKey}
+                    projectIconFallbacksByKey={projectIconFallbacksByKey}
+                    projectDisplayNameByKey={projectDisplayNameByKey}
+                    routeDraftId={routeDraftIdForRows}
+                    layout={rowLayout}
+                    onNavigateToDraft={navigateToDraft}
+                    onDraftContextMenu={handleDraftContextMenu}
+                    onFileDropDraft={handleFileDrop}
+                  />
+                ) : null}
+                {threadSearchResults.length > 0 ? (
+                  <SidebarThreadSearchResults
+                    listRef={searchResultsListRef}
+                    results={threadSearchResults}
+                    attentionReasons={attentionReasons}
+                    jumpLabels={showJumpHints ? jumpLabelByKey : null}
+                    resultKeys={searchResultKeys}
+                    highlight={searchHighlight}
+                    lostHighlightKey={lostSearchHighlightKey}
+                    routeThreadKey={effectivePrimaryHighlightKey ?? routeRowThreadKey}
+                    settledThreadKeys={settledThreadKeys}
+                    projectByKey={projectByKey}
+                    projectIconFallbacksByKey={projectIconFallbacksByKey}
+                    projectDisplayNameByKey={projectDisplayNameByKey}
+                    environmentLabelById={environmentLabelById}
+                    environmentMachineById={environmentMachineById}
+                    providerEntriesByEnvironment={providerEntriesByEnvironment}
+                    matchByKey={threadSearchMatchByKey}
+                    parentTitleByChildKey={parentTitleByChildKey}
+                    searchQuery={threadSearchQuery}
+                    searchMatchQuery={threadSearch.query}
+                    onInteract={threadSearch.holdOrder}
+                    onHighlight={highlightHoveredSearchResult}
+                    onSelect={selectThreadSearchResult}
+                    onOpenChildThread={handleOpenSearchChildThread}
+                    onContextMenu={handleSearchResultContextMenu}
+                    onFileDropThreads={handleFileDrop}
+                  />
+                ) : null}
                 {filtered && filtered.rows.length > attentionLimit ? (
                   <Button
                     size="xs"
                     variant="ghost-muted"
                     onClick={() => setAttentionLimit((limit) => limit + 50)}
                   >
-                    {messages(attentionFilter.more)}
+                    {messages(threadStatusFilter.more)}
                   </Button>
                 ) : null}
               </DndContext>
@@ -4886,8 +4958,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               >
                 {threadSearch.isPending
                   ? gt`Searching thread messages…`
-                  : attentionOnly
-                    ? messages(isSearchingThreads ? attentionFilter.noMatch : attentionFilter.empty)
+                  : statusFilter !== "all"
+                    ? messages(
+                        isSearchingThreads
+                          ? threadStatusFilter.noMatch
+                          : threadStatusFilter.empty(statusFilter),
+                      )
                     : gt`No threads found`}
               </p>
             )

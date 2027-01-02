@@ -1,7 +1,12 @@
-import { attentionFilter } from "@t3tools/client-runtime/state/thread-list";
+import {
+  THREAD_STATUS_FILTERS,
+  threadStatusFilter,
+  type ThreadStatusFilter,
+  type ThreadStatusFilterCounts,
+} from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -11,6 +16,52 @@ import type {
   HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
 
+const STATUS_FILTER_ICONS: Readonly<
+  Record<Exclude<ThreadStatusFilter, "all">, Extract<AppSymbolName, string>>
+> = {
+  attention: "bell.badge",
+  working: "circle.dashed",
+  completed: "checkmark.circle",
+  draft: "square.and.pencil",
+  snoozed: "alarm",
+};
+
+export function ThreadStatusFilterMenu(props: {
+  readonly statusFilter: ThreadStatusFilter;
+  readonly statusCounts?: ThreadStatusFilterCounts;
+  readonly onStatusFilterChange: (filter: ThreadStatusFilter) => void;
+}) {
+  const m = useMessages();
+  const active = props.statusFilter !== "all";
+  const count = props.statusFilter === "all" ? undefined : props.statusCounts?.[props.statusFilter];
+  return (
+    <ListFilterMenu
+      label={m(threadStatusFilter.optionLabel(props.statusFilter, count))}
+      selectionIcon={
+        props.statusFilter === "all" ? undefined : STATUS_FILTER_ICONS[props.statusFilter]
+      }
+      accessibilityLabel={m(threadStatusFilter.filterByStatus)}
+      active={active}
+      actions={THREAD_STATUS_FILTERS.map((filter) => ({
+        id: filter,
+        title: m(
+          threadStatusFilter.optionLabel(
+            filter,
+            filter === "all" ? undefined : props.statusCounts?.[filter],
+          ),
+        ),
+        ...(filter === "all" ? {} : { image: STATUS_FILTER_ICONS[filter] }),
+        state: props.statusFilter === filter ? ("on" as const) : ("off" as const),
+      }))}
+      onSelect={(id) => {
+        if ((THREAD_STATUS_FILTERS as readonly string[]).includes(id)) {
+          props.onStatusFilterChange(id as ThreadStatusFilter);
+        }
+      }}
+    />
+  );
+}
+
 export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
@@ -18,19 +69,18 @@ export function ThreadListFilters(props: {
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
-  readonly attentionOnly?: boolean;
-  readonly attentionCount?: number;
-  readonly onToggleAttentionOnly?: () => void;
+  readonly statusFilter?: ThreadStatusFilter;
+  readonly statusCounts?: ThreadStatusFilterCounts;
+  readonly onStatusFilterChange?: (filter: ThreadStatusFilter) => void;
   readonly selectionActive?: boolean;
   readonly onToggleSelectionMode?: () => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const { themeAppearance } = useAppearancePreferences();
-  const attentionCount = props.attentionCount ?? 0;
-  const attentionOnly = props.attentionOnly === true;
+  const statusFilter = props.statusFilter ?? "all";
+  const hasStatusFilter = statusFilter !== "all";
   const selectedEnvironment = props.environments.find(
     (environment) => environment.environmentId === props.selectedEnvironmentId,
   );
@@ -44,18 +94,11 @@ export function ThreadListFilters(props: {
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
-      {props.onToggleAttentionOnly ? (
-        <Chip
-          label={
-            attentionCount > 0 ? m(attentionFilter.badge(attentionCount)) : m(attentionFilter.label)
-          }
-          accessibilityLabel={`${m(attentionOnly ? attentionFilter.clear : attentionFilter.show)}. ${m(attentionFilter.accessibleCount(attentionCount))}`}
-          icon="bell.badge"
-          trailingIcon={attentionOnly ? "xmark" : undefined}
-          selected={attentionOnly}
-          glass
-          colorScheme={themeAppearance}
-          onPress={props.onToggleAttentionOnly}
+      {props.onStatusFilterChange ? (
+        <ThreadStatusFilterMenu
+          statusFilter={statusFilter}
+          statusCounts={props.statusCounts}
+          onStatusFilterChange={props.onStatusFilterChange}
         />
       ) : null}
       <ListFilterMenu
@@ -118,7 +161,7 @@ export function ThreadListFilters(props: {
       />
       {props.selectedEnvironmentId !== null ||
       props.selectedProjectKey !== null ||
-      attentionOnly ? (
+      hasStatusFilter ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
@@ -126,7 +169,7 @@ export function ThreadListFilters(props: {
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
-            if (attentionOnly) props.onToggleAttentionOnly?.();
+            if (hasStatusFilter) props.onStatusFilterChange?.("all");
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

@@ -21,11 +21,11 @@ import {
   createThreadGroupDestinationsCache,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
-  attentionFilter,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadListRowsAreEqual,
+  threadStatusFilter,
   type ThreadListSection,
   type ThreadListSectionsConfig,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -72,7 +72,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { Chip } from "../../components/ui/Chip";
+import { ThreadStatusFilterMenu } from "../home/ThreadListFilters";
 import * as Dialog from "../../components/ui/Dialog";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { useBarInset } from "../../components/ui/useBarInset";
@@ -476,9 +476,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
-  const { options, setSelectedEnvironmentId, setSelectedProjectKey, setAttentionOnly } =
+  const { options, setSelectedEnvironmentId, setSelectedProjectKey, setStatusFilter } =
     useHomeListOptions(availableEnvironmentIds);
-  const attentionOnly = options.attentionOnly;
+  const statusFilter = options.statusFilter;
+  const hasStatusFilter = statusFilter !== "all";
   const searchEnvironmentIds =
     options.selectedEnvironmentId === null
       ? workspaceEnvironments
@@ -555,7 +556,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const listActive = tabActive && props.visible;
-  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}:${attentionOnly ? "1" : "0"}`;
+  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}:${statusFilter}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -689,6 +690,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListLayout,
+    statusCounts,
     items: threadListItems,
     contentOnlyThreadKeys,
     olderSettledShelf,
@@ -698,7 +700,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
-    attentionOnly,
+    statusFilter,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -723,7 +725,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggledGroupKeys,
   });
   const childSearchItems = useMemo<ReadonlyArray<SidebarChildSearchListItem>>(() => {
-    if (!searching || attentionOnly) return [];
+    if (!searching || hasStatusFilter) return [];
     const foldedQuery = foldSearchQuery(props.searchQuery);
     if (foldedQuery.length === 0) return [];
     const allThreadsByKey = new Map<string, EnvironmentThreadShell>();
@@ -802,7 +804,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return matched.map((entry) => entry.item);
   }, [
     allThreadShells,
-    attentionOnly,
+    hasStatusFilter,
     now,
     options.selectedEnvironmentId,
     props.searchQuery,
@@ -919,14 +921,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     tabActive &&
       props.visible &&
       !searching &&
-      !attentionOnly &&
+      !hasStatusFilter &&
       pendingOrder === null &&
       activeNewTask === null &&
       shelfPreferencesLoaded,
     options.selectedEnvironmentId,
     selectedProjectKey,
     () => listRef.current?.getState(),
-    attentionOnly,
+    hasStatusFilter,
   );
   const maintainSidebarVisibleContentPosition = {
     data: true as const,
@@ -1245,7 +1247,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             selectionMode={selectionMode}
             multiSelected={selectedThreadKeys.has(threadKey)}
-            onStartMultiSelect={attentionOnly ? undefined : startSelection}
+            onStartMultiSelect={hasStatusFilter ? undefined : startSelection}
             onToggleMultiSelect={toggleSelection}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
@@ -1472,7 +1474,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
       filter={{
         customized:
-          options.selectedEnvironmentId !== null || selectedProjectKey !== null || attentionOnly,
+          options.selectedEnvironmentId !== null || selectedProjectKey !== null || hasStatusFilter,
         items: buildHomeListFilterMenuItems(
           {
             environments,
@@ -1481,10 +1483,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
-            attentionOnly,
-            attentionCount: threadListLayout.attentionCount,
-            onToggleAttentionOnly: () => setAttentionOnly(!attentionOnly),
-            ...(visibleThreads.length > 0 && !selectionMode && !attentionOnly
+            statusFilter,
+            statusCounts,
+            onStatusFilterChange: setStatusFilter,
+            ...(visibleThreads.length > 0 && !selectionMode && !hasStatusFilter
               ? { onSelectThreads: () => startSelection() }
               : {}),
           },
@@ -1498,23 +1500,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
     />
   );
-  const attentionCount = threadListLayout.attentionCount;
   const hasDisconnectedEnvironment = environments.some(
     (environment) => environment.connectionState !== "connected",
   );
   const attentionChipBar = (
     <View className="flex-row items-center px-3 pb-2 pt-1">
-      <Chip
-        label={
-          attentionCount > 0
-            ? messages(attentionFilter.badge(attentionCount))
-            : messages(attentionFilter.label)
-        }
-        accessibilityLabel={`${messages(attentionOnly ? attentionFilter.clear : attentionFilter.show)}. ${messages(attentionFilter.accessibleCount(attentionCount))}`}
-        icon="bell.badge"
-        trailingIcon={attentionOnly ? "xmark" : undefined}
-        selected={attentionOnly}
-        onPress={() => setAttentionOnly(!attentionOnly)}
+      <ThreadStatusFilterMenu
+        statusFilter={statusFilter}
+        statusCounts={statusCounts}
+        onStatusFilterChange={setStatusFilter}
       />
     </View>
   );
@@ -1534,20 +1528,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       >
         {catalogState.isLoadingConnections
           ? gt`Loading threads…`
-          : showAddEnvironment && !attentionOnly
+          : showAddEnvironment && !hasStatusFilter
             ? gt`No environments connected`
             : props.searchQuery.trim().length > 0
               ? threadSearch.isPending
                 ? gt`Searching thread messages…`
                 : threadSearch.failed
                   ? gt`Couldn't search thread messages`
-                  : attentionOnly
-                    ? messages(attentionFilter.noMatch)
+                  : hasStatusFilter
+                    ? messages(threadStatusFilter.noMatch)
                     : gt`No matching threads`
-              : attentionOnly
-                ? hasDisconnectedEnvironment
-                  ? `${messages(attentionFilter.empty)}. ${messages(attentionFilter.stale)}`
-                  : messages(attentionFilter.empty)
+              : statusFilter !== "all"
+                ? statusFilter === "attention" && hasDisconnectedEnvironment
+                  ? `${messages(threadStatusFilter.empty(statusFilter))}. ${messages(threadStatusFilter.stale)}`
+                  : messages(threadStatusFilter.empty(statusFilter))
                 : selectedProjectScope !== null
                   ? gt`No threads in ${{ project: selectedProjectScope.title }}`
                   : gt`No threads yet`}
@@ -1560,13 +1554,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           compact
         />
       ) : null}
-      {attentionOnly ? (
+      {hasStatusFilter ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
           <Button
             tone="secondary"
             size="compact"
-            label={messages(attentionFilter.clear)}
-            onPress={() => setAttentionOnly(false)}
+            label={messages(threadStatusFilter.clear)}
+            onPress={() => setStatusFilter("all")}
           />
         </View>
       ) : showAddEnvironment ? (
@@ -1585,7 +1579,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const recentSearchesOverlay = (
     <RecentSearchList
-      active={searchActive && !attentionOnly}
+      active={searchActive && !hasStatusFilter}
       hasQuery={searching}
       onSelect={props.onSearchQueryChange}
       surface="drawer"

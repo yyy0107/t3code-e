@@ -346,6 +346,22 @@ export function useSidebarDrafts(
   return { draftIds, routeDraftComposer };
 }
 
+/** Scoped thread keys (`environmentId:threadId`) of existing threads with unsent composer drafts. */
+export function useDraftThreadKeys(): ReadonlySet<string> {
+  const keys = useComposerDraftStore(
+    useShallow((store) => {
+      const listed: string[] = [];
+      for (const [key, draft] of Object.entries(store.draftsByThreadKey)) {
+        if (store.draftThreadsByThreadKey[key] !== undefined) continue;
+        if (composerDraftHasUserContent(draft)) listed.push(key);
+      }
+      listed.sort();
+      return listed;
+    }),
+  );
+  return new Set(keys);
+}
+
 export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   draftIds: readonly DraftId[];
   routeDraftComposer: ComposerThreadDraftState | null;

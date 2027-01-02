@@ -1,7 +1,21 @@
-import { attentionFilter } from "@t3tools/client-runtime/state/thread-list";
-import { setSidebarAttention } from "../../sidebarAttentionStore";
+import {
+  attentionFilter,
+  THREAD_STATUS_FILTERS,
+  threadStatusFilter,
+  type ThreadStatusFilter,
+  type ThreadStatusFilterCounts,
+} from "@t3tools/client-runtime/state/thread-list";
+import { setSidebarStatusFilter } from "../../sidebarAttentionStore";
 import { useGT, useMessages } from "gt-react";
-import { InboxIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import {
+  AlarmClockIcon,
+  CheckCircle2Icon,
+  CircleDashedIcon,
+  InboxIcon,
+  SearchIcon,
+  SquarePenIcon,
+  XIcon,
+} from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -13,6 +27,7 @@ import { useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
@@ -22,9 +37,25 @@ import {
   type SearchHighlight,
 } from "./SidebarSearchResults";
 
+function StatusFilterIcon({ filter }: { filter: ThreadStatusFilter }) {
+  switch (filter) {
+    case "working":
+      return <CircleDashedIcon aria-hidden className="size-3.5 shrink-0" />;
+    case "completed":
+      return <CheckCircle2Icon aria-hidden className="size-3.5 shrink-0" />;
+    case "draft":
+      return <SquarePenIcon aria-hidden className="size-3.5 shrink-0" />;
+    case "snoozed":
+      return <AlarmClockIcon aria-hidden className="size-3.5 shrink-0" />;
+    case "all":
+    case "attention":
+      return <InboxIcon aria-hidden className="size-3.5 shrink-0" />;
+  }
+}
+
 export interface SidebarThreadHeaderProps {
-  attentionCount: number;
-  attentionOnly: boolean;
+  statusFilter: ThreadStatusFilter;
+  statusCounts: ThreadStatusFilterCounts;
   hasProjects: boolean;
   projectScope: ReactNode;
   onNewThread: (event: ReactMouseEvent) => void;
@@ -44,8 +75,8 @@ export interface SidebarThreadHeaderProps {
 }
 
 export function SidebarThreadHeader({
-  attentionOnly,
-  attentionCount,
+  statusFilter,
+  statusCounts,
   hasProjects,
   projectScope,
   onNewThread,
@@ -65,7 +96,11 @@ export function SidebarThreadHeader({
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const m = useMessages();
-  const attentionLabel = m(attentionOnly ? attentionFilter.clear : attentionFilter.show);
+  const hasStatusFilter = statusFilter !== "all";
+  const badgeCount = statusFilter === "all" ? statusCounts.attention : statusCounts[statusFilter];
+  const statusTooltip = hasStatusFilter
+    ? m(threadStatusFilter.optionLabel(statusFilter, statusCounts[statusFilter]))
+    : m(threadStatusFilter.filterByStatus);
   const newThreadLabel = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
@@ -80,7 +115,7 @@ export function SidebarThreadHeader({
           onQueryChange={onSearchQueryChange}
           onClick={onSearchClick}
           onKeyDown={onSearchKeyDown}
-          isSearching={isSearching || attentionOnly}
+          isSearching={isSearching || hasStatusFilter}
           resultKeys={searchResultKeys}
           highlight={searchHighlight}
         />
@@ -101,32 +136,62 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
-        <SharedTooltipTrigger
-          label={attentionLabel}
-          render={
-            <Button
-              size="xs"
-              variant={attentionOnly ? "secondary" : "ghost-muted"}
-              aria-label={attentionLabel}
-              aria-description={m(attentionFilter.accessibleCount(attentionCount))}
-              aria-pressed={attentionOnly}
-              onClick={() => {
-                setSidebarAttention(!attentionOnly);
-                if (!attentionOnly) searchInputRef.current?.focus();
+        <Menu>
+          <SharedTooltipTrigger
+            label={statusTooltip}
+            render={
+              <MenuTrigger
+                render={
+                  <Button
+                    size="xs"
+                    variant={hasStatusFilter ? "secondary" : "ghost-muted"}
+                    aria-label={statusTooltip}
+                    aria-description={m(attentionFilter.accessibleCount(statusCounts.attention))}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape" || !hasStatusFilter) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (isSearching) onClearSearch();
+                      else setSidebarStatusFilter("all");
+                    }}
+                  />
+                }
+              />
+            }
+          >
+            <StatusFilterIcon filter={statusFilter} />
+            {badgeCount > 0 ? <span className="tabular-nums">{badgeCount}</span> : null}
+          </SharedTooltipTrigger>
+          <MenuPopup align="end">
+            <MenuRadioGroup
+              value={statusFilter}
+              onValueChange={(value) => {
+                if ((THREAD_STATUS_FILTERS as readonly string[]).includes(value)) {
+                  const next = value as ThreadStatusFilter;
+                  setSidebarStatusFilter(next);
+                  if (next !== "all") searchInputRef.current?.focus();
+                }
               }}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || !attentionOnly) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (isSearching) onClearSearch();
-                else setSidebarAttention(false);
-              }}
-            />
-          }
-        >
-          <InboxIcon aria-hidden />
-          {attentionCount > 0 ? <span className="tabular-nums">{attentionCount}</span> : null}
-        </SharedTooltipTrigger>
+            >
+              {THREAD_STATUS_FILTERS.map((filter) => {
+                const count = filter === "all" ? 0 : statusCounts[filter];
+                return (
+                  <MenuRadioItem key={filter} value={filter}>
+                    <span className="flex flex-1 items-center justify-between gap-3">
+                      <span className="flex items-center gap-2">
+                        {filter === "all" ? null : <StatusFilterIcon filter={filter} />}
+                        <span>{m(threadStatusFilter.labels[filter])}</span>
+                      </span>
+                      {count > 0 ? (
+                        <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+                      ) : null}
+                    </span>
+                  </MenuRadioItem>
+                );
+              })}
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}

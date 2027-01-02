@@ -351,10 +351,10 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear the window's transient filter on account change or teardown
   useEffect(() => {
     if (userId === undefined) {
-      useSidebarAttention.setState({ active: false });
+      useSidebarAttention.setState({ active: false, statusFilter: "all" });
     }
     return () => {
-      useSidebarAttention.setState({ active: false });
+      useSidebarAttention.setState({ active: false, statusFilter: "all" });
     };
   }, [userId]);
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();

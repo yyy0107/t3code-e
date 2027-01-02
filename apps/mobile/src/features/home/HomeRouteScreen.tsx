@@ -9,6 +9,7 @@ import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import type { ThreadStatusFilterCounts } from "@t3tools/client-runtime/state/thread-list";
 import {
   enterThreadSelection,
   exitThreadSelection,
@@ -96,7 +97,13 @@ export function HomeRouteScreen() {
   const workspace = useWorkspaceTabControls();
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const [hasSelectableThreads, setHasSelectableThreads] = useState(false);
-  const [attentionCount, setAttentionCount] = useState(0);
+  const [statusCounts, setStatusCounts] = useState<ThreadStatusFilterCounts>({
+    attention: 0,
+    working: 0,
+    completed: 0,
+    draft: 0,
+    snoozed: 0,
+  });
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
@@ -157,10 +164,11 @@ export function HomeRouteScreen() {
     options: listOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
-    setAttentionOnly,
+    setStatusFilter,
   } = useHomeListOptions(availableEnvironmentIds);
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
-  const attentionOnly = listOptions.attentionOnly;
+  const statusFilter = listOptions.statusFilter;
+  const hasStatusFilter = statusFilter !== "all";
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -191,7 +199,7 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}:${attentionOnly ? "1" : "0"}`;
+  const selectionResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${searchQuery.trim()}:${statusFilter}`;
   const [lastSelectionResetKey, setLastSelectionResetKey] = useState(selectionResetKey);
   const resetSelection = lastSelectionResetKey !== selectionResetKey;
   if (resetSelection) {
@@ -227,7 +235,7 @@ export function HomeRouteScreen() {
         }}
         filter={{
           customized:
-            selectedEnvironmentId !== null || selectedProjectKey !== null || attentionOnly,
+            selectedEnvironmentId !== null || selectedProjectKey !== null || hasStatusFilter,
           items: buildHomeListFilterMenuItems(
             {
               environments,
@@ -236,10 +244,10 @@ export function HomeRouteScreen() {
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
               onProjectChange: setSelectedProjectKey,
-              attentionOnly,
-              attentionCount,
-              onToggleAttentionOnly: () => setAttentionOnly(!attentionOnly),
-              ...(hasSelectableThreads && !effectiveSelection.active && !attentionOnly
+              statusFilter,
+              statusCounts,
+              onStatusFilterChange: setStatusFilter,
+              ...(hasSelectableThreads && !effectiveSelection.active && !hasStatusFilter
                 ? { onSelectThreads: () => setSelection(enterThreadSelection()) }
                 : {}),
             },
@@ -249,9 +257,9 @@ export function HomeRouteScreen() {
       />
 
       <HomeScreen
-        attentionOnly={attentionOnly}
-        onAttentionOnlyChange={setAttentionOnly}
-        onAttentionCountChange={setAttentionCount}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        onStatusCountsChange={setStatusCounts}
         bulkActions={threadListActions}
         catalogState={catalogState}
         environments={environments}

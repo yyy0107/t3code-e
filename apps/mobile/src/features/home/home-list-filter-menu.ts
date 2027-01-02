@@ -1,5 +1,9 @@
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
-import { attentionFilter } from "@t3tools/client-runtime/state/thread-list";
+import {
+  threadStatusFilter,
+  type ThreadStatusFilter,
+  type ThreadStatusFilterCounts,
+} from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as Arr from "effect/Array";
@@ -55,25 +59,68 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
-    readonly attentionOnly?: boolean;
-    readonly attentionCount?: number;
-    readonly onToggleAttentionOnly?: () => void;
+    readonly statusFilter?: ThreadStatusFilter;
+    readonly statusCounts?: ThreadStatusFilterCounts;
+    readonly onStatusFilterChange?: (filter: ThreadStatusFilter) => void;
     readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
+  const statusFilter = props.statusFilter ?? "all";
+  const statusCounts = props.statusCounts;
   const items: AppBarMenuItem[] = [
-    ...(props.onToggleAttentionOnly
+    ...(props.onStatusFilterChange
       ? [
           {
-            id: "attention-only",
-            title:
-              props.attentionCount !== undefined && props.attentionCount > 0
-                ? resolve(attentionFilter.badge(props.attentionCount))
-                : resolve(attentionFilter.label),
-            icon: "bell.badge",
-            selected: props.attentionOnly === true,
-            onPress: props.onToggleAttentionOnly,
+            id: "status",
+            title: resolve(threadStatusFilter.heading),
+            items: [
+              {
+                id: "status:all",
+                title: resolve(threadStatusFilter.all),
+                selected: statusFilter === "all",
+                onPress: () => props.onStatusFilterChange!("all"),
+              },
+              {
+                id: "status:attention",
+                title: resolve(
+                  threadStatusFilter.optionLabel("attention", statusCounts?.attention),
+                ),
+                icon: "bell.badge",
+                selected: statusFilter === "attention",
+                onPress: () => props.onStatusFilterChange!("attention"),
+              },
+              {
+                id: "status:working",
+                title: resolve(threadStatusFilter.optionLabel("working", statusCounts?.working)),
+                icon: "circle.dashed",
+                selected: statusFilter === "working",
+                onPress: () => props.onStatusFilterChange!("working"),
+              },
+              {
+                id: "status:completed",
+                title: resolve(
+                  threadStatusFilter.optionLabel("completed", statusCounts?.completed),
+                ),
+                icon: "checkmark.circle",
+                selected: statusFilter === "completed",
+                onPress: () => props.onStatusFilterChange!("completed"),
+              },
+              {
+                id: "status:draft",
+                title: resolve(threadStatusFilter.optionLabel("draft", statusCounts?.draft)),
+                icon: "square.and.pencil",
+                selected: statusFilter === "draft",
+                onPress: () => props.onStatusFilterChange!("draft"),
+              },
+              {
+                id: "status:snoozed",
+                title: resolve(threadStatusFilter.optionLabel("snoozed", statusCounts?.snoozed)),
+                icon: "alarm",
+                selected: statusFilter === "snoozed",
+                onPress: () => props.onStatusFilterChange!("snoozed"),
+              },
+            ],
           },
         ]
       : []),

@@ -734,6 +734,29 @@ export const composerDraftsAtom = Atom.make<Record<string, ComposerDraft>>({}).p
   Atom.withLabel("mobile:composer-drafts"),
 );
 
+const EMPTY_DRAFT_THREAD_KEYS: ReadonlySet<string> = new Set();
+
+function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const value of left) {
+    if (!right.has(value)) return false;
+  }
+  return true;
+}
+
+/** Scoped thread keys (`environmentId:threadId`) of existing threads with unsent composer drafts. */
+export const draftThreadKeysAtom = Atom.map(composerDraftsAtom, (drafts): ReadonlySet<string> => {
+  let keys: Set<string> | null = null;
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
+    if (draft.text.trim() === "" && draft.attachments.length === 0) continue;
+    keys ??= new Set();
+    keys.add(key);
+  }
+  return keys ?? EMPTY_DRAFT_THREAD_KEYS;
+}).pipe(Atom.withEquality(sameStringSet));
+
 /**
  * Whether persisted drafts have merged in. Hydration starts with the app's
  * attachment upload worker; a failed load stays false until the next

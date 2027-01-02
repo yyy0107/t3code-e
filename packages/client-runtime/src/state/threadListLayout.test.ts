@@ -731,6 +731,7 @@ describe("provider instance fallback resolution", () => {
     expect(resolveThreadProviderInstance(providers, threadWithInstance("codex_work"))).toEqual({
       driverKind: ProviderDriverKind.make("claudeAgent"),
       displayName: "Work Claude",
+      initials: "WC",
       accentColor: "#22c55e",
       showBadge: true,
     });
@@ -960,5 +961,148 @@ describe("sections sidebar mode", () => {
       section: "projects",
       hiddenCount: 0,
     });
+  });
+
+  it("filters threads by status (attention, working, completed, draft, snoozed) and reports counts", () => {
+    const base = {
+      ...settledOther!,
+      pinnedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      snoozedAt: null,
+      snoozedUntil: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      pendingSubagentRequest: null,
+      pendingGuestMessageCount: 0,
+      runtime: null,
+      latestRun: null,
+      latestUserMessageAt: null,
+      pendingUserInputAt: null,
+    };
+    const runningThread = {
+      ...base,
+      id: ThreadId.make("working-thread"),
+      title: "Build release",
+      runtime: {
+        status: "running" as const,
+        activeRunId: null,
+        providerInstanceId: base.providerInstanceId,
+        providerName: null,
+        lastError: null,
+        updatedAt: NOW,
+      },
+      latestUserAuthoredMessageAt: "2026-06-01T23:55:00.000Z",
+    };
+    const completedActive = {
+      ...base,
+      id: ThreadId.make("completed-active"),
+      title: "Fix tests",
+      updatedAt: "2026-06-01T23:50:00.000Z",
+      lastVisitedAt: "2026-06-01T23:51:00.000Z",
+      latestRun: {
+        ...settledOpen!.latestRun!,
+        runId: "run-1" as never,
+        status: "completed" as const,
+        requestedAt: "2026-06-01T23:45:00.000Z",
+        startedAt: "2026-06-01T23:46:00.000Z",
+        completedAt: "2026-06-01T23:50:00.000Z",
+        lastError: null,
+      },
+    };
+    const settledThread = {
+      ...base,
+      id: ThreadId.make("settled-thread"),
+      title: "Old release",
+      settledOverride: "settled" as const,
+      settledAt: "2026-06-01T23:40:00.000Z",
+      updatedAt: "2026-06-01T23:40:00.000Z",
+    };
+    const needsApproval = {
+      ...base,
+      id: ThreadId.make("needs-approval"),
+      title: "Deploy prod",
+      hasPendingApprovals: true,
+    };
+    const snoozedThread = {
+      ...base,
+      id: ThreadId.make("snoozed-thread"),
+      title: "Check tomorrow",
+      snoozedAt: "2026-06-01T23:00:00.000Z",
+      snoozedUntil: "2026-06-03T12:00:00.000Z",
+    };
+    const draftThreadKeys = new Set([`${base.environmentId}:${completedActive.id}`]);
+    const threads = [runningThread, completedActive, settledThread, needsApproval, snoozedThread];
+
+    const allLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      statusFilter: "all",
+      draftThreadKeys,
+      now: NOW,
+    });
+    expect(allLayout.statusCounts).toEqual({
+      attention: 1,
+      working: 1,
+      completed: 2,
+      draft: 1,
+      snoozed: 1,
+    });
+
+    const workingLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      statusFilter: "working",
+      draftThreadKeys,
+      now: NOW,
+    });
+    expect(workingLayout.items.map((item) => item.thread.id)).toEqual([runningThread.id]);
+
+    const completedLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      statusFilter: "completed",
+      draftThreadKeys,
+      now: NOW,
+    });
+    expect(completedLayout.items.map((item) => [item.thread.id, item.variant])).toEqual([
+      [completedActive.id, "card"],
+      [settledThread.id, "slim"],
+    ]);
+
+    const draftLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      statusFilter: "draft",
+      draftThreadKeys,
+      now: NOW,
+    });
+    expect(draftLayout.items.map((item) => item.thread.id)).toEqual([completedActive.id]);
+
+    const snoozedLayout = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      statusFilter: "snoozed",
+      draftThreadKeys,
+      now: NOW,
+    });
+    expect(snoozedLayout.items.map((item) => [item.thread.id, item.snoozed, item.variant])).toEqual(
+      [[snoozedThread.id, true, "slim"]],
+    );
+
+    const searchedCompleted = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "release",
+      statusFilter: "completed",
+      draftThreadKeys,
+      now: NOW,
+    });
+    expect(searchedCompleted.items.map((item) => item.thread.id)).toEqual([settledThread.id]);
   });
 });

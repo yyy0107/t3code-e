@@ -137,6 +137,29 @@ const state = Atom.make<{
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
+const EMPTY_DRAFT_THREAD_KEYS: ReadonlySet<string> = new Set();
+
+function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const value of left) {
+    if (!right.has(value)) return false;
+  }
+  return true;
+}
+
+/** Scoped thread keys (`environmentId:threadId`) of existing threads with unsent composer drafts. */
+export const draftThreadKeysAtom = Atom.map(composerDraftsAtom, (drafts): ReadonlySet<string> => {
+  let keys: Set<string> | null = null;
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (draft.newChat !== undefined || key.includes(QUEUED_EDIT_MARKER)) continue;
+    if (draft.text.trim() === "" && (draft.files?.attachments.length ?? 0) === 0) continue;
+    keys ??= new Set();
+    keys.add(key);
+  }
+  return keys ?? EMPTY_DRAFT_THREAD_KEYS;
+}).pipe(Atom.withEquality(sameStringSet));
+
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
 const unsentMessages = new Set<{
   readonly key: string;

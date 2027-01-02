@@ -8,7 +8,10 @@ import {
   createEnvironmentServerConfigsAtom,
   createEnvironmentShellSummaryAtom,
 } from "@t3tools/client-runtime/state/shell";
-import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
+import {
+  nextSnoozeWakeAfter,
+  type ThreadStatusFilter,
+} from "@t3tools/client-runtime/state/thread-list";
 import { createThreadListEnvironmentsAtom } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   createThreadSearchResultsAtomFamily,
@@ -47,10 +50,10 @@ export interface OperateScopeState {
   readonly denied: boolean;
 }
 
-/** Session-only "Needs attention" filter for Chats and Command Palette. */
-export const threadAttentionOnlyAtom = Atom.make(false).pipe(
+/** Session-only status filter for Chats and Command Palette. */
+export const threadStatusFilterAtom = Atom.make<ThreadStatusFilter>("all").pipe(
   Atom.keepAlive,
-  Atom.withLabel("nitro:thread-attention-only"),
+  Atom.withLabel("nitro:thread-status-filter"),
 );
 
 export const environmentOperateScopesAtom = Atom.make((get) => {

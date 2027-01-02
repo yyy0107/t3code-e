@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   buildBoringProjectFolderScopes,
@@ -23,6 +24,8 @@ import {
   type ThreadListMessageMatches,
   type ThreadListProjectFolders,
   type ThreadListSectionsConfig,
+  type ThreadStatusFilter,
+  type ThreadStatusFilterCounts,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -31,6 +34,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
+import { draftThreadKeysAtom } from "../../state/use-composer-drafts";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
@@ -169,7 +173,7 @@ export function useThreadList(input: {
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
-  readonly attentionOnly?: boolean;
+  readonly statusFilter?: ThreadStatusFilter;
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
   readonly searchMatches: ThreadListMessageMatches;
@@ -285,18 +289,22 @@ export function useThreadList(input: {
       }),
     [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
   );
+  const statusFilter = input.statusFilter ?? "all";
+  const hasStatusFilter = statusFilter !== "all";
+  const draftThreadKeys = useAtomValue(draftThreadKeysAtom);
   const olderSettledShelf = useOlderSettledShelf({
     scopes,
     expanded: input.settledShelfExpanded,
-    // A search or attention filter lists only matches, so the shelf would page forever; loaded pages stay.
+    // A search or status filter lists only matches, so the shelf would page forever; loaded pages stay.
     visibleCount:
-      input.searchQuery.trim().length === 0 && !input.attentionOnly ? input.settledLimit : 0,
+      input.searchQuery.trim().length === 0 && !hasStatusFilter ? input.settledLimit : 0,
   });
   const { isListed, unloadedCount } = olderSettledShelf;
   const layout = useMemo(
     () =>
       buildThreadListItems({
-        attentionOnly: input.attentionOnly,
+        statusFilter,
+        draftThreadKeys,
         pendingOrder: input.pendingOrder,
         threads: threads.filter((thread) => thread.archivedAt === null),
         environmentId: input.environmentId,
@@ -336,7 +344,8 @@ export function useThreadList(input: {
         ),
       }),
     [
-      input.attentionOnly,
+      statusFilter,
+      draftThreadKeys,
       input.pendingOrder,
       threads,
       input.environmentId,
@@ -368,32 +377,38 @@ export function useThreadList(input: {
     layout.listedSettledThreads,
   );
   const contentOnlyThreadKeys = useKeySet([...layout.contentOnlyThreadKeys].sort().join("\n"));
-  const pendingTasks = useMemo(() => {
-    if (input.attentionOnly) return [];
+  const scopedPendingTasks = useMemo(() => {
     const scopedProjectKeys =
       input.projectRefs == null
         ? null
         : new Set(
             input.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)),
           );
-    const searchQuery = foldSearchText(input.searchQuery.trim());
     return input.pendingTasks.filter(
       (pendingTask) =>
         (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(
             scopedProjectKey(pendingTask.environmentId, pendingTask.projectId),
-          )) &&
-        (searchQuery.length === 0 || foldSearchText(pendingTask.title).includes(searchQuery)),
+          )),
     );
-  }, [
-    input.attentionOnly,
-    input.projectRefs,
-    input.searchQuery,
-    input.pendingTasks,
-    input.environmentId,
-  ]);
-  const visibleReorderMask = input.attentionOnly
+  }, [input.projectRefs, input.pendingTasks, input.environmentId]);
+  const pendingTasks = useMemo(() => {
+    if (statusFilter !== "all" && statusFilter !== "draft") return [];
+    const searchQuery = foldSearchText(input.searchQuery.trim());
+    if (searchQuery.length === 0) return scopedPendingTasks;
+    return scopedPendingTasks.filter((pendingTask) =>
+      foldSearchText(pendingTask.title).includes(searchQuery),
+    );
+  }, [statusFilter, scopedPendingTasks, input.searchQuery]);
+  const statusCounts: ThreadStatusFilterCounts = useMemo(
+    () => ({
+      ...layout.statusCounts,
+      draft: layout.statusCounts.draft + scopedPendingTasks.length,
+    }),
+    [layout.statusCounts, scopedPendingTasks.length],
+  );
+  const visibleReorderMask = hasStatusFilter
     ? ""
     : visibleReorderSupportMask(
         layout.items,
@@ -423,9 +438,9 @@ export function useThreadList(input: {
       snoozeLabelNow: threadListMinute(input.now),
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
-      workingShelfEnabled: activeReorderDisabled || Boolean(input.attentionOnly),
+      workingShelfEnabled: activeReorderDisabled || hasStatusFilter,
       queuedThreadKeys: input.queuedThreadKeys,
-      moveAvailability: input.attentionOnly ? undefined : moveAvailability,
+      moveAvailability: hasStatusFilter ? undefined : moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       groupHeadings: layout.groupHeadings,
       resolve: messages,
@@ -433,7 +448,7 @@ export function useThreadList(input: {
   }, [
     layout,
     pendingTasks,
-    input.attentionOnly,
+    hasStatusFilter,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
@@ -445,7 +460,14 @@ export function useThreadList(input: {
     input.shelfPreferencesLoaded,
     messages,
   ]);
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };
+  return {
+    layout,
+    statusCounts,
+    items,
+    contentOnlyThreadKeys,
+    olderSettledShelf,
+    olderSettledFailed,
+  };
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();

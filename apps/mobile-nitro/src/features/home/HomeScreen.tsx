@@ -12,7 +12,6 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   advanceProjectFolderVisibleLimit,
-  attentionFilter,
   buildThreadListItems,
   canLeadThreadList,
   buildThreadListRowItems,
@@ -33,6 +32,7 @@ import {
   threadGroupHeadingsEqual,
   threadListInboxReturns,
   threadListLayoutTime,
+  threadStatusFilter,
   type ProjectFolderDot,
   type ThreadListGroupHeading,
   type ThreadListItem,
@@ -40,6 +40,7 @@ import {
   type ThreadListSection,
   type ThreadListSectionsConfig,
   type ThreadListThreadRow,
+  type ThreadStatusFilter,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   createThreadGroupDestinationsCache,
@@ -142,6 +143,7 @@ import {
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { draftThreadKeysAtom } from "../../state/composerDrafts.ts";
 import {
   beginNewChat,
   newChatDraftAtom,
@@ -160,10 +162,10 @@ import { preferencesAtom, readPreferences, savePreferences } from "../../state/p
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   shownEnvironmentOperateScopesAtom,
-  threadAttentionOnlyAtom,
   threadGroupEnvironmentIdsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
+  threadStatusFilterAtom,
   useDeadlinePassed,
   useThreadListNow,
   useThreadSearch,
@@ -841,14 +843,20 @@ function ChatsContent() {
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
   const searching = searchQuery !== "";
-  const attentionOnly = useAtomValue(threadAttentionOnlyAtom);
-  const flatResults = searching || attentionOnly;
+  const statusFilter = useAtomValue(threadStatusFilterAtom);
+  const hasStatusFilter = statusFilter !== "all";
+  const flatResults = searching || hasStatusFilter;
+  const setStatusFilter = useCallback((next: ThreadStatusFilter) => {
+    appAtomRegistry.set(threadStatusFilterAtom, next);
+  }, []);
   const toggleAttentionOnly = useCallback(() => {
-    appAtomRegistry.set(threadAttentionOnlyAtom, !appAtomRegistry.get(threadAttentionOnlyAtom));
+    const current = appAtomRegistry.get(threadStatusFilterAtom);
+    appAtomRegistry.set(threadStatusFilterAtom, current === "attention" ? "all" : "attention");
   }, []);
-  const clearAttentionOnly = useCallback(() => {
-    appAtomRegistry.set(threadAttentionOnlyAtom, false);
+  const clearStatusFilter = useCallback(() => {
+    appAtomRegistry.set(threadStatusFilterAtom, "all");
   }, []);
+  const draftThreadKeys = useAtomValueWhileVisible(draftThreadKeysAtom, focused);
   // Results read live rows, so the held list is off screen and catches up meanwhile.
   useThreadListOnScreen(focused && !searching);
   const shells = useAtomValueWhileVisible(
@@ -1118,7 +1126,7 @@ function ChatsContent() {
 
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
-  const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}:${attentionOnly ? "1" : "0"}`;
+  const settledResetKey = `${environmentFilter}:${projectFilter}:${searchQuery}:${statusFilter}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -1292,8 +1300,8 @@ function ChatsContent() {
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes,
     expanded: settledShelfExpanded,
-    // A search or attention filter lists only matches, so the shelf would page forever; loaded pages stay.
-    visibleCount: searchQuery.length === 0 && !attentionOnly ? settledVisibleCount : 0,
+    // A search or status filter lists only matches, so the shelf would page forever; loaded pages stay.
+    visibleCount: searchQuery.length === 0 && !hasStatusFilter ? settledVisibleCount : 0,
   });
   const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
   const unloadedSettledCount = useMemo(
@@ -1314,7 +1322,8 @@ function ChatsContent() {
   const layout = useMemo(
     () =>
       buildThreadListItems({
-        attentionOnly,
+        statusFilter,
+        draftThreadKeys,
         pendingOrder,
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
@@ -1341,7 +1350,8 @@ function ChatsContent() {
         unloadedSettledCount,
       }),
     [
-      attentionOnly,
+      statusFilter,
+      draftThreadKeys,
       pendingOrder,
       threads,
       environmentFilter,
@@ -1367,7 +1377,7 @@ function ChatsContent() {
   );
   // Include live child threads in search results alongside top-level threads.
   const effectiveLayout = useMemo(() => {
-    if (!searching || attentionOnly || childThreads.childrenByParent.size === 0) return layout;
+    if (!searching || hasStatusFilter || childThreads.childrenByParent.size === 0) return layout;
     const scopedProjectKeys =
       projectRefs === null
         ? null
@@ -1436,7 +1446,7 @@ function ChatsContent() {
     };
   }, [
     searching,
-    attentionOnly,
+    hasStatusFilter,
     childThreads.childrenByParent,
     layout,
     projectRefs,
@@ -1460,21 +1470,24 @@ function ChatsContent() {
     olderSettledShelf,
     effectiveLayout.listedSettledThreads,
   );
-  const pendingTasks = useMemo(() => {
-    if (attentionOnly) return [];
+  const scopedPendingTasks = useMemo(() => {
     const scopedProjectKeys =
       projectRefs === null
         ? null
         : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const foldedQuery = foldSearchText(searchQuery);
     return allPendingTasks.filter(
       (task) =>
         (environmentFilter === "all" || task.environmentId === environmentFilter) &&
         (scopedProjectKeys === null ||
-          scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)) &&
-        (foldedQuery === "" || foldSearchText(task.title).includes(foldedQuery)),
+          scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)),
     );
-  }, [attentionOnly, allPendingTasks, environmentFilter, projectRefs, searchQuery]);
+  }, [allPendingTasks, environmentFilter, projectRefs]);
+  const pendingTasks = useMemo(() => {
+    if (statusFilter !== "all" && statusFilter !== "draft") return [];
+    const foldedQuery = foldSearchText(searchQuery);
+    if (foldedQuery === "") return scopedPendingTasks;
+    return scopedPendingTasks.filter((task) => foldSearchText(task.title).includes(foldedQuery));
+  }, [statusFilter, scopedPendingTasks, searchQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
   const items = useMemo(
     () =>
@@ -1493,12 +1506,12 @@ function ChatsContent() {
         settledShelfExpanded,
         settledShelfHeaderIndex: effectiveLayout.settledShelfHeaderIndex,
         snoozeLabelNow,
-        moveAvailability: attentionOnly ? undefined : moveAvailability,
+        moveAvailability: hasStatusFilter ? undefined : moveAvailability,
         groupHeadings: effectiveLayout.groupHeadings,
         resolve: m,
       }),
     [
-      attentionOnly,
+      hasStatusFilter,
       effectiveLayout,
       pendingTasks,
       workingShelfExpanded,
@@ -1599,7 +1612,7 @@ function ChatsContent() {
 
   const startMultiSelect = useCallback(
     (thread?: EnvironmentThreadShell) => {
-      if (deletingSelection || attentionOnly) return;
+      if (deletingSelection || hasStatusFilter) return;
       impactHaptic();
       setSelection((current) =>
         current.active && current.phase === "deleting"
@@ -1607,7 +1620,7 @@ function ChatsContent() {
           : enterThreadSelection(thread === undefined ? undefined : threadSelectionKey(thread)),
       );
     },
-    [attentionOnly, deletingSelection],
+    [hasStatusFilter, deletingSelection],
   );
   const toggleMultiSelect = useCallback((thread: EnvironmentThreadShell) => {
     const currentBulk = latestBulkStateRef.current;
@@ -1640,25 +1653,54 @@ function ChatsContent() {
   }, [visibleKeys]);
 
   const hasVisibleThreads = visibleThreads.length > 0;
-  const hasActiveFilters = environmentFilter !== "all" || projectFilter !== "all" || attentionOnly;
+  const hasActiveFilters =
+    environmentFilter !== "all" || projectFilter !== "all" || hasStatusFilter;
   const showEnvironmentLabel = environmentCount > 1 && environmentFilter === "all";
   const resetFilters = useCallback(() => {
-    clearAttentionOnly();
+    clearStatusFilter();
     saveFilters({ environmentId: null, projectKey: null });
-  }, [clearAttentionOnly, saveFilters]);
+  }, [clearStatusFilter, saveFilters]);
   const attentionCount = layout.attentionCount;
-  const attentionChipLabel =
-    attentionCount > 0 ? m(attentionFilter.badge(attentionCount)) : m(attentionFilter.label);
+  const draftCount = scopedPendingTasks.length + layout.statusCounts.draft;
+  const attentionMenuLabel = m(threadStatusFilter.optionLabel("attention", attentionCount));
   const { rowChips, rowChipsKey } = useMemo(() => {
-    const attentionChip: ChipButton = {
-      id: "attention-only",
-      label: attentionChipLabel,
-      icon: "tray",
-      active: attentionOnly,
-      dismisses: attentionOnly,
-      onPress: toggleAttentionOnly,
-    };
-    const baseChips: ReadonlyArray<FilterGroup | ChipButton> = [attentionChip, ...listChips];
+    const statusGroup = filterGroup<ThreadStatusFilter>(
+      m(threadStatusFilter.heading),
+      [
+        {
+          value: "all",
+          label: m(threadStatusFilter.all),
+        },
+        {
+          value: "attention",
+          label: m(threadStatusFilter.optionLabel("attention", layout.statusCounts.attention)),
+          systemImage: "tray",
+        },
+        {
+          value: "working",
+          label: m(threadStatusFilter.optionLabel("working", layout.statusCounts.working)),
+          systemImage: "circle.dashed",
+        },
+        {
+          value: "completed",
+          label: m(threadStatusFilter.optionLabel("completed", layout.statusCounts.completed)),
+          systemImage: "checkmark.circle",
+        },
+        {
+          value: "draft",
+          label: m(threadStatusFilter.optionLabel("draft", draftCount)),
+          systemImage: "square.and.pencil",
+        },
+        {
+          value: "snoozed",
+          label: m(threadStatusFilter.optionLabel("snoozed", layout.statusCounts.snoozed)),
+          systemImage: "alarm",
+        },
+      ],
+      statusFilter,
+      setStatusFilter,
+    );
+    const baseChips: ReadonlyArray<FilterGroup | ChipButton> = [statusGroup, ...listChips];
     const groups: ReadonlyArray<FilterGroup | ChipButton> = hasActiveFilters
       ? [
           ...baseChips,
@@ -1672,13 +1714,16 @@ function ChatsContent() {
       : baseChips;
     return {
       rowChips: groups,
-      rowChipsKey: `attention=${attentionOnly ? "on" : "off"}:${attentionCount}:${attentionChipLabel}:${chipsKey}:reset=${hasActiveFilters ? "on" : "off"}`,
+      rowChipsKey: `status=${JSON.stringify(statusGroup.items)}:${chipsKey}:reset=${hasActiveFilters ? "on" : "off"}`,
     };
   }, [
-    attentionChipLabel,
-    attentionCount,
-    attentionOnly,
-    toggleAttentionOnly,
+    layout.statusCounts.attention,
+    layout.statusCounts.working,
+    layout.statusCounts.completed,
+    layout.statusCounts.snoozed,
+    draftCount,
+    statusFilter,
+    setStatusFilter,
     listChips,
     chipsKey,
     hasActiveFilters,
@@ -1738,7 +1783,7 @@ function ChatsContent() {
           listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
-        reorderSupported: attentionOnly
+        reorderSupported: hasStatusFilter
           ? false
           : pinned
             ? pinReorderEnvironmentIds.has(environmentId)
@@ -1772,7 +1817,7 @@ function ChatsContent() {
       pinReorderEnvironmentIds,
       activeReorderDisabled,
       activeReorderEnvironmentIds,
-      attentionOnly,
+      hasStatusFilter,
       effectiveLayout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,
@@ -2011,15 +2056,18 @@ function ChatsContent() {
               msg`Couldn't search messages for "${{ query: searchQuery }}". Change the search to try again.`,
             ),
           }
-        : attentionOnly && searchQuery !== ""
+        : statusFilter !== "all" && searchQuery !== ""
           ? {
-              title: m(attentionFilter.noMatch),
+              title: m(threadStatusFilter.noMatch),
               detail: m(msg`No threads matching "${{ query: searchQuery }}".`),
             }
-          : attentionOnly
+          : statusFilter !== "all"
             ? {
-                title: m(attentionFilter.empty),
-                detail: hasDisconnectedEnvironment ? m(attentionFilter.stale) : "",
+                title: m(threadStatusFilter.empty(statusFilter)),
+                detail:
+                  statusFilter === "attention" && hasDisconnectedEnvironment
+                    ? m(threadStatusFilter.stale)
+                    : "",
               }
             : searchQuery !== ""
               ? {
@@ -2792,9 +2840,9 @@ function ChatsContent() {
   const navMenuItems = [
     {
       id: "attention-only",
-      title: attentionChipLabel,
+      title: attentionMenuLabel,
       icon: "tray",
-      selected: attentionOnly,
+      selected: statusFilter === "attention",
       onPress: toggleAttentionOnly,
     },
     {
@@ -2850,7 +2898,7 @@ function ChatsContent() {
           },
         ]
       : []),
-    ...(hasVisibleThreads && !attentionOnly
+    ...(hasVisibleThreads && !hasStatusFilter
       ? [
           {
             id: "select-threads",
@@ -2901,25 +2949,27 @@ function ChatsContent() {
         chatsList
       ) : (
         <HomeEmptyState
-          title={attentionOnly ? m(attentionFilter.empty) : emptyState.title}
+          title={
+            statusFilter !== "all" ? m(threadStatusFilter.empty(statusFilter)) : emptyState.title
+          }
           detail={
-            attentionOnly
-              ? hasDisconnectedEnvironment
-                ? m(attentionFilter.stale)
+            statusFilter !== "all"
+              ? statusFilter === "attention" && hasDisconnectedEnvironment
+                ? m(threadStatusFilter.stale)
                 : emptyState.detail
               : emptyState.detail
           }
           loading={emptyState.loading}
           sidebarPane={inSidebar}
-          {...(attentionOnly
-            ? { action: { label: m(attentionFilter.clear), onPress: clearAttentionOnly } }
+          {...(statusFilter !== "all"
+            ? { action: { label: m(threadStatusFilter.clear), onPress: clearStatusFilter } }
             : emptyState.showsAddEnvironment
               ? { action: { label: m(msg("Add environment")), onPress: openAddEnvironment } }
               : {})}
         />
       )}
       <ThreadSearchRecents
-        active={searchOpen && !attentionOnly}
+        active={searchOpen && !hasStatusFilter}
         hasQuery={searchQuery !== ""}
         searches={preferences.threadSearchHistory}
         sidebarPane={inSidebar}

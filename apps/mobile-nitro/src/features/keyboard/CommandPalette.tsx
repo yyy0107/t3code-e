@@ -91,7 +91,7 @@ import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { threadAttentionOnlyAtom, useThreadSearch } from "../../state/threadList.ts";
+import { threadStatusFilterAtom, useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -440,7 +440,8 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
-  const attentionOnly = useAtomValue(threadAttentionOnlyAtom);
+  const statusFilter = useAtomValue(threadStatusFilterAtom);
+  const attentionOnly = statusFilter === "attention";
 
   const contentMatchByKey = useMemo(
     () =>
@@ -596,9 +597,10 @@ function OpenCommandPaletteContent() {
       title: m(attentionOnly ? attentionFilter.clear : attentionFilter.show),
       searchTerms: ["sidebar", "attention", "pending", "unread", m(attentionFilter.label)],
       run: () => {
-        const next = !appAtomRegistry.get(threadAttentionOnlyAtom);
-        appAtomRegistry.set(threadAttentionOnlyAtom, next);
-        if (next) revealChatsList();
+        const next =
+          appAtomRegistry.get(threadStatusFilterAtom) === "attention" ? "all" : "attention";
+        appAtomRegistry.set(threadStatusFilterAtom, next);
+        if (next === "attention") revealChatsList();
       },
     });
 

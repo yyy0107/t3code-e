@@ -43,13 +43,16 @@ import {
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
   partitionThreadList,
+  resolveEffectiveThreadStatusFilter,
   resolveThreadListSection,
   searchThreadList,
-  selectThreadAttention,
-  selectAttentionResults,
+  selectStatusFilterResults,
+  selectThreadStatusSummary,
   type ThreadListSearchOptions,
   type ThreadListMessageMatches,
   type ThreadListSection,
+  type ThreadStatusFilter,
+  type ThreadStatusFilterCounts,
 } from "./threadList.ts";
 import {
   applyPendingThreadOrder,
@@ -945,6 +948,7 @@ export interface ThreadListSectionBlock {
 export interface ThreadListLayout {
   readonly attentionCount: number;
   readonly attentionByReason: Readonly<Record<AttentionReason, number>>;
+  readonly statusCounts: ThreadStatusFilterCounts;
   readonly items: ThreadListItem[];
   readonly projectFolders?: ReadonlyArray<ThreadListProjectFolder> | null;
   readonly sectionBlocks?: ReadonlyArray<ThreadListSectionBlock> | null;
@@ -1515,6 +1519,8 @@ const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
 
 export function buildThreadListItems(input: {
   readonly attentionOnly?: boolean;
+  readonly statusFilter?: ThreadStatusFilter;
+  readonly draftThreadKeys?: ReadonlySet<string>;
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
@@ -1583,9 +1589,22 @@ export function buildThreadListItems(input: {
     sortSections: sortSectionsReusingLast,
   });
 
-  const summary = selectThreadAttention({ partition, now });
-  const attention = { attentionCount: summary.total, attentionByReason: summary.byReason };
-  if (input.attentionOnly || foldSearchQuery(input.searchQuery).length > 0) {
+  const statusSummary = selectThreadStatusSummary({
+    partition,
+    now,
+    isWorking: input.isWorking,
+    draftThreadKeys: input.draftThreadKeys,
+  });
+  const effectiveStatusFilter = resolveEffectiveThreadStatusFilter({
+    statusFilter: input.statusFilter,
+    attentionOnly: input.attentionOnly,
+  });
+  const attention = {
+    attentionCount: statusSummary.attention.total,
+    attentionByReason: statusSummary.attention.byReason,
+    statusCounts: statusSummary.counts,
+  };
+  if (effectiveStatusFilter !== "all" || foldSearchQuery(input.searchQuery).length > 0) {
     const options: ThreadListSearchOptions<EnvironmentThreadShell> = {
       projectTitleOf: (thread) =>
         input.projectTitleByKey?.get(`${thread.environmentId}:${thread.projectId}`),
@@ -1603,9 +1622,10 @@ export function buildThreadListItems(input: {
       settledShelfHeaderIndex: null,
       nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
     };
-    if (input.attentionOnly) {
-      const { rows, contentOnlyThreadKeys } = selectAttentionResults({
-        summary,
+    if (effectiveStatusFilter !== "all") {
+      const { rows, contentOnlyThreadKeys } = selectStatusFilterResults({
+        summary: statusSummary,
+        filter: effectiveStatusFilter,
         query: input.searchQuery,
         messageMatches: input.messageMatches,
         nowMs: Date.parse(now),
@@ -1616,11 +1636,14 @@ export function buildThreadListItems(input: {
         contentOnlyThreadKeys,
         items: rows.map(({ thread, section, reason }, index) => ({
           thread,
-          attentionReason: reason,
-          variant: section === "settled" ? "slim" : "card",
-          snoozed: false,
+          ...(reason === undefined ? {} : { attentionReason: reason }),
+          variant: section === "settled" || section === "snoozed" ? "slim" : "card",
+          snoozed: section === "snoozed",
           pinned: section === "pinned",
-          wokeAt: section === "settled" ? null : resolveThreadListWokeAt(thread, { now }),
+          wokeAt:
+            section === "settled" || section === "snoozed"
+              ? null
+              : resolveThreadListWokeAt(thread, { now }),
           isLast: index === rows.length - 1,
         })),
       };
