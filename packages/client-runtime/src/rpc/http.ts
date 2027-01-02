@@ -123,9 +123,13 @@ export const layerRemoteHttpClient = (
     HttpObservability.layer,
   );
 
+const PLAIN_ROOT_HTTP_URL = /^https?:\/\/[^/?#]+\/*(?:[?#]|$)/;
+
 const remoteApiBaseUrl = (httpBaseUrl: string): string => {
-  const plain = readPlainHttpUrl(httpBaseUrl);
-  if (plain !== null) return `${plain.origin}/`;
+  if (PLAIN_ROOT_HTTP_URL.test(httpBaseUrl)) {
+    const plain = readPlainHttpUrl(httpBaseUrl);
+    if (plain !== null) return `${plain.origin}/`;
+  }
   const url = new URL(httpBaseUrl);
   const basePath = url.pathname.replace(/\/+$/u, "");
   url.pathname = basePath.length > 0 ? basePath : "/";
