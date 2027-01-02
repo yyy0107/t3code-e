@@ -172,7 +172,11 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
+import {
+  launchingChatsAtom,
+  queuedThreadKeysAtom,
+  withLaunchingThreads,
+} from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -900,6 +904,7 @@ function ChatsContent() {
       ? `${draft.environmentId}:${draft.threadId}`
       : undefined,
   );
+  const queuedThreadKeys = useAtomValueWhileVisible(queuedThreadKeysAtom, focused);
   const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom(activeDraftKey), focused);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
@@ -1265,6 +1270,7 @@ function ChatsContent() {
             section,
             pendingOrder,
             now: layoutTime,
+            queuedThreadKeys,
           }),
         }),
       ]),
@@ -1276,6 +1282,7 @@ function ChatsContent() {
     activeReorderEnvironmentIds,
     pendingOrder,
     layoutTime,
+    queuedThreadKeys,
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
@@ -1325,6 +1332,7 @@ function ChatsContent() {
         statusFilter,
         draftThreadKeys,
         pendingOrder,
+        queuedThreadKeys,
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
@@ -1353,6 +1361,7 @@ function ChatsContent() {
       statusFilter,
       draftThreadKeys,
       pendingOrder,
+      queuedThreadKeys,
       threads,
       environmentFilter,
       projectRefs,
@@ -1493,6 +1502,7 @@ function ChatsContent() {
     () =>
       buildThreadListRowItems({
         items: effectiveLayout.items,
+        queuedThreadKeys,
         pendingTasks,
         projectFolders: effectiveLayout.projectFolders,
         sectionBlocks: effectiveLayout.sectionBlocks,
@@ -1513,6 +1523,7 @@ function ChatsContent() {
     [
       hasStatusFilter,
       effectiveLayout,
+      queuedThreadKeys,
       pendingTasks,
       workingShelfExpanded,
       snoozedShelfExpanded,
@@ -1583,6 +1594,7 @@ function ChatsContent() {
     () =>
       resolveBulkThreadActions({
         threads: selectedThreads,
+        queuedThreadKeys,
         now,
         settlementEnvironmentIds,
         snoozeEnvironmentIds,
@@ -1596,6 +1608,7 @@ function ChatsContent() {
         },
       }),
     [
+      queuedThreadKeys,
       selectedThreads,
       now,
       settlementEnvironmentIds,

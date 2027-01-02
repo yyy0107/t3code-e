@@ -72,6 +72,7 @@ import {
   reviewCommentsReadyAtom,
 } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
+import { OfflineFallback } from "../connection/OfflineFallback.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -713,12 +714,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
       />
       {empty ? (
-        <ListMessage
-          {...empty}
-          {...(error && checkout.gitRepositoryError && section?.kind !== "turn"
-            ? { actionLabel: m(msg("Retry")), onAction: pull.onRefresh }
-            : {})}
-        />
+        <OfflineFallback environmentId={environmentId} resource="review">
+          <ListMessage
+            {...empty}
+            {...(error && checkout.gitRepositoryError && section?.kind !== "turn"
+              ? { actionLabel: m(msg("Retry")), onAction: pull.onRefresh }
+              : {})}
+          />
+        </OfflineFallback>
       ) : (
         <ReviewDiffView
           data={data}
