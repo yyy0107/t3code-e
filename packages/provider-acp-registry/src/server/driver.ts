@@ -75,6 +75,9 @@ const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
 const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
 // An agent that always reports one model should stop costing a startup every 30 seconds.
 const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
+// A sign-in outside T3 Code sends no event, so a signed-out agent is still started now and then.
+const SIGNED_OUT_RECHECK_MS = 5 * 60 * 1_000;
+const SIGNED_OUT_RECHECK_MAX_MS = 30 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
 
 const loadProbe = Effect.fn("AcpRegistryDriver.loadProbe")(function (
@@ -114,6 +117,8 @@ interface AcpRegistryEnrichmentCache {
     /** Consecutive probes that found at most one model; drives the backoff. */
     readonly provisionalProbes?: number;
   } | null;
+  /** Backs off interval checks. Invalidating the cache, as every sign-in change does, resets it. */
+  readonly signedOut?: { readonly probes: number; readonly recheckAt: number } | undefined;
 }
 
 export function isAcpRegistryCacheValid(
@@ -806,6 +811,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       );
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+    const clock = yield* Clock.Clock;
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
     >({
@@ -816,6 +822,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
+      refreshOnInterval: (provider) =>
+        provider.auth.status !== "unauthenticated" ||
+        clock.currentTimeMillisUnsafe() >=
+          (Ref.getUnsafe(enrichmentCache).signedOut?.recheckAt ?? 0),
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({ getSnapshot, publishSnapshot }) {
         const refreshIndex = hasRegistryAgent
           ? catalog
@@ -877,14 +887,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       );
                     }
                     const now = yield* Clock.currentTimeMillis;
-                    yield* Ref.update(enrichmentCache, (cache) =>
-                      updateAcpRegistryEnrichmentCache({
+                    yield* Ref.update(enrichmentCache, (cache) => {
+                      const next = updateAcpRegistryEnrichmentCache({
                         cache,
                         configuration,
                         customModels: effectiveConfig.customModels,
                         now,
-                      }),
-                    );
+                      });
+                      // Session activity hints at a sign-in outside T3 Code but does not prove one,
+                      // so the next interval checks and the auth status stays until then.
+                      return next.signedOut === undefined
+                        ? next
+                        : { ...next, signedOut: { ...next.signedOut, recheckAt: now } };
+                    });
                     yield* publishSnapshot(updated);
                   }),
                 ),
@@ -1087,18 +1102,33 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               }
               yield* evidence.catalog(expected, "setup", count, explicit);
             }
+            const completedAt = yield* Clock.currentTimeMillis;
+            const signedOut =
+              provider.auth.status === "unauthenticated"
+                ? cache.signedOut && completedAt < cache.signedOut.recheckAt
+                  ? cache.signedOut
+                  : (() => {
+                      const probes = (cache.signedOut?.probes ?? 0) + 1;
+                      const delay = Math.min(
+                        SIGNED_OUT_RECHECK_MS * (2 ** Math.min(probes - 1, 10) - 1),
+                        SIGNED_OUT_RECHECK_MAX_MS,
+                      );
+                      return { probes, recheckAt: completedAt + delay };
+                    })()
+                : provider.status === "ready"
+                  ? undefined
+                  : cache.signedOut;
             const provisionalProbes = hasProvisionalCatalog(provider)
               ? (cache.entry?.provisionalProbes ?? 0) + 1
               : 0;
             yield* Ref.set(enrichmentCache, {
               generation,
+              signedOut,
               entry: {
                 provider,
                 probeStartLiveRevision: start,
                 provisionalProbes,
-                expiresAt:
-                  (yield* Clock.currentTimeMillis) +
-                  acpRegistryProbeTtlMs(provider, provisionalProbes),
+                expiresAt: completedAt + acpRegistryProbeTtlMs(provider, provisionalProbes),
               },
             });
             return Result.isFailure(discovery) ? "auth_required" : "loaded";

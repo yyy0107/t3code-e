@@ -1,11 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import type { VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -14,6 +13,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
+import { formatQueryError } from "../../../state/forge.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { vcsEnvironment } from "../../../state/vcs.ts";
 import { Button } from "../../../ui/Button.tsx";
@@ -33,7 +33,8 @@ import {
 } from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknown>>>([]);
+const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
+const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
@@ -63,40 +64,44 @@ export function GitBranchesScreen() {
     );
   }, [cwd, threadRef.environmentId]);
 
-  const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
+  const targetKey = cwd === null ? null : JSON.stringify([threadRef.environmentId, cwd]);
+  const [pagination, setPagination] = useState<{
+    readonly targetKey: string | null;
+    readonly cursors: ReadonlyArray<number | undefined>;
+  }>({ targetKey, cursors: FIRST_PAGE });
+  const cursors = pagination.targetKey === targetKey ? pagination.cursors : FIRST_PAGE;
   const pagesAtom = useMemo(
     () =>
       cwd === null
         ? NO_PAGES
         : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId: threadRef.environmentId,
-                  input: {
-                    cwd,
-                    refKind: "local",
-                    limit: PAGE_SIZE,
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
+            summarizeBranchRefPages(
+              cursors.map((cursor) =>
+                get(
+                  vcsEnvironment.listRefs({
+                    environmentId: threadRef.environmentId,
+                    input: {
+                      cwd,
+                      refKind: "local",
+                      limit: PAGE_SIZE,
+                      ...(cursor === undefined ? {} : { cursor }),
+                    },
+                  }),
+                ),
               ),
             ),
           ),
     [cursors, cwd, threadRef.environmentId],
   );
-  const pages = useAtomValue(pagesAtom).flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null) as {
-      readonly refs: ReadonlyArray<VcsRef>;
-      readonly nextCursor: number | null;
-    } | null;
-    return page === null ? [] : [page];
-  });
-  const seen = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) if (!ref.isRemote) seen.set(ref.name, ref);
-  const branches = [...seen.values()];
-  const nextCursor = pages.at(-1)?.nextCursor ?? null;
-  const loading = pages.length === 0;
+  const pages = useAtomValue(pagesAtom);
+  const error = pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null;
+  const branches = useMemo(
+    () => (pages.data?.refs ?? []).filter((ref) => !ref.isRemote),
+    [pages.data],
+  );
+  const nextCursor = pages.data?.nextCursor ?? null;
+  const loading = pages.loadingInitial;
+  const loadingMore = pages.loadingMore;
 
   const currentBranch = resolveCheckoutBranch(
     git.status,
@@ -178,7 +183,11 @@ export function GitBranchesScreen() {
           <GroupedSection
             key="existing-empty"
             title={m(msg("Existing branches"))}
-            footer={loading ? m(msg("Loading branches...")) : m(msg("No local branches found."))}
+            footer={
+              loading
+                ? m(msg("Loading branches..."))
+                : (error ?? m(msg("No local branches found.")))
+            }
           >
             {null}
           </GroupedSection>
@@ -242,13 +251,37 @@ export function GitBranchesScreen() {
             </View>
           );
         })}
+        {error !== null && branches.length > 0 ? (
+          <Text
+            key="existing-error"
+            fontSize={size("footnote")}
+            color={theme.muted}
+            layout={{
+              paddingLeft: Platform.OS === "android" ? 16 : rem(0.5),
+              paddingTop: rem(0.5),
+            }}
+          >
+            {error}
+          </Text>
+        ) : null}
         {nextCursor === null ? null : (
           <View key="more" layout={{ paddingTop: 24 }}>
             <Button
               label={m(msg("Load more"))}
               icon="arrow.down.circle"
               fullWidth
-              onPress={() => setCursors((current) => [...current, nextCursor])}
+              disabled={loadingMore}
+              onPress={() => {
+                if (targetKey === null) return;
+                setPagination((current) => {
+                  const currentCursors =
+                    current.targetKey === targetKey ? current.cursors : FIRST_PAGE;
+                  return {
+                    targetKey,
+                    cursors: appendBranchPageCursor(currentCursors, nextCursor),
+                  };
+                });
+              }}
             />
           </View>
         )}

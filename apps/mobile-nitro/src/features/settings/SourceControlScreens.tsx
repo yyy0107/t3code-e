@@ -51,6 +51,7 @@ import { issueTrackerEnvironment, sourceControlEnvironment } from "../../state/s
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { DisabledButtonOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, confirmAlert, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { FieldRow, Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
@@ -232,12 +233,19 @@ function SourceControlProviderSettings(props: {
           disabled={disabled}
         />
       ) : null}
-      {credentials && item?.status === "available" ? (
+      {credentials &&
+      credentials.cliName !== undefined &&
+      credentials.loginCommand !== undefined &&
+      item?.status === "available" ? (
         <View layout={{ gap: SETTINGS_SECTION_GAP }}>
           <SourceControlAccountSections
             environment={environment}
             definition={definition}
-            credentials={credentials}
+            credentials={{
+              ...credentials,
+              cliName: credentials.cliName,
+              loginCommand: credentials.loginCommand,
+            }}
             auth={item.auth}
             scanning={discovery.isPending}
             managed={
@@ -720,19 +728,26 @@ function IssueTrackerProjectsSection(props: {
               : [...value, key],
         );
       });
+    const detail =
+      value.length === 0
+        ? m(msg("Not bound"))
+        : value
+            .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
+            .join(", ");
     return (
       <GroupedRow
         key={project.id}
         icon="folder"
         title={project.title}
-        detail={
-          value.length === 0
-            ? m(msg("Not bound"))
-            : value
-                .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                .join(", ")
-        }
-        {...(locked ? { tint: theme.tertiary } : { onPress: pick, chevron: true })}
+        detail={detail}
+        {...(locked
+          ? {
+              tint: theme.tertiary,
+              accessory: (
+                <DisabledButtonOverlay accessibilityTitle={`${project.title}, ${detail}`} />
+              ),
+            }
+          : { onPress: pick, chevron: true })}
       />
     );
   });

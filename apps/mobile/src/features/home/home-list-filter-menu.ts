@@ -44,6 +44,7 @@ export function homeListFilterEnvironments(
 export interface HomeListFilterMenuProject {
   readonly key: string;
   readonly label: string;
+  readonly offline?: boolean | undefined;
 }
 
 export function buildHomeListFilterMenuItems(
@@ -121,6 +122,9 @@ export function buildHomeListFilterMenuItems(
         ...props.projects.map((project) => ({
           id: `project:${project.key}`,
           title: project.label,
+          ...(project.offline
+            ? { subtitle: resolve(msg({ context: "connection status" })`Offline`) }
+            : {}),
           selected: props.selectedProjectKey === project.key,
           onPress: () => props.onProjectChange(project.key),
         })),

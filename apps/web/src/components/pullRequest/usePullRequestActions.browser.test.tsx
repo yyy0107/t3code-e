@@ -270,7 +270,7 @@ function CheckOutButton({
   number?: number;
   label?: string;
   prompt?: string;
-  onResult?: (result: "failed" | undefined) => void;
+  onResult?: (result: void | "failed") => void;
 }) {
   const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: EnvironmentId.make("environment"),

@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   isListedThreadLineage,
   type OrchestrationV2SearchThreadsInput,
@@ -656,6 +657,17 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
   return words.every((word) => folded.includes(word));
 }
 
+export function isFoundUnderParent(thread: {
+  readonly [Key in "delegatedFrom" | "parentMoved" | "settledOverride"]?:
+    | EnvironmentThreadShell[Key]
+    | undefined;
+}): boolean {
+  return (
+    thread.delegatedFrom != null &&
+    (thread.parentMoved !== true || thread.settledOverride === "settled")
+  );
+}
+
 type MovableThread = Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
   readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
   readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
@@ -707,6 +719,8 @@ export type SearchResultParentContextThread = Pick<
     | OrchestrationV2ThreadShell["archivedAt"]
     | undefined;
   readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+  readonly parentMoved?: EnvironmentThreadShell["parentMoved"];
+  readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
   readonly creationSource?: OrchestrationV2ThreadShell["creationSource"] | undefined;
   readonly source?: Pick<OrchestrationV2ThreadShell, "creationSource"> | undefined;
 };
@@ -748,13 +762,15 @@ function lookupThreadInIndex<T extends Pick<EnvironmentThreadShell, "environment
 
 /**
  * Filters a thread list to searchable conversations, excluding archived threads,
- * remote delegates, workflow steps, and departed copies. Pass `includeChildThreads`
- * to also keep non-archived side chats and subagents with a live listed ancestor.
+ * delegates under a parent, workflow steps, and departed copies. Unsettled delegates
+ * whose parent moved away remain searchable; `includeChildThreads` keeps live side chats/subagents.
  */
 export function filterSearchableThreads<
   T extends MovableThread &
     Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
       readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+      readonly parentMoved?: EnvironmentThreadShell["parentMoved"];
+      readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
     },
 >(threads: ReadonlyArray<T>, options?: FilterSearchableThreadsOptions): T[] {
   if (options?.includeChildThreads !== true) {
@@ -762,7 +778,7 @@ export function filterSearchableThreads<
       threads,
       (thread) =>
         thread.archivedAt === null &&
-        thread.delegatedFrom == null &&
+        !isFoundUnderParent(thread) &&
         isListedThreadLineage(thread.lineage),
     );
   }
@@ -802,7 +818,7 @@ export function filterSearchableThreads<
       if (
         parent === undefined ||
         parent.archivedAt !== null ||
-        parent.delegatedFrom != null ||
+        isFoundUnderParent(parent) ||
         parent.handoff?.state === "departed" ||
         movedCopies.has(parentKey) ||
         parent.lineage.workflowStep === true
@@ -824,7 +840,7 @@ export function filterSearchableThreads<
   };
 
   return filterWithoutMovedCopies(threads, (thread) => {
-    if (thread.archivedAt !== null || thread.delegatedFrom != null) return false;
+    if (thread.archivedAt !== null || isFoundUnderParent(thread)) return false;
     if (isListedThreadLineage(thread.lineage)) return true;
     return isSearchableChildLineage(thread.lineage) && hasLiveListedAncestor(thread);
   });
@@ -858,7 +874,7 @@ export function resolveSearchResultParentContext(
     if (
       parent === undefined ||
       parent.archivedAt != null ||
-      parent.delegatedFrom != null ||
+      isFoundUnderParent(parent) ||
       parent.lineage.workflowStep === true
     ) {
       return null;
@@ -893,7 +909,7 @@ export const ThreadSearchScope = Schema.Struct({
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
 export function groupProjectIdsByEnvironment(
-  refs: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly projectId: ProjectId }>,
+  refs: ReadonlyArray<ScopedProjectRef>,
 ): Readonly<Record<string, ReadonlyArray<ProjectId>>> {
   const grouped = new Map<string, ProjectId[]>();
   for (const ref of refs) {
@@ -911,6 +927,25 @@ export function groupProjectIdsByEnvironment(
     result[environmentId] = ids;
   }
   return result;
+}
+
+export function makeThreadListSearchScope(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined,
+  projectRefs: ReadonlyArray<ScopedProjectRef> | null,
+): ThreadSearchScope {
+  const projects =
+    projectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) };
+  if (environmentLabelById === undefined) return projects;
+
+  const labels: Array<[EnvironmentId, string]> = [];
+  for (const environmentId of environmentIds) {
+    const label = environmentLabelById.get(environmentId);
+    if (label !== undefined) labels.push([environmentId, label]);
+  }
+  return { ...projects, environmentLabels: Object.fromEntries(labels) };
 }
 
 const ThreadSearchKey = Schema.fromJsonString(
@@ -1313,10 +1348,11 @@ export interface ShownOrder {
 const LATE_ROOM = 3;
 
 /**
- * How long multi-environment message results may freely re-rank after the first
- * environment responds (until the user navigates/hovers into results).
+ * How long multi-environment message results may freely re-rank after the first environment
+ * responds, unless the user touches the results first. A server with a large history takes about
+ * a second to answer.
  */
-export const THREAD_SEARCH_SETTLE_MS = 250;
+export const THREAD_SEARCH_SETTLE_MS = 2_000;
 
 /**
  * The message match to list above threads matched only by project or environment name, or null

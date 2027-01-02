@@ -125,7 +125,6 @@ describe("decodePreferences", () => {
       sidebarSectionOrder: ["recent", "pinned", "projects"],
       foldBackgroundUpdates: true,
       labsWarningAccepted: true,
-      hiddenSettingsUnlocked: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
       lastModelSelection: {
@@ -180,6 +179,7 @@ describe("decodePreferences", () => {
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
       androidNavigationStyle: "material",
+      usageLimitsShowOtherModels: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

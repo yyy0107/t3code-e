@@ -153,6 +153,10 @@ function parsePreferences(value: string): RelayAgentAwarenessPreferences | null 
   return Option.getOrNull(decodeRelayAgentAwarenessPreferencesJson(value));
 }
 
+export function liveActivityEnvironmentId(target: LiveActivities.TargetRow) {
+  return parsePreferences(target.preferences_json)?.liveActivityEnvironmentId;
+}
+
 function shouldUpdateLiveActivity(input: {
   readonly previousAggregate: RelayAgentActivityAggregateState | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
@@ -529,12 +533,16 @@ const make = Effect.gen(function* () {
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
 
-  const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
+  const userHasContentToShow = Effect.fnUntraced(function* (
+    userId: string,
+    environmentId: string | undefined,
+  ) {
     const now = yield* DateTime.now;
     return yield* activityRows.listForUser({ userId }).pipe(
       Effect.map(
         (activeStates) =>
           makeAggregateState({
+            environmentId,
             activeStates,
             terminalState: null,
             nowMs: now.epochMilliseconds,
@@ -585,9 +593,18 @@ const make = Effect.gen(function* () {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
     readonly nowMs: number;
+    readonly environmentId: string | undefined;
   }) {
+    if (
+      input.environmentId !== undefined &&
+      input.aggregate.activities.some((row) => row.environmentId !== input.environmentId)
+    ) {
+      return null;
+    }
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
-      Effect.map((states) => currentQueuedAggregate(input.aggregate, states, input.nowMs)),
+      Effect.map((states) =>
+        currentQueuedAggregate(input.aggregate, states, input.nowMs, input.environmentId),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
@@ -696,6 +713,7 @@ const make = Effect.gen(function* () {
     }
     deliveryTarget = currentTarget;
     const preferences = parsePreferences(currentTarget.preferences_json);
+    const environmentId = preferences?.liveActivityEnvironmentId;
     const aggregate =
       input.aggregate === null
         ? null
@@ -703,6 +721,7 @@ const make = Effect.gen(function* () {
             userId: input.target.user_id,
             aggregate: input.aggregate,
             nowMs: now.epochMilliseconds,
+            environmentId,
           });
     if (
       (input.aggregate !== null && aggregate === null) ||
@@ -751,7 +770,7 @@ const make = Effect.gen(function* () {
       input.kind === "live_activity_end" &&
       aggregate === null &&
       preferences?.liveActivitiesEnabled !== false &&
-      (yield* userHasContentToShow(input.target.user_id))
+      (yield* userHasContentToShow(input.target.user_id, environmentId))
     ) {
       yield* completeJob({ apnsReason: "Stale APNs end job skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });

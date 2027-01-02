@@ -85,7 +85,10 @@ const loginItems = (accounts: ReadonlyArray<string>, current: string | null): Me
 export function SourceControlAccountSections(props: {
   readonly environment: SettingsTarget;
   readonly definition: SourceControlDefinition;
-  readonly credentials: SourceControlHostCredentials;
+  readonly credentials: SourceControlHostCredentials & {
+    readonly cliName: string;
+    readonly loginCommand: string;
+  };
   readonly auth: SourceControlProviderAuth;
   readonly scanning: boolean;
   /** Why a policy keeps the logins as they are. */

@@ -220,6 +220,7 @@ function SelfHostedAccountContent() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: env.environmentId,
+      linkedAt: env.linkedAt,
     });
     setDeregisteringId(null);
     if (result._tag === "Success") {

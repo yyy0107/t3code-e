@@ -667,20 +667,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
-const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
-  Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
-  Layer.provideMerge(IdAllocator.layer),
-  Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(
-    Layer.succeed(
-      ProviderEventLoggers.ProviderEventLoggers,
-      ProviderEventLoggers.NoOpProviderEventLoggers,
+const makeDriverLayer = (runBackgroundWork: boolean) =>
+  TestProviderHost.layer({ runBackgroundWork }).pipe(
+    Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
+    Layer.provideMerge(IdAllocator.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
     ),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
-it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) => {
+it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriver", (it) => {
   it.effect("creates without inspecting the agent, which may fetch the registry", () =>
     Effect.gen(function* () {
       const instance = yield* AcpRegistryDriver.create({

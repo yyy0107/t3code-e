@@ -520,6 +520,8 @@ export function SidebarThreadSearchResults({
   threadsByKey?: ReadonlyMap<string, Pick<EnvironmentThreadShell, "title">> | undefined;
   searchQuery: string;
   searchMatchQuery: string;
+  /** The pointer moved over, pressed or scrolled the results, even on the highlighted one. */
+  onInteract: (() => void) | undefined;
   onHighlight: RowProps["onHighlight"];
   onSelect: RowProps["onSelect"];
   onOpenChildThread?:
@@ -542,6 +544,9 @@ export function SidebarThreadSearchResults({
         props.attentionReasons ? messages(attentionFilter.label) : gt`Thread search results`
       }
       className="flex flex-col gap-px"
+      onMouseMove={props.onInteract}
+      onPointerDown={props.onInteract}
+      onWheel={props.onInteract}
     >
       {props.results.map((thread, index) => {
         const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));

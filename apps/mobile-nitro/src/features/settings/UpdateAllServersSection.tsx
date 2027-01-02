@@ -61,9 +61,12 @@ const errorText = (error: unknown) =>
   errorDisplayMessage(error, m) ?? m(msg("The action could not be completed. Try again."));
 
 const findUpdate = async (version: string) => {
-  const found = await runAtomCommand(appAtomRegistry, checkEnvironmentUpdate, version, {
-    reportFailure: false,
-  });
+  const found = await runAtomCommand(
+    appAtomRegistry,
+    checkEnvironmentUpdate,
+    { currentVersion: version },
+    { reportFailure: false },
+  );
   if (found._tag === "Success") return found.value;
   throw squashAtomCommandFailure(found);
 };

@@ -3,7 +3,15 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ProjectSearchContentsInput, ReceivedProjectIcon } from "./project.ts";
+import {
+  ProjectFaviconPath,
+  ProjectListIgnoredFilesInput,
+  ProjectReadFileInput,
+  ProjectSearchContentsInput,
+  ProjectSearchEntriesInput,
+  ProjectWriteFileInput,
+  ReceivedProjectIcon,
+} from "./project.ts";
 
 effectIt.effect(
   "content search preserves significant spaces and only opts in to compact results explicitly",
@@ -24,6 +32,27 @@ effectIt.effect(
       assert.deepStrictEqual(yield* encode(yield* decode(compact)), compact);
     }),
 );
+
+effectIt("file and search requests keep the exact folder listed by the client", () => {
+  const cwd = "/workspace/subrepo ";
+  const file = { cwd, relativePath: "shared.txt" };
+  const search = { cwd, query: "shared", limit: 10 };
+  for (const [schema, input] of [
+    [ProjectReadFileInput, file],
+    [ProjectWriteFileInput, { ...file, contents: "edited" }],
+    [ProjectSearchEntriesInput, search],
+    [
+      ProjectSearchContentsInput,
+      { ...search, caseSensitive: false, wholeWord: false, useRegex: false },
+    ],
+    [ProjectListIgnoredFilesInput, { cwd }],
+  ] as const) {
+    const codec = Schema.toCodecJson(schema);
+    const wire = Schema.encodeSync(codec)(input);
+    assert.strictEqual(Schema.decodeSync(codec)(wire).cwd, cwd);
+    assert.throws(() => Schema.decodeSync(codec)({ ...input, cwd: "   " }));
+  }
+});
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 

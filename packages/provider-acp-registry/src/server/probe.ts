@@ -567,6 +567,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           clientInfo: { name: "t3-code-provider-test", version: "0.0.0" },
           authenticateOnAuthRequired: false,
+          interruptCancelledRequests: true,
           ...(input.setup
             ? {
                 requestLogger: (event: AcpSessionRuntime.AcpSessionRequestLogEvent) =>
@@ -636,7 +637,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           const accepted = yield* Option.match(runtimeCoordinator, {
             onNone: () => Effect.succeed(false),
             onSome: (coordinator) => coordinator.requestUrlAuthentication(input.instanceId, action),
-          });
+          }).pipe(
+            Effect.onInterrupt(() =>
+              Ref.update(authActionRef, (current) => (current === action ? undefined : current)),
+            ),
+          );
           return accepted ? ({ action: "accept" } as const) : ({ action: "decline" } as const);
         }),
       );
@@ -845,6 +850,7 @@ export const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.make
         },
         clientInfo: { name: "t3-code-session-manager", version: "0.0.0" },
         authenticateOnAuthRequired: false,
+        interruptCancelledRequests: true,
         ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
       }).pipe(
         Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner)),

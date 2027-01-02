@@ -1,6 +1,6 @@
 import {
   normalizeProviderAccentColor,
-  providerAccentForegroundColor,
+  providerAccentTagColors,
   providerInstanceInitials,
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -256,14 +256,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     );
   }
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const tagColors = accentColor
+    ? providerAccentTagColors(accentColor, theme.appearance)
+    : isDarkMode
+      ? { fill: "#454545", letters: "#ffffff" }
+      : { fill: "#e4e4e7", letters: "#171717" };
   const tab = providerInstanceTabMetrics(props.size);
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
-  const badgeBackground = accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7");
-  const badgeForeground = accentColor
-    ? providerAccentForegroundColor(accentColor)
-    : isDarkMode
-      ? "#ffffff"
-      : "#171717";
   if (props.compactCorner === true) {
     const cornerHeight = 11;
     const cornerRing = 1.5;
@@ -295,7 +294,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             justifyContent: "center",
           }}
           style={{
-            background: badgeBackground,
+            background: tagColors.fill,
             borderColor: ringColor,
             cornerRadius: 4 + cornerRing,
             ...(badgeDim ? { opacity: props.opacity } : {}),
@@ -305,7 +304,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             fontSize={8}
             lineHeight={cornerHeight}
             fontWeight="bold"
-            color={badgeForeground}
+            color={tagColors.letters}
             numberOfLines={1}
             iosRenderer="label"
           >
@@ -335,7 +334,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           justifyContent: "center",
         }}
         style={{
-          background: badgeBackground,
+          background: tagColors.fill,
           borderColor: ringColor,
           cornerRadius: tab.borderRadius + tab.ring,
           ...(badgeDim ? { opacity: props.opacity } : {}),
@@ -345,7 +344,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           fontSize={tab.fontSize}
           lineHeight={tab.height}
           fontWeight="bold"
-          color={badgeForeground}
+          color={tagColors.letters}
           numberOfLines={1}
           iosRenderer="label"
         >

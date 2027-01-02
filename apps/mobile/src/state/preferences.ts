@@ -148,6 +148,13 @@ export const workingIndicatorIconOnlyAtom = Atom.make((get): boolean => {
   return preferences.value.workingIndicatorIconOnly === true;
 });
 
+export const usageLimitsShowOtherModelsAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    AsyncResult.isSuccess(preferences) && preferences.value.usageLimitsShowOtherModels === true
+  );
+});
+
 export function resizeImageAttachmentsFromPreferences(
   preferences: MobilePreferences.Preferences | undefined,
 ): boolean {

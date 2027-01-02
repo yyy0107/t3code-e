@@ -1,7 +1,7 @@
 import {
   filterSearchableThreads,
-  groupProjectIdsByEnvironment,
   leadFor,
+  makeThreadListSearchScope,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -61,24 +61,12 @@ export function useThreadListSearchMatches(input: {
       ),
     [projects, projectDisplayNameByKey],
   );
-  const environmentLabels =
-    environmentLabelById === undefined
-      ? undefined
-      : Object.fromEntries(
-          input.environmentIds.flatMap((environmentId) => {
-            const label = environmentLabelById.get(environmentId);
-            return label === undefined ? [] : [[environmentId, label]];
-          }),
-        );
   const search = useThreadSearch(input.environmentIds, input.query, {
+    ...makeThreadListSearchScope(input.environmentIds, environmentLabelById, input.projectRefs),
     ...(input.selectionKey === undefined ? {} : { selectionKey: input.selectionKey }),
     ...(input.selectedEnvironmentId == null
       ? {}
       : { selectedEnvironmentId: input.selectedEnvironmentId }),
-    ...(input.projectRefs === null
-      ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(input.projectRefs) }),
-    ...(environmentLabels === undefined ? {} : { environmentLabels }),
   });
   const hasMatches = search.matches.length > 0;
   const subjectByKey = useMemo(

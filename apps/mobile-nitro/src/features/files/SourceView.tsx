@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { advanceSourceContentsRevision } from "@t3tools/client-runtime/file-preview";
+import { useMemo, useState } from "react";
 
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
@@ -54,6 +55,9 @@ export function SourceView(props: {
   readonly onRefresh?: () => void;
 }) {
   const { path, contents, notice, initialLine, selectedRowIds, onPressLine } = props;
+  const [contentsState, setContentsState] = useState(() => ({ contents, revision: 0 }));
+  const nextContentsState = advanceSourceContentsRevision(contentsState, contents);
+  if (nextContentsState !== contentsState) setContentsState(nextContentsState);
   const lines = useMemo(() => splitSourceFileLines(contents), [contents]);
   const data = useMemo((): NativeReviewDiffData => {
     const rows: NativeReviewDiffRow[] = lines.map((line, index) => ({
@@ -101,6 +105,7 @@ export function SourceView(props: {
       data={data}
       source
       contentResetKey={`source:${path}:${contents.length}:${props.revealId ?? 0}:${initialLine ?? ""}`}
+      tokensKey={String(nextContentsState.revision)}
       collapsedFileIds={[]}
       viewedFileIds={[]}
       {...(targetIndex === null

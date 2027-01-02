@@ -301,8 +301,6 @@ const Preferences = Schema.Struct({
   foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
-  /** Shows the hidden Labs section. Typing its phrase into settings search sets this. */
-  hiddenSettingsUnlocked: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   /** The model and options last picked for a new chat, which the next one starts on. */
@@ -352,6 +350,8 @@ const Preferences = Schema.Struct({
   usageLimitsShowUsed: Schema.Boolean,
   /** Android bottom navigation chrome: floating Apple-style liquid glass bar or docked Material bar. */
   androidNavigationStyle: AndroidNavigationStyle,
+  /** List untouched Antigravity quotas for Claude and GPT models too. */
+  usageLimitsShowOtherModels: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -391,7 +391,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarSectionOrder: [],
   foldBackgroundUpdates: false,
   labsWarningAccepted: false,
-  hiddenSettingsUnlocked: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   lastModelSelection: null,
@@ -425,6 +424,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
   androidNavigationStyle: "floating",
+  usageLimitsShowOtherModels: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -615,10 +615,6 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.labsWarningAccepted,
       DEFAULT_PREFERENCES.labsWarningAccepted,
     ),
-    hiddenSettingsUnlocked: boolOr(
-      record.hiddenSettingsUnlocked,
-      DEFAULT_PREFERENCES.hiddenSettingsUnlocked,
-    ),
     useLastProjectForNewThreads: boolOr(
       record.useLastProjectForNewThreads,
       DEFAULT_PREFERENCES.useLastProjectForNewThreads,
@@ -741,6 +737,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       AndroidNavigationStyle,
       record.androidNavigationStyle,
       DEFAULT_PREFERENCES.androidNavigationStyle,
+    ),
+    usageLimitsShowOtherModels: boolOr(
+      record.usageLimitsShowOtherModels,
+      DEFAULT_PREFERENCES.usageLimitsShowOtherModels,
     ),
   };
 }

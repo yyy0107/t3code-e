@@ -59,7 +59,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             linkEnvironmentForConnect: () =>
               CliState.setCliDesiredCloudLink(true, "managed").pipe(
                 Effect.tap(() => Effect.sync(() => events.push("link"))),
-                Effect.as({ identity: "me@example.com" } as const),
+                Effect.as({ identity: "me@example.com", manualEndpointRaw: null } as const),
               ),
             disconnectCloud: () =>
               CliState.setCliDesiredCloudLink(false).pipe(

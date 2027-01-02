@@ -87,19 +87,28 @@ export function aggregateExpiresAt(aggregate: RelayAgentActivityAggregateState):
 }
 
 export function makeAggregateState(input: {
+  readonly environmentId?: string | undefined;
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
   readonly terminalState: RelayAgentActivityState | null;
   readonly nowMs: number;
 }): RelayAgentActivityAggregateState | null {
-  const activeStates = input.activeStates.filter(
+  const states =
+    input.environmentId === undefined
+      ? input.activeStates
+      : input.activeStates.filter((state) => state.environmentId === input.environmentId);
+  const activeStates = states.filter(
     (state) => !isTerminalPhase(state) && !isExpiredAgentActivityState(state, input.nowMs),
   );
   if (activeStates.length === 0) {
-    if (input.terminalState !== null) {
+    if (
+      input.terminalState !== null &&
+      (input.environmentId === undefined ||
+        input.terminalState.environmentId === input.environmentId)
+    ) {
       return terminalAggregateState(input.terminalState);
     }
     // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
-    const recentTerminal = input.activeStates
+    const recentTerminal = states
       .filter((state) => isRecentTerminalState(state, input.nowMs))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const newest = recentTerminal[0];
@@ -116,7 +125,7 @@ export function makeAggregateState(input: {
     });
   }
   const attentionCount = activeStates.filter((state) => isAttentionPhase(state.phase)).length;
-  const recentTerminalStates = input.activeStates
+  const recentTerminalStates = states
     .filter((state) => isRecentTerminalState(state, input.nowMs))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const displayedStates = [
@@ -165,11 +174,19 @@ export function currentQueuedAggregate(
   queued: RelayAgentActivityAggregateState,
   states: ReadonlyArray<RelayAgentActivityState>,
   nowMs: number,
+  environmentId?: string | undefined,
 ): RelayAgentActivityAggregateState | null {
+  if (
+    environmentId !== undefined &&
+    queued.activities.some((row) => row.environmentId !== environmentId)
+  ) {
+    return null;
+  }
   // A terminal publish can show its result alone even when other recent results exist.
   const result =
     queued.activeCount === 0 && queued.activities.length === 1 ? queued.activities[0] : null;
   const current = makeAggregateState({
+    environmentId,
     activeStates: states,
     terminalState: result
       ? (states.find(
