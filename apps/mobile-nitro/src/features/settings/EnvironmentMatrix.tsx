@@ -11,6 +11,7 @@ import {
   matrixStateLabel,
 } from "@t3tools/client-runtime/environment-matrix";
 import type { ProviderNote } from "@t3tools/client-runtime/providers-matrix";
+import { detailShouldFlex } from "@t3tools/client-runtime/row-detail-layout";
 import { msg, type Msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import type { ReactNode } from "react";
@@ -32,6 +33,17 @@ const ROW_LEFT = 18;
 const GRID_RIGHT = 4;
 // The icon column every settings row has.
 const ICON_GAP = 14;
+const MATRIX_TITLE_FLEX_LAYOUT = { flex: 1, gap: 2 } as const;
+const MATRIX_TITLE_HUG_LAYOUT = { maxWidth: "50%", flexShrink: 1, gap: 2 } as const;
+const MATRIX_VALUE_FLEX_LAYOUT = { flex: 1 } as const;
+const MATRIX_VALUE_HUG_LAYOUT = { maxWidth: "50%", flexShrink: 1 } as const;
+const MATRIX_VALUE_WITH_ICON_FLEX_LAYOUT = {
+  flex: 1,
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "flex-end",
+  gap: ICON_GAP,
+} as const;
 
 export interface MatrixNote {
   readonly tone?: "danger" | "warning" | "muted";
@@ -332,10 +344,15 @@ export function MatrixListRow(props: {
         {action}
       </Text>
     );
+  const flexValue =
+    aside == null &&
+    note == null &&
+    props.value !== undefined &&
+    detailShouldFlex(props.title, props.value);
   const content = (
     <>
       {props.leading}
-      <View layout={{ flex: 1, gap: 2 }}>
+      <View layout={flexValue ? MATRIX_TITLE_HUG_LAYOUT : MATRIX_TITLE_FLEX_LAYOUT}>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text
             fontSize={size("body")}
@@ -401,16 +418,36 @@ export function MatrixListRow(props: {
           </View>
         )}
       </View>
-      {props.valueIcon}
-      {props.value === undefined ? null : (
-        <Text
-          fontSize={size("footnote")}
-          color={theme.muted}
-          numberOfLines={1}
-          layout={{ maxWidth: "45%", flexShrink: 1 }}
-        >
-          {props.value}
-        </Text>
+      {props.value === undefined ? (
+        props.valueIcon
+      ) : props.valueIcon !== undefined && flexValue ? (
+        <View layout={MATRIX_VALUE_WITH_ICON_FLEX_LAYOUT}>
+          {props.valueIcon}
+          <Text
+            fontSize={size("footnote")}
+            color={theme.muted}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            textAlign="end"
+            layout={{ flexShrink: 1 }}
+          >
+            {props.value}
+          </Text>
+        </View>
+      ) : (
+        <>
+          {props.valueIcon}
+          <Text
+            fontSize={size("footnote")}
+            color={theme.muted}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            textAlign="end"
+            layout={flexValue ? MATRIX_VALUE_FLEX_LAYOUT : MATRIX_VALUE_HUG_LAYOUT}
+          >
+            {props.value}
+          </Text>
+        </>
       )}
       {split ? (
         <View layout={{ flexDirection: "row", alignItems: "center" }}>

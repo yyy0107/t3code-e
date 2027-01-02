@@ -3,6 +3,7 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachine
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
+import { detailShouldFlex } from "@t3tools/client-runtime/row-detail-layout";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import {
   CUSTOM_WRITING_PLACEHOLDER,
@@ -611,15 +612,37 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         size={22}
                         tintColorClassName="accent-icon"
                       />
-                      <Text textRole="body" className="flex-1 text-foreground">
-                        {m(T3_TOOLS_TITLE)}
-                      </Text>
-                      <Text
-                        textRole="footnote"
-                        className="max-w-[40%] text-right text-foreground-muted"
-                      >
-                        {m(alwaysAllowedCount(rememberedApprovals.length))}
-                      </Text>
+                      {(() => {
+                        const titleText = m(T3_TOOLS_TITLE);
+                        const detailText = m(alwaysAllowedCount(rememberedApprovals.length));
+                        const flexDetail = detailShouldFlex(titleText, detailText);
+                        return (
+                          <>
+                            <Text
+                              textRole="body"
+                              numberOfLines={1}
+                              className={
+                                flexDetail
+                                  ? "min-w-0 max-w-[50%] shrink text-foreground"
+                                  : "min-w-0 flex-1 text-foreground"
+                              }
+                            >
+                              {titleText}
+                            </Text>
+                            <Text
+                              textRole="footnote"
+                              numberOfLines={1}
+                              className={
+                                flexDetail
+                                  ? "min-w-0 flex-1 text-right text-foreground-muted"
+                                  : "max-w-[50%] shrink text-right text-foreground-muted"
+                              }
+                            >
+                              {detailText}
+                            </Text>
+                          </>
+                        );
+                      })()}
                       <SymbolView
                         name={approvalsOpen ? "chevron.down" : "chevron.right"}
                         size={16}

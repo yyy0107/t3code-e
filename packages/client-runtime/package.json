@@ -59,6 +59,7 @@
     "./hex-color": "./src/hexColor.ts",
     "./custom-model-editor": "./src/customModelEditor.ts",
     "./grouped-row-drag": "./src/groupedRowDrag.ts",
+    "./row-detail-layout": "./src/rowDetailLayout.ts",
     "./model-option-memory": "./src/modelOptionMemory.ts",
     "./model-ordering": "./src/modelOrdering.ts",
     "./provider-models": "./src/providerModels.ts",

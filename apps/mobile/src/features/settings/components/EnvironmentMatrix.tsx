@@ -11,6 +11,7 @@ import {
   matrixStateLabel,
 } from "@t3tools/client-runtime/environment-matrix";
 import type { ProviderNote } from "@t3tools/client-runtime/providers-matrix";
+import { detailShouldFlex } from "@t3tools/client-runtime/row-detail-layout";
 import { type Msg, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { useWindowDimensions, View } from "react-native";
@@ -332,6 +333,8 @@ export function MatrixListRow(props: {
   const lines = props.oneLine ? 1 : undefined;
   const ellipsizeMode = props.cutMiddle ? "middle" : "tail";
   const interactive = onPress !== undefined && !props.disabled;
+  const flexValue =
+    aside == null && note == null && value !== undefined && detailShouldFlex(props.title, value);
   const content = (
     <View
       className={cn(
@@ -341,7 +344,7 @@ export function MatrixListRow(props: {
       )}
     >
       <LeadingIcon>{props.leading}</LeadingIcon>
-      <View className="min-w-0 flex-1 gap-0.5">
+      <View className={flexValue ? "min-w-0 max-w-[50%] shrink gap-0.5" : "min-w-0 flex-1 gap-0.5"}>
         <View className="flex-row items-center gap-2">
           <Text
             textRole="body"
@@ -396,7 +399,11 @@ export function MatrixListRow(props: {
         <Text
           textRole="footnote"
           numberOfLines={1}
-          className="max-w-[45%] shrink text-foreground-muted"
+          className={
+            flexValue
+              ? "min-w-0 flex-1 text-right text-foreground-muted"
+              : "max-w-[50%] shrink text-right text-foreground-muted"
+          }
         >
           {value}
         </Text>

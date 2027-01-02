@@ -1,3 +1,4 @@
+import { detailShouldFlex } from "@t3tools/client-runtime/row-detail-layout";
 import type { ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 
@@ -59,6 +60,13 @@ export function ListRowLayout({
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
   const { fontScale } = useWindowDimensions();
   const stackDetail = fontScale >= 1.5;
+  const flexDetail =
+    !stackDetail &&
+    detail !== undefined &&
+    !description &&
+    !problem &&
+    !meta &&
+    detailShouldFlex(label, detail);
   return (
     <View
       className={cn(
@@ -82,7 +90,7 @@ export function ListRowLayout({
       ) : leading ? (
         <View className="size-6 items-center justify-center">{leading}</View>
       ) : null}
-      <View className="min-w-0 flex-1 gap-1">
+      <View className={flexDetail ? "min-w-0 max-w-[50%] shrink gap-1" : "min-w-0 flex-1 gap-1"}>
         <View className="flex-row items-center gap-1.5">
           {mark}
           <AppText
@@ -124,7 +132,10 @@ export function ListRowLayout({
       {detail && !stackDetail ? (
         <AppText
           textRole="footnote"
-          className={cn("max-w-[40%] shrink text-right", ROW_TONE_CLASS_NAMES[detailTone])}
+          className={cn(
+            flexDetail ? "min-w-0 flex-1 text-right" : "max-w-[50%] shrink text-right",
+            ROW_TONE_CLASS_NAMES[detailTone],
+          )}
           numberOfLines={1}
           ellipsizeMode="middle"
         >

@@ -1,3 +1,4 @@
+import { detailShouldFlex } from "@t3tools/client-runtime/row-detail-layout";
 import {
   Children,
   createContext,
@@ -30,7 +31,7 @@ const GROUPED_ROW_LAYOUT = {
 } as const;
 const TITLE_COLUMN_LAYOUT = { flex: 1, gap: 4 } as const;
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
-const DETAIL_LAYOUT = { maxWidth: "40%", flexShrink: 1 } as const;
+const HUG_HALF_LAYOUT = { maxWidth: "50%", flexShrink: 1 } as const;
 const SIDEBAR_PRESSABLE_STYLE = { cornerRadius: rem(1) } as const;
 
 /**
@@ -168,6 +169,10 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
   if (sidebar) return <SidebarRow {...props} />;
+  const flexDetail =
+    props.subtitle === undefined &&
+    props.detail !== undefined &&
+    detailShouldFlex(props.title, props.detail);
   const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
   const children = (
     <>
@@ -185,7 +190,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
           color={tint ?? theme.foreground}
           numberOfLines={1}
           iosRenderer="core-text"
-          layout={FLEX_ONE_LAYOUT}
+          layout={flexDetail ? HUG_HALF_LAYOUT : FLEX_ONE_LAYOUT}
         >
           {props.title}
         </Text>
@@ -215,7 +220,8 @@ export const GroupedRow = memo(function GroupedRow(props: {
           color={props.detailColor ?? theme.muted}
           numberOfLines={1}
           ellipsizeMode="tail"
-          layout={DETAIL_LAYOUT}
+          textAlign="end"
+          layout={flexDetail ? FLEX_ONE_LAYOUT : HUG_HALF_LAYOUT}
         >
           {props.detail}
         </Text>
@@ -266,6 +272,10 @@ function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
   const label = [props.title, props.subtitle, props.detail].filter(Boolean).join(", ");
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
+  const flexDetail =
+    props.subtitle === undefined &&
+    props.detail !== undefined &&
+    detailShouldFlex(props.title, props.detail);
   const selectedStyle =
     props.selected === true
       ? { background: theme.threadSelected, cornerRadius: rem(1) }
@@ -285,7 +295,7 @@ function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
           color={tint ?? theme.foreground}
           numberOfLines={1}
           iosRenderer="core-text"
-          layout={FLEX_ONE_LAYOUT}
+          layout={flexDetail ? HUG_HALF_LAYOUT : FLEX_ONE_LAYOUT}
         >
           {props.title}
         </Text>
@@ -310,7 +320,8 @@ function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
           color={theme.muted}
           numberOfLines={1}
           ellipsizeMode="tail"
-          layout={DETAIL_LAYOUT}
+          textAlign="end"
+          layout={flexDetail ? FLEX_ONE_LAYOUT : HUG_HALF_LAYOUT}
         >
           {props.detail}
         </Text>
